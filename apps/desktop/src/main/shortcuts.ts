@@ -1,0 +1,118 @@
+import { Input, WebContents } from 'electron';
+import type { ShortcutCommand } from '@onechat/shared';
+
+/** Minimal keyboard input shape from Electron's `before-input-event`. */
+export interface ShortcutInputLike {
+  type?: string;
+  control: boolean;
+  meta: boolean;
+  shift: boolean;
+  alt: boolean;
+  key: string;
+}
+
+/**
+ * Maps an Electron `before-input-event` key combination to a shared `ShortcutCommand`,
+ * or returns `null` if the key press should pass through to the focused web app.
+ *
+ * Supported shortcuts (Ctrl on Windows/Linux, Cmd on macOS):
+ * - `Ctrl/Cmd + K` -> `quick-switcher`
+ * - `Ctrl/Cmd + F` -> `find-in-page`
+ * - `Ctrl/Cmd + \` -> `toggle-split-view`
+ * - `Ctrl/Cmd + ,` -> `open-settings`
+ * - `Ctrl/Cmd + R` -> `reload-service`
+ * - `Ctrl/Cmd + Tab` -> `next-service`
+ * - `Ctrl/Cmd + Shift + Tab` -> `prev-service`
+ * - `Ctrl/Cmd + Shift + M` -> `toggle-dnd`
+ * - `Ctrl/Cmd + Shift + L` -> `lock-app`
+ * - `Ctrl/Cmd + Shift + S` -> `toggle-shelf`
+ * - `Ctrl/Cmd + Shift + N` -> `toggle-notifications`
+ * - `Ctrl/Cmd + Shift + P` -> `toggle-snippets`
+ *
+ * @param input - Keyboard event descriptor.
+ * @returns Matched ShortcutCommand or null.
+ */
+export function mapInputToShortcutCommand(input: ShortcutInputLike): ShortcutCommand | null {
+  if (input.type && input.type !== 'keyDown') {
+    return null;
+  }
+
+  const primaryModifier = input.control || input.meta;
+  if (!primaryModifier || input.alt) {
+    return null;
+  }
+
+  const key = input.key.toLowerCase();
+
+  if (input.shift) {
+    if (key === 'tab') {
+      return 'prev-service';
+    }
+    if (key === 'm') {
+      return 'toggle-dnd';
+    }
+    if (key === 'l') {
+      return 'lock-app';
+    }
+    if (key === 's') {
+      return 'toggle-shelf';
+    }
+    if (key === 'n') {
+      return 'toggle-notifications';
+    }
+    if (key === 'p') {
+      return 'toggle-snippets';
+    }
+    return null;
+  }
+
+  if (key === 'k') {
+    return 'quick-switcher';
+  }
+  if (key === 'f') {
+    return 'find-in-page';
+  }
+  if (key === '\\') {
+    return 'toggle-split-view';
+  }
+  if (key === ',') {
+    return 'open-settings';
+  }
+  if (key === 'r') {
+    return 'reload-service';
+  }
+  if (key === 'tab') {
+    return 'next-service';
+  }
+
+  return null;
+}
+
+/**
+ * Attaches a `before-input-event` shortcut interceptor to a WebContents (main shell
+ * or service WebContentsView) so global app shortcuts work even when a chat webview has focus.
+ *
+ * @param wc - Target Electron WebContents.
+ * @param onCommand - Callback invoked with the matched ShortcutCommand.
+ * @returns Cleanup function to detach the listener.
+ */
+export function attachShortcutListener(
+  wc: WebContents,
+  onCommand: (command: ShortcutCommand) => void,
+): () => void {
+  const handler = (event: Electron.Event, input: Input): void => {
+    const command = mapInputToShortcutCommand(input);
+    if (!command) {
+      return;
+    }
+    event.preventDefault();
+    onCommand(command);
+  };
+
+  wc.on('before-input-event', handler);
+  return () => {
+    if (!wc.isDestroyed()) {
+      wc.removeListener('before-input-event', handler);
+    }
+  };
+}

@@ -1,0 +1,286 @@
+import type { BadgeCount, RecipeId } from '@onechat/shared';
+
+const MAX_BADGE_COUNT = 9999;
+
+/**
+ * Clamp and sanitize a numeric unread count to a non-negative integer.
+ *
+ * @param value - Raw candidate number.
+ * @returns Finite non-negative integer bounded by MAX_BADGE_COUNT.
+ */
+function sanitizeCount(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.min(Math.floor(value), MAX_BADGE_COUNT);
+}
+
+/**
+ * Extract the first positive integer from a badge label such as `"12"`, `"99+"`, or `"5 unread"`.
+ *
+ * @param raw - Raw string from a DOM node or aria-label.
+ * @returns Parsed non-negative integer, or 0 if no number is found.
+ */
+export function parsePositiveInt(raw: string | null | undefined): number {
+  if (!raw || typeof raw !== 'string') {
+    return 0;
+  }
+  const match = raw.match(/\d+/);
+  if (!match) {
+    return 0;
+  }
+  return sanitizeCount(Number.parseInt(match[0], 10));
+}
+
+/**
+ * Parse unread counts embedded in a page title such as `"(3) Zalo"`, `"[12] Chat"`, or `"(99+)"`.
+ *
+ * @param title - Document title string.
+ * @returns Parsed direct unread count from title brackets/parentheses.
+ */
+export function parseTitleBadgeCount(title: string | null | undefined): number {
+  if (!title || typeof title !== 'string') {
+    return 0;
+  }
+  const match = title.match(/[([](?:\s*)(\d+)\+?(?:\s*)[)\]]/);
+  if (!match) {
+    return 0;
+  }
+  return sanitizeCount(Number.parseInt(match[1], 10));
+}
+
+/**
+ * Safely query elements from a Document without throwing on invalid selectors or null nodes.
+ *
+ * @param doc - Target DOM Document.
+ * @param selector - CSS selector string.
+ * @returns Array of matched elements, or empty array on failure.
+ */
+function safeQueryAll(doc: Document | null | undefined, selector: string): Element[] {
+  if (!doc || typeof doc.querySelectorAll !== 'function') {
+    return [];
+  }
+  try {
+    return Array.from(doc.querySelectorAll(selector));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Sum numeric counts parsed from element text content or `aria-label` attributes.
+ *
+ * @param elements - Matched DOM elements.
+ * @param countDotAsOne - Whether matched elements without digits count as 1 unread item.
+ * @returns Aggregated non-negative unread count.
+ */
+function sumElementCounts(elements: Element[], countDotAsOne = false): number {
+  let total = 0;
+  for (const el of elements) {
+    const textCount = parsePositiveInt(el.textContent);
+    if (textCount > 0) {
+      total += textCount;
+      continue;
+    }
+    const ariaCount = parsePositiveInt(el.getAttribute('aria-label'));
+    if (ariaCount > 0) {
+      total += ariaCount;
+      continue;
+    }
+    if (countDotAsOne) {
+      total += 1;
+    }
+  }
+  return sanitizeCount(total);
+}
+
+/**
+ * Detect unread counts for Zalo Web (`https://chat.zalo.me`).
+ */
+export function detectZaloBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const directNodes = safeQueryAll(
+    doc,
+    '[data-id*="unread"]:not([class*="muted"]), .conv-unread:not(.muted), .unread-count:not(.muted), [class*="badge-unread"]:not([class*="muted"])',
+  );
+  const mutedNodes = safeQueryAll(
+    doc,
+    '[data-id*="unread"][class*="muted"], .conv-unread.muted, [class*="muted"][class*="unread"]',
+  );
+
+  const domDirect = sumElementCounts(directNodes);
+  const indirect = sumElementCounts(mutedNodes, true);
+  return {
+    direct: Math.max(titleDirect, domDirect),
+    indirect,
+  };
+}
+
+/**
+ * Detect unread counts for Telegram Web (Web A and Web K).
+ */
+export function detectTelegramBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const activeNodes = safeQueryAll(
+    doc,
+    '.Badge.unread:not(.muted), .dialog-subtitle-badge-unread:not(.is-muted), .unread-count:not(.muted)',
+  );
+  const mutedNodes = safeQueryAll(
+    doc,
+    '.Badge.unread.muted, .dialog-subtitle-badge-unread.is-muted, .unread-count.muted',
+  );
+
+  const domDirect = sumElementCounts(activeNodes);
+  const indirect = sumElementCounts(mutedNodes, true);
+  return {
+    direct: Math.max(titleDirect, domDirect),
+    indirect,
+  };
+}
+
+/**
+ * Detect unread counts for Facebook Messenger Web.
+ */
+export function detectMessengerBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const unreadNodes = safeQueryAll(
+    doc,
+    '[data-testid*="unread"], [aria-label*="unread message" i], [aria-label*="unread chat" i]',
+  );
+  const domDirect = sumElementCounts(unreadNodes, true);
+  return {
+    direct: Math.max(titleDirect, domDirect),
+    indirect: 0,
+  };
+}
+
+/**
+ * Detect unread counts for WhatsApp Web.
+ */
+export function detectWhatsappBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const unreadNodes = safeQueryAll(
+    doc,
+    '[data-testid="icon-unread-count"], span[aria-label*="unread message" i]',
+  );
+
+  let directDom = 0;
+  let indirectDom = 0;
+
+  for (const el of unreadNodes) {
+    const count =
+      parsePositiveInt(el.textContent) || parsePositiveInt(el.getAttribute('aria-label'));
+    const container = el.closest('[role="listitem"], [data-testid="cell-frame-container"]');
+    const isMuted = Boolean(
+      container && container.querySelector('[data-testid="muted"], [data-icon="muted"]'),
+    );
+    if (isMuted) {
+      indirectDom += count > 0 ? count : 1;
+    } else {
+      directDom += count;
+    }
+  }
+
+  return {
+    direct: Math.max(titleDirect, sanitizeCount(directDom)),
+    indirect: sanitizeCount(indirectDom),
+  };
+}
+
+/**
+ * Detect mention (`direct`) and unread channel (`indirect`) counts for Discord Web.
+ */
+export function detectDiscordBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const hasTitleDot = /^\s*[•●]/.test(title || '');
+  const mentionNodes = safeQueryAll(doc, '[class*="numberBadge"]');
+  const unreadChannelNodes = safeQueryAll(doc, '[class*="unreadImportant"], [class*="modeUnread"]');
+
+  const domMentions = sumElementCounts(mentionNodes);
+  const domIndirect = unreadChannelNodes.length;
+  const indirect = Math.max(hasTitleDot ? 1 : 0, sanitizeCount(domIndirect));
+
+  return {
+    direct: Math.max(titleDirect, domMentions),
+    indirect,
+  };
+}
+
+/**
+ * Detect mention (`direct`) and unread channel (`indirect`) counts for Slack Web.
+ */
+export function detectSlackBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const hasTitleIndirect = /^\s*[*!•]/.test(title || '');
+  const mentionNodes = safeQueryAll(
+    doc,
+    '.p-channel_sidebar__badge, [data-qa="channel_sidebar_badge"]',
+  );
+  const unreadNodes = safeQueryAll(
+    doc,
+    '.p-channel_sidebar__channel--unread, [data-qa="channel_sidebar_name_unread"]',
+  );
+
+  const domDirect = sumElementCounts(mentionNodes);
+  const domIndirect = unreadNodes.length;
+
+  return {
+    direct: Math.max(titleDirect, domDirect),
+    indirect: Math.max(hasTitleIndirect ? 1 : 0, sanitizeCount(domIndirect)),
+  };
+}
+
+/**
+ * Detect unread counts for custom web apps via title conventions or data attributes.
+ */
+export function detectCustomBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const hasTitleMarker = /^\s*[*•●]/.test(title || '');
+  const customNodes = safeQueryAll(doc, '[data-onechat-unread]');
+  const attrDirect = customNodes.reduce(
+    (sum, el) => sum + parsePositiveInt(el.getAttribute('data-onechat-unread')),
+    0,
+  );
+
+  return {
+    direct: Math.max(titleDirect, sanitizeCount(attrDirect)),
+    indirect: hasTitleMarker ? 1 : 0,
+  };
+}
+
+/**
+ * Dispatch unread badge detection to the recipe detector with defensive error isolation.
+ *
+ * @param recipeId - Service recipe identifier.
+ * @param doc - Target DOM Document.
+ * @param title - Optional title override (defaults to `doc.title`).
+ * @returns Sanitized BadgeCount with non-negative `direct` and `indirect` values.
+ */
+export function detectBadgeCount(
+  recipeId: RecipeId | string,
+  doc: Document,
+  title?: string,
+): BadgeCount {
+  try {
+    const resolvedTitle = typeof title === 'string' ? title : (doc?.title ?? '');
+    switch (recipeId) {
+      case 'zalo':
+        return detectZaloBadge(doc, resolvedTitle);
+      case 'telegram':
+        return detectTelegramBadge(doc, resolvedTitle);
+      case 'messenger':
+        return detectMessengerBadge(doc, resolvedTitle);
+      case 'whatsapp':
+        return detectWhatsappBadge(doc, resolvedTitle);
+      case 'discord':
+        return detectDiscordBadge(doc, resolvedTitle);
+      case 'slack':
+        return detectSlackBadge(doc, resolvedTitle);
+      case 'custom':
+      default:
+        return detectCustomBadge(doc, resolvedTitle);
+    }
+  } catch {
+    return { direct: 0, indirect: 0 };
+  }
+}

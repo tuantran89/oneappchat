@@ -1,0 +1,83 @@
+import React from 'react';
+import { Download, FolderOpen, ExternalLink, ShieldCheck } from 'lucide-react';
+import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
+import { formatBytes } from '../lib/utils';
+
+/**
+ * Compact 24px footer bar showing active session isolation partition and
+ * latest download progress with Open / Show in Folder actions.
+ */
+export function DownloadStatusBar(): React.ReactElement {
+  const config = useAppStore((s) => s.config);
+  const downloads = useAppStore((s) => s.downloads);
+  const openDownload = useAppStore((s) => s.openDownload);
+  const showDownloadInFolder = useAppStore((s) => s.showDownloadInFolder);
+
+  const activeWorkspace = getActiveWorkspace(config);
+  const partitionLabel = activeWorkspace?.activeServiceId
+    ? `persist:service_${activeWorkspace.activeServiceId}`
+    : 'persist:none';
+
+  const latestDownload = downloads[0] ?? null;
+  const progressPct =
+    latestDownload && latestDownload.totalBytes > 0
+      ? Math.min(100, Math.round((latestDownload.receivedBytes / latestDownload.totalBytes) * 100))
+      : 0;
+
+  return (
+    <footer
+      className="flex h-[24px] shrink-0 items-center justify-between border-t border-slate-200
+        bg-slate-100/90 px-3 text-[11px] text-slate-600
+        dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400"
+      data-testid="download-status-bar"
+    >
+      <div className="flex items-center gap-1.5 truncate">
+        <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-500" />
+        <span className="truncate font-mono text-[10px]" data-testid="partition-label">
+          {partitionLabel}
+        </span>
+      </div>
+
+      {latestDownload ? (
+        <div className="flex items-center gap-2" data-testid="latest-download-info">
+          <Download className="h-3 w-3 text-blue-500" />
+          <span className="max-w-[180px] truncate font-medium text-slate-700 dark:text-slate-200">
+            {latestDownload.fileName}
+          </span>
+          <span className="text-[10px] text-slate-500">
+            {latestDownload.state === 'progressing'
+              ? `${progressPct}% (${formatBytes(latestDownload.receivedBytes)})`
+              : `${latestDownload.state} · ${formatBytes(latestDownload.totalBytes)}`}
+          </span>
+          {latestDownload.state === 'completed' && (
+            <>
+              <button
+                type="button"
+                onClick={() => openDownload(latestDownload.id)}
+                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px]
+                  font-medium text-blue-600 hover:bg-blue-500/10 dark:text-blue-400"
+              >
+                <ExternalLink className="h-2.5 w-2.5" />
+                <span>Open</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => showDownloadInFolder(latestDownload.id)}
+                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px]
+                  font-medium text-slate-600 hover:bg-slate-200 dark:text-slate-300
+                  dark:hover:bg-slate-800"
+              >
+                <FolderOpen className="h-2.5 w-2.5" />
+                <span>Show in Folder</span>
+              </button>
+            </>
+          )}
+        </div>
+      ) : (
+        <span className="text-[10px] text-slate-400 dark:text-slate-500">
+          Isolated sessions · Ready
+        </span>
+      )}
+    </footer>
+  );
+}

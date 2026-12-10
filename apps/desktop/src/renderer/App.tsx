@@ -1,0 +1,190 @@
+import React, { useEffect } from 'react';
+import { Titlebar } from './components/Titlebar';
+import { Sidebar } from './components/Sidebar';
+import { ContextToolbar } from './components/ContextToolbar';
+import { ChatViewport } from './components/ChatViewport';
+import { DownloadStatusBar } from './components/DownloadStatusBar';
+import { SharedShelfDrawer } from './components/SharedShelfDrawer';
+import { NotificationDrawer } from './components/NotificationDrawer';
+import { SnippetsDrawer } from './components/SnippetsDrawer';
+import { QuickSwitcher } from './components/QuickSwitcher';
+import { ServiceCatalogModal } from './components/ServiceCatalogModal';
+import { SettingsModal } from './components/SettingsModal';
+import { AppLockScreen, PrivacyBlurCover } from './components/PrivacyOverlays';
+import { useAppStore } from './stores/useAppStore';
+
+/**
+ * Root desktop shell component for OneChatApp. Coordinates theme classes,
+ * global keyboard shortcuts, WebContentsView modal z-order suspension,
+ * side drawers, and security overlays.
+ */
+export function App(): React.ReactElement {
+  const init = useAppStore((s) => s.init);
+  const theme = useAppStore((s) => s.config.settings.theme);
+  const activeDrawer = useAppStore((s) => s.activeDrawer);
+  const activeModal = useAppStore((s) => s.activeModal);
+  const isLocked = useAppStore((s) => s.isLocked);
+  const isPrivacyBlurred = useAppStore((s) => s.isPrivacyBlurred);
+  const toastMessage = useAppStore((s) => s.toastMessage);
+  const showToast = useAppStore((s) => s.showToast);
+  const syncOverlayState = useAppStore((s) => s.syncOverlayState);
+  const handleShortcutCommand = useAppStore((s) => s.handleShortcutCommand);
+
+  // Initialize IPC listeners & load persisted state
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    let mounted = true;
+
+    init().then((unsub) => {
+      if (mounted) {
+        cleanup = unsub;
+      } else {
+        unsub();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      cleanup?.();
+    };
+  }, [init]);
+
+  // Apply Dark / Light / System theme class to document root
+  useEffect(() => {
+    const root = document.documentElement;
+    const applyTheme = (): void => {
+      if (theme === 'dark') {
+        root.classList.add('dark');
+        return;
+      }
+      if (theme === 'light') {
+        root.classList.remove('dark');
+        return;
+      }
+      const prefersDark =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches;
+      root.classList.toggle('dark', prefersDark);
+    };
+
+    applyTheme();
+
+    if (theme === 'system' && typeof window.matchMedia === 'function') {
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+      mql.addEventListener?.('change', applyTheme);
+      return () => mql.removeEventListener?.('change', applyTheme);
+    }
+    return undefined;
+  }, [theme]);
+
+  // Keep native WebContentsView visibility synced whenever overlays toggle
+  useEffect(() => {
+    syncOverlayState();
+  }, [activeModal, isLocked, isPrivacyBlurred, syncOverlayState]);
+
+  // Auto-dismiss transient toast notifications
+  useEffect(() => {
+    if (!toastMessage) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => showToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage, showToast]);
+
+  // Renderer-side keyboard shortcuts complementing main-process IPC shortcuts
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+
+      if (key === 'k' && !event.shiftKey) {
+        event.preventDefault();
+        handleShortcutCommand('quick-switcher');
+        return;
+      }
+      if (key === 'f' && !event.shiftKey) {
+        event.preventDefault();
+        handleShortcutCommand('find-in-page');
+        return;
+      }
+      if (event.key === '\\' && !event.shiftKey) {
+        event.preventDefault();
+        handleShortcutCommand('toggle-split-view');
+        return;
+      }
+      if (event.shiftKey && key === 'b') {
+        event.preventDefault();
+        handleShortcutCommand('toggle-privacy-blur');
+        return;
+      }
+      if (event.shiftKey && key === 'm') {
+        event.preventDefault();
+        handleShortcutCommand('toggle-dnd');
+        return;
+      }
+      if (event.shiftKey && key === 'l') {
+        event.preventDefault();
+        handleShortcutCommand('lock-app');
+        return;
+      }
+      if (!event.shiftKey && /^[1-9]$/.test(key)) {
+        event.preventDefault();
+        handleShortcutCommand(`switch-service:${Number(key)}`);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleShortcutCommand]);
+
+  return (
+    <div
+      className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900
+        dark:bg-slate-950 dark:text-slate-100"
+      data-testid="onechat-app-shell"
+    >
+      <Titlebar />
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <Sidebar />
+
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <ContextToolbar />
+
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <ChatViewport />
+
+            {activeDrawer === 'shelf' && <SharedShelfDrawer />}
+            {activeDrawer === 'notifications' && <NotificationDrawer />}
+            {activeDrawer === 'snippets' && <SnippetsDrawer />}
+          </div>
+
+          <DownloadStatusBar />
+        </div>
+      </div>
+
+      {/* Transient Toast Banner */}
+      {toastMessage && (
+        <div
+          role="status"
+          data-testid="app-toast"
+          className="fixed bottom-8 left-1/2 z-40 -translate-x-1/2 rounded-full bg-slate-900/95
+            px-4 py-1.5 text-xs font-medium text-white shadow-lg dark:bg-slate-100
+            dark:text-slate-900"
+        >
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Modals & Security Overlays */}
+      {activeModal === 'quickSwitcher' && <QuickSwitcher />}
+      {activeModal === 'serviceCatalog' && <ServiceCatalogModal />}
+      {activeModal === 'settings' && <SettingsModal />}
+      {isPrivacyBlurred && !isLocked && <PrivacyBlurCover />}
+      {isLocked && <AppLockScreen />}
+    </div>
+  );
+}

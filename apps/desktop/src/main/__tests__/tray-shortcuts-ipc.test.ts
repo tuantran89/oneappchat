@@ -1,0 +1,460 @@
+import { EventEmitter } from 'events';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import type { BrowserWindow, WebContents } from 'electron';
+import { IPC_CHANNELS, createDefaultConfig } from '@onechat/shared';
+import { ClipboardBridge } from '../clipboard-bridge';
+import { ConfigStore } from '../config-store';
+import { registerIpcHandlers } from '../ipc/register';
+import { NotificationManager } from '../notifications';
+import { attachShortcutListener, mapInputToShortcutCommand } from '../shortcuts';
+import { TrayManager } from '../tray';
+import type { ViewManager } from '../view-manager';
+
+interface MockTrayHandle extends EventEmitter {
+  setToolTip: jest.Mock;
+  setContextMenu: jest.Mock;
+  setImage: jest.Mock;
+  destroy: jest.Mock;
+}
+
+const ipcHandlers = new Map<string, (...args: unknown[]) => unknown>();
+const ipcEmitter = new EventEmitter();
+const mockShowSaveDialog = jest.fn();
+const mockShowOpenDialog = jest.fn();
+const mockShowItemInFolder = jest.fn();
+const mockOpenPath = jest.fn<Promise<string>, unknown[]>(() => Promise.resolve(''));
+const mockSetLoginItemSettings = jest.fn();
+let lastTrayMenuTemplate: Array<{ label?: string; click?: () => void }> = [];
+const createdTrays: MockTrayHandle[] = [];
+
+function MockTrayConstructor(): MockTrayHandle {
+  const emitter = new EventEmitter();
+  const handle = Object.assign(emitter, {
+    setToolTip: jest.fn(),
+    setContextMenu: jest.fn(),
+    setImage: jest.fn(),
+    destroy: jest.fn(),
+  });
+  createdTrays.push(handle);
+  return handle;
+}
+
+function MockNotificationConstructor() {
+  return Object.assign(new EventEmitter(), { show: jest.fn() });
+}
+(MockNotificationConstructor as unknown as { isSupported: () => boolean }).isSupported = () =>
+  false;
+
+jest.mock('electron', () => ({
+  app: {
+    setLoginItemSettings: (...args: unknown[]) => mockSetLoginItemSettings(...args),
+  },
+  Tray: jest.fn().mockImplementation(() => MockTrayConstructor()),
+  Menu: {
+    buildFromTemplate: jest.fn((template: Array<{ label?: string; click?: () => void }>) => {
+      lastTrayMenuTemplate = template;
+      return { popup: jest.fn() };
+    }),
+  },
+  nativeImage: {
+    createFromDataURL: jest.fn(() => ({ isEmpty: () => false })),
+    createFromPath: jest.fn(() => ({
+      isEmpty: () => false,
+      resize: () => ({ isEmpty: () => false, toDataURL: () => 'data:image/png;base64,AA==' }),
+    })),
+  },
+  clipboard: {
+    writeImage: jest.fn(),
+    writeBuffer: jest.fn(),
+    readImage: jest.fn(() => ({ isEmpty: () => true })),
+  },
+  Notification: MockNotificationConstructor,
+  dialog: {
+    showSaveDialog: (...args: unknown[]) => mockShowSaveDialog(...args),
+    showOpenDialog: (...args: unknown[]) => mockShowOpenDialog(...args),
+  },
+  shell: {
+    showItemInFolder: (...args: unknown[]) => mockShowItemInFolder(...args),
+    openPath: (...args: unknown[]) => mockOpenPath(...args),
+    openExternal: jest.fn(() => Promise.resolve()),
+  },
+  ipcMain: {
+    handle: (channel: string, fn: (...args: unknown[]) => unknown) => {
+      ipcHandlers.set(channel, fn);
+    },
+    removeHandler: (channel: string) => {
+      ipcHandlers.delete(channel);
+    },
+    on: (channel: string, fn: (...args: unknown[]) => void) => {
+      ipcEmitter.on(channel, fn);
+    },
+    removeListener: (channel: string, fn: (...args: unknown[]) => void) => {
+      ipcEmitter.removeListener(channel, fn);
+    },
+  },
+}));
+
+describe('TrayManager, Shortcuts, and IPC register', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    ipcHandlers.clear();
+    ipcEmitter.removeAllListeners();
+    createdTrays.length = 0;
+    lastTrayMenuTemplate = [];
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onechat-ipc-test-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('initializes TrayManager, updates unread tooltip/icon, and handles menu actions', () => {
+    const mainWindow = {
+      isDestroyed: () => false,
+      isMinimized: () => true,
+      restore: jest.fn(),
+      show: jest.fn(),
+      focus: jest.fn(),
+    } as unknown as BrowserWindow;
+
+    const onToggleDnd = jest.fn();
+    const onLockApp = jest.fn();
+    const onQuit = jest.fn();
+
+    const trayMgr = new TrayManager({
+      mainWindow,
+      onToggleDnd,
+      onLockApp,
+      onQuit,
+    });
+
+    // Updating unread count before init is safe
+    trayMgr.updateUnreadCount(2);
+
+    trayMgr.init();
+    trayMgr.init(); // idempotent
+    expect(createdTrays).toHaveLength(1);
+    const [tray] = createdTrays;
+
+    trayMgr.updateUnreadCount(5);
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('OneChatApp (5 unread)');
+    expect(tray.setImage).toHaveBeenCalled();
+
+    trayMgr.updateUnreadCount(0);
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('OneChatApp');
+
+    tray.emit('click');
+    expect(mainWindow.restore).toHaveBeenCalled();
+    expect(mainWindow.show).toHaveBeenCalled();
+    expect(mainWindow.focus).toHaveBeenCalled();
+
+    lastTrayMenuTemplate.find((m) => m.label === 'Toggle Do Not Disturb')?.click?.();
+    lastTrayMenuTemplate.find((m) => m.label === 'Lock App')?.click?.();
+    lastTrayMenuTemplate.find((m) => m.label === 'Quit OneChatApp')?.click?.();
+    expect(onToggleDnd).toHaveBeenCalled();
+    expect(onLockApp).toHaveBeenCalled();
+    expect(onQuit).toHaveBeenCalled();
+
+    TrayManager.applyLaunchOnStartup(true);
+    expect(mockSetLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: true });
+
+    trayMgr.destroy();
+    expect(tray.destroy).toHaveBeenCalled();
+  });
+
+  it('maps keyboard shortcuts accurately and detaches before-input-event cleanly', () => {
+    const base = {
+      type: 'keyDown',
+      control: true,
+      meta: false,
+      shift: false,
+      alt: false,
+    };
+
+    expect(mapInputToShortcutCommand({ ...base, key: 'k' })).toBe('quick-switcher');
+    expect(mapInputToShortcutCommand({ ...base, key: 'f' })).toBe('find-in-page');
+    expect(mapInputToShortcutCommand({ ...base, key: '\\' })).toBe('toggle-split-view');
+    expect(mapInputToShortcutCommand({ ...base, key: ',' })).toBe('open-settings');
+    expect(mapInputToShortcutCommand({ ...base, key: 'r' })).toBe('reload-service');
+    expect(mapInputToShortcutCommand({ ...base, key: 'Tab' })).toBe('next-service');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'Tab' })).toBe('prev-service');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'M' })).toBe('toggle-dnd');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'L' })).toBe('lock-app');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'S' })).toBe('toggle-shelf');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'N' })).toBe(
+      'toggle-notifications',
+    );
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'P' })).toBe('toggle-snippets');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'Z' })).toBeNull();
+    expect(mapInputToShortcutCommand({ ...base, key: 'z' })).toBeNull();
+    expect(mapInputToShortcutCommand({ ...base, type: 'keyUp', key: 'k' })).toBeNull();
+    expect(mapInputToShortcutCommand({ ...base, control: false, key: 'k' })).toBeNull();
+
+    const emitter = new EventEmitter();
+    const wc = Object.assign(emitter, { isDestroyed: () => false }) as unknown as WebContents;
+    const onCommand = jest.fn();
+    const detach = attachShortcutListener(wc, onCommand);
+
+    const preventDefault = jest.fn();
+    emitter.emit('before-input-event', { preventDefault }, { ...base, key: 'z' });
+    expect(preventDefault).not.toHaveBeenCalled();
+
+    emitter.emit('before-input-event', { preventDefault }, { ...base, key: 'k' });
+    expect(preventDefault).toHaveBeenCalled();
+    expect(onCommand).toHaveBeenCalledWith('quick-switcher');
+
+    detach();
+    expect(emitter.listenerCount('before-input-event')).toBe(0);
+  });
+
+  it('registers Zod-validated IPC handlers across all domains including error/cancel branches', async () => {
+    const configStore = new ConfigStore(tmpDir);
+    const clipboardBridge = new ClipboardBridge(tmpDir);
+    const notificationManager = new NotificationManager();
+
+    const mockTargetWc = {
+      id: 42,
+      focus: jest.fn(),
+      paste: jest.fn(),
+      startDrag: jest.fn(),
+      isDestroyed: () => false,
+    } as unknown as WebContents;
+
+    const mockViewManager = {
+      setBounds: jest.fn(),
+      setOverlayActive: jest.fn(),
+      activate: jest.fn(),
+      reload: jest.fn(),
+      resetSession: jest.fn(() => Promise.resolve(true)),
+      hibernate: jest.fn(),
+      wake: jest.fn(),
+      setZoom: jest.fn(),
+      setAudioMuted: jest.fn(),
+      setCustomCss: jest.fn(() => Promise.resolve(true)),
+      findInPage: jest.fn(() => Promise.resolve({ activeMatchOrdinal: 1, matches: 2 })),
+      stopFindInPage: jest.fn(),
+      insertText: jest.fn(() => Promise.resolve(true)),
+      syncWithConfig: jest.fn(),
+      getWebContents: jest.fn((id: string) => (id === 'svc-zalo-work' ? mockTargetWc : null)),
+      isSenderForService: jest.fn(
+        (senderId: number, serviceId: string) => senderId === 42 && serviceId === 'svc-zalo-work',
+      ),
+    } as unknown as ViewManager;
+
+    let locked = false;
+    const sampleFile = path.join(tmpDir, 'doc.pdf');
+    fs.writeFileSync(sampleFile, 'PDF-DATA');
+
+    const downloads = [
+      {
+        id: 'dl-1',
+        serviceId: 'svc-zalo-work',
+        fileName: 'doc.pdf',
+        filePath: sampleFile,
+        receivedBytes: 8,
+        totalBytes: 8,
+        state: 'completed' as const,
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+    const onUnreadCountChanged = jest.fn();
+
+    const cleanup = registerIpcHandlers({
+      mainWindow: {} as BrowserWindow,
+      configStore,
+      viewManager: mockViewManager,
+      clipboardBridge,
+      notificationManager,
+      lockController: {
+        isLocked: () => locked,
+        setLocked: (next) => {
+          locked = next;
+        },
+      },
+      getDownloads: () => downloads,
+      onUnreadCountChanged,
+    });
+
+    const invoke = (ch: string, ...args: unknown[]) => ipcHandlers.get(ch)?.({} as never, ...args);
+
+    // Config get/save/export/import (including cancel & error branches)
+    const cfg = await invoke(IPC_CHANNELS.CONFIG_GET);
+    expect(cfg).toBeDefined();
+
+    const nextCfg = createDefaultConfig();
+    nextCfg.settings.theme = 'dark';
+    await invoke(IPC_CHANNELS.CONFIG_SAVE, nextCfg);
+    expect(mockViewManager.syncWithConfig).toHaveBeenCalled();
+
+    const backupPath = path.join(tmpDir, 'exported.json');
+    mockShowSaveDialog.mockResolvedValueOnce({ canceled: true });
+    expect(await invoke(IPC_CHANNELS.CONFIG_EXPORT_BACKUP)).toEqual({
+      ok: false,
+      cancelled: true,
+    });
+
+    mockShowSaveDialog.mockRejectedValueOnce(new Error('disk full'));
+    expect(await invoke(IPC_CHANNELS.CONFIG_EXPORT_BACKUP)).toEqual({
+      ok: false,
+      error: 'disk full',
+    });
+
+    mockShowSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: backupPath });
+    expect(await invoke(IPC_CHANNELS.CONFIG_EXPORT_BACKUP)).toEqual({
+      ok: true,
+      filePath: backupPath,
+    });
+
+    mockShowOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await invoke(IPC_CHANNELS.CONFIG_IMPORT_BACKUP)).toEqual({
+      ok: false,
+      cancelled: true,
+    });
+
+    const badBackupPath = path.join(tmpDir, 'bad.json');
+    fs.writeFileSync(badBackupPath, '{invalid', 'utf8');
+    mockShowOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [badBackupPath] });
+    const badImport = (await invoke(IPC_CHANNELS.CONFIG_IMPORT_BACKUP)) as { ok: boolean };
+    expect(badImport.ok).toBe(false);
+
+    mockShowOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [backupPath] });
+    const importRes = (await invoke(IPC_CHANNELS.CONFIG_IMPORT_BACKUP)) as { ok: boolean };
+    expect(importRes.ok).toBe(true);
+
+    // Views
+    await invoke(
+      IPC_CHANNELS.VIEWS_SET_BOUNDS,
+      {
+        x: 68,
+        y: 70,
+        width: 800,
+        height: 600,
+      },
+      null,
+    );
+    expect(mockViewManager.setBounds).toHaveBeenCalled();
+    await invoke(IPC_CHANNELS.VIEWS_SET_OVERLAY_ACTIVE, true);
+    await invoke(IPC_CHANNELS.VIEWS_ACTIVATE, 'svc-zalo-work', null);
+    await invoke(IPC_CHANNELS.VIEWS_RELOAD, 'svc-zalo-work', true);
+    await invoke(IPC_CHANNELS.VIEWS_RESET_SESSION, 'svc-zalo-work');
+    await invoke(IPC_CHANNELS.VIEWS_HIBERNATE, 'svc-zalo-work');
+    await invoke(IPC_CHANNELS.VIEWS_WAKE, 'svc-zalo-work');
+    await invoke(IPC_CHANNELS.VIEWS_SET_ZOOM, 'svc-zalo-work', 1.1);
+    await invoke(IPC_CHANNELS.VIEWS_SET_AUDIO_MUTED, 'svc-zalo-work', true);
+    await invoke(IPC_CHANNELS.VIEWS_SET_CUSTOM_CSS, 'svc-zalo-work', 'body{}');
+    expect(await invoke(IPC_CHANNELS.VIEWS_FIND_IN_PAGE, 'svc-zalo-work', 'hi')).toEqual({
+      activeMatchOrdinal: 1,
+      matches: 2,
+    });
+    await invoke(IPC_CHANNELS.VIEWS_STOP_FIND_IN_PAGE, 'svc-zalo-work');
+    expect(await invoke(IPC_CHANNELS.VIEWS_INSERT_TEXT, 'svc-zalo-work', 'snippet')).toBe(true);
+
+    // Shelf (both file picker and direct paths, plus error branches & startDrag)
+    mockShowOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [sampleFile] });
+    const pickedItems = (await invoke(IPC_CHANNELS.SHELF_ADD_LOCAL_FILES, undefined)) as Array<{
+      id: string;
+    }>;
+    expect(pickedItems).toHaveLength(1);
+    const [shelfItem] = pickedItems;
+
+    expect(await invoke(IPC_CHANNELS.SHELF_LIST)).toHaveLength(1);
+    expect(await invoke(IPC_CHANNELS.SHELF_COPY_TO_CLIPBOARD, shelfItem.id)).toEqual({ ok: true });
+    expect(
+      ((await invoke(IPC_CHANNELS.SHELF_COPY_TO_CLIPBOARD, 'missing-item')) as { ok: boolean }).ok,
+    ).toBe(false);
+
+    expect(
+      await invoke(IPC_CHANNELS.SHELF_PASTE_TO_SERVICE, shelfItem.id, 'svc-zalo-work'),
+    ).toEqual({ ok: true });
+    expect(
+      (
+        (await invoke(IPC_CHANNELS.SHELF_PASTE_TO_SERVICE, shelfItem.id, 'sleeping-svc')) as {
+          ok: boolean;
+        }
+      ).ok,
+    ).toBe(false);
+    expect(
+      (
+        (await invoke(IPC_CHANNELS.SHELF_PASTE_TO_SERVICE, 'missing-item', 'svc-zalo-work')) as {
+          ok: boolean;
+        }
+      ).ok,
+    ).toBe(false);
+
+    ipcEmitter.emit(IPC_CHANNELS.SHELF_START_DRAG, { sender: mockTargetWc }, '');
+    ipcEmitter.emit(IPC_CHANNELS.SHELF_START_DRAG, { sender: mockTargetWc }, shelfItem.id);
+    expect(mockTargetWc.startDrag).toHaveBeenCalled();
+
+    expect(await invoke(IPC_CHANNELS.SHELF_REMOVE_ITEM, shelfItem.id)).toEqual([]);
+    await invoke(IPC_CHANNELS.SHELF_CLEAR);
+
+    // Downloads
+    expect(await invoke(IPC_CHANNELS.DOWNLOADS_LIST)).toHaveLength(1);
+    await invoke(IPC_CHANNELS.DOWNLOADS_SHOW_IN_FOLDER, 'dl-1');
+    expect(mockShowItemInFolder).toHaveBeenCalledWith(sampleFile);
+    await invoke(IPC_CHANNELS.DOWNLOADS_OPEN_FILE, 'dl-1');
+    expect(mockOpenPath).toHaveBeenCalledWith(sampleFile);
+
+    // Security / App Lock (including invalid PIN error branches)
+    expect(await invoke(IPC_CHANNELS.SECURITY_IS_LOCK_REQUIRED)).toBe(false);
+    expect(((await invoke(IPC_CHANNELS.SECURITY_SET_PIN, '12')) as { ok: boolean }).ok).toBe(false);
+    expect(await invoke(IPC_CHANNELS.SECURITY_SET_PIN, '5678')).toEqual({ ok: true });
+    await invoke(IPC_CHANNELS.SECURITY_LOCK_NOW);
+    expect(await invoke(IPC_CHANNELS.SECURITY_IS_LOCK_REQUIRED)).toBe(true);
+    expect(((await invoke(IPC_CHANNELS.SECURITY_UNLOCK, '')) as { ok: boolean }).ok).toBe(false);
+    expect(await invoke(IPC_CHANNELS.SECURITY_UNLOCK, '0000')).toEqual({
+      ok: false,
+      error: 'Incorrect PIN.',
+    });
+    expect(await invoke(IPC_CHANNELS.SECURITY_UNLOCK, '5678')).toEqual({ ok: true });
+    expect(await invoke(IPC_CHANNELS.SECURITY_IS_LOCK_REQUIRED)).toBe(false);
+    expect(((await invoke(IPC_CHANNELS.SECURITY_DISABLE_PIN, '')) as { ok: boolean }).ok).toBe(
+      false,
+    );
+    expect(((await invoke(IPC_CHANNELS.SECURITY_DISABLE_PIN, '0000')) as { ok: boolean }).ok).toBe(
+      false,
+    );
+    expect(await invoke(IPC_CHANNELS.SECURITY_DISABLE_PIN, '5678')).toEqual({ ok: true });
+
+    // Service telemetry: invalid payloads, spoofed senders, and authorized senders
+    ipcEmitter.emit(IPC_CHANNELS.SERVICE_BADGE, { sender: { id: 42 } }, { bad: true });
+    ipcEmitter.emit(
+      IPC_CHANNELS.SERVICE_BADGE,
+      { sender: { id: 999 } },
+      { serviceId: 'svc-zalo-work', direct: 9, indirect: 0 },
+    );
+    expect(onUnreadCountChanged).not.toHaveBeenCalled();
+
+    ipcEmitter.emit(
+      IPC_CHANNELS.SERVICE_BADGE,
+      { sender: { id: 42 } },
+      { serviceId: 'svc-zalo-work', direct: 3, indirect: 1 },
+    );
+    expect(onUnreadCountChanged).toHaveBeenCalledWith(3);
+
+    ipcEmitter.emit(IPC_CHANNELS.SERVICE_NOTIFICATION, { sender: { id: 42 } }, { bad: true });
+    ipcEmitter.emit(
+      IPC_CHANNELS.SERVICE_NOTIFICATION,
+      { sender: { id: 999 } },
+      { serviceId: 'svc-zalo-work', title: 'Spoof', body: 'Blocked' },
+    );
+    expect(await invoke(IPC_CHANNELS.NOTIFICATIONS_LIST)).toHaveLength(0);
+
+    ipcEmitter.emit(
+      IPC_CHANNELS.SERVICE_NOTIFICATION,
+      { sender: { id: 42 } },
+      { serviceId: 'svc-zalo-work', title: 'Team', body: 'Hello' },
+    );
+    expect(await invoke(IPC_CHANNELS.NOTIFICATIONS_LIST)).toHaveLength(1);
+    await invoke(IPC_CHANNELS.NOTIFICATIONS_MARK_ALL_READ);
+    await invoke(IPC_CHANNELS.NOTIFICATIONS_CLEAR);
+    expect(await invoke(IPC_CHANNELS.NOTIFICATIONS_LIST)).toHaveLength(0);
+
+    cleanup();
+    expect(ipcHandlers.size).toBe(0);
+  });
+});

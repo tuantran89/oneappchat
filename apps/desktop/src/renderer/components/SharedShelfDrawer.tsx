@@ -1,0 +1,252 @@
+import React, { useState } from 'react';
+import {
+  Copy,
+  FileText,
+  Image as ImageIcon,
+  Paperclip,
+  Send,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
+import { formatBytes } from '../lib/utils';
+
+type ElectronFile = File & { path?: string };
+
+/**
+ * 290px slide-over drawer for Cross-Chat Photo & File sharing.
+ * Supports drag-out to OS/WebContentsView, drag-in local files, Copy as
+ * CF_HDROP/NativeImage, and 1-click paste into primary or split chat panes.
+ */
+export function SharedShelfDrawer(): React.ReactElement {
+  const config = useAppStore((s) => s.config);
+  const shelfItems = useAppStore((s) => s.shelfItems);
+  const closeDrawer = useAppStore((s) => s.closeDrawer);
+  const addLocalFilesToShelf = useAppStore((s) => s.addLocalFilesToShelf);
+  const copyShelfItem = useAppStore((s) => s.copyShelfItem);
+  const pasteShelfItem = useAppStore((s) => s.pasteShelfItem);
+  const removeShelfItem = useAppStore((s) => s.removeShelfItem);
+  const clearShelf = useAppStore((s) => s.clearShelf);
+  const startShelfDrag = useAppStore((s) => s.startShelfDrag);
+
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const activeWorkspace = getActiveWorkspace(config);
+  const primaryId = activeWorkspace?.activeServiceId ?? null;
+  const splitId = activeWorkspace?.splitServiceId ?? null;
+
+  const extractPaths = (files: FileList | null): string[] => {
+    if (!files) {
+      return [];
+    }
+    return Array.from(files)
+      .map((file) => (file as ElectronFile).path ?? file.name)
+      .filter((entry) => entry.length > 0);
+  };
+
+  const handleDrop = (event: React.DragEvent): void => {
+    event.preventDefault();
+    setIsDragOver(false);
+    const paths = extractPaths(event.dataTransfer.files);
+    if (paths.length > 0) {
+      addLocalFilesToShelf(paths);
+    }
+  };
+
+  const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
+    const paths = extractPaths(event.target.files);
+    if (paths.length > 0) {
+      addLocalFilesToShelf(paths);
+    }
+    const { target } = event;
+    target.value = '';
+  };
+
+  return (
+    <aside
+      className="flex w-[290px] shrink-0 flex-col border-l border-slate-200 bg-white
+        dark:border-slate-800 dark:bg-slate-900"
+      aria-label="Shared Files and Photos Shelf"
+      data-testid="drawer-shelf"
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
+        <div className="flex items-center gap-1.5">
+          <Paperclip className="h-4 w-4 text-blue-500" />
+          <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+            Shared Files &amp; Photos
+          </h2>
+          <span className="rounded-full bg-slate-200 px-1.5 text-[10px] font-semibold dark:bg-slate-800">
+            {shelfItems.length}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          {shelfItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => clearShelf()}
+              data-testid="btn-shelf-clear"
+              className="rounded px-1.5 py-0.5 text-[11px] text-rose-600 hover:bg-rose-50
+                dark:text-rose-400 dark:hover:bg-rose-950/50"
+            >
+              Clear all
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={closeDrawer}
+            aria-label="Close Shared Shelf"
+            className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Dropzone */}
+      <div className="p-2.5">
+        <label
+          htmlFor="shelf-file-input"
+          onDragOver={(event) => {
+            event.preventDefault();
+            setIsDragOver(true);
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={handleDrop}
+          data-testid="shelf-dropzone"
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2
+            border-dashed px-3 py-3 text-center transition ${
+              isDragOver
+                ? 'border-blue-500 bg-blue-500/10'
+                : 'border-slate-300 bg-slate-50 hover:border-blue-400 dark:border-slate-700 dark:bg-slate-950/60'
+            }`}
+        >
+          <Upload className="mb-1 h-4 w-4 text-blue-500" />
+          <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
+            Drop files here or click to stage
+          </span>
+          <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            Drag items out or paste directly into any chat
+          </span>
+          <input
+            id="shelf-file-input"
+            type="file"
+            multiple
+            onChange={handleFileInputChange}
+            className="sr-only"
+          />
+        </label>
+      </div>
+
+      {/* Staged Items List */}
+      <div className="flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
+        {shelfItems.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            No staged photos or files yet.
+            <p className="mt-1 text-[11px]">
+              Right-click any photo in chat to Pin, or download any attachment to auto-stage it.
+            </p>
+          </div>
+        ) : (
+          shelfItems.map((item) => (
+            <div
+              key={item.id}
+              draggable
+              onDragStart={(event) => {
+                event.preventDefault();
+                startShelfDrag(item.id);
+              }}
+              data-testid={`shelf-item-${item.id}`}
+              className="rounded-xl border border-slate-200 bg-slate-50/70 p-2 text-xs transition
+                hover:border-blue-400/70 dark:border-slate-800 dark:bg-slate-950/70"
+            >
+              <div className="flex items-start gap-2">
+                {item.thumbnailDataUrl ? (
+                  <img
+                    src={item.thumbnailDataUrl}
+                    alt={item.fileName}
+                    className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 object-cover
+                      dark:border-slate-700"
+                  />
+                ) : (
+                  <div
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg
+                      bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    {item.kind === 'photo' ? (
+                      <ImageIcon className="h-5 w-5 text-blue-500" />
+                    ) : (
+                      <FileText className="h-5 w-5 text-indigo-500" />
+                    )}
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-slate-800 dark:text-slate-100">
+                    {item.fileName}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    {`${item.sourceName} · ${formatBytes(item.sizeBytes)}`}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => removeShelfItem(item.id)}
+                  aria-label={`Remove ${item.fileName}`}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-rose-500
+                    dark:hover:bg-slate-800"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => copyShelfItem(item.id)}
+                  data-testid={`btn-shelf-copy-${item.id}`}
+                  className="inline-flex items-center gap-1 rounded-md bg-slate-200/80 px-2 py-1
+                    text-[10px] font-medium text-slate-700 hover:bg-slate-300
+                    dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>Copy</span>
+                </button>
+
+                {primaryId && (
+                  <button
+                    type="button"
+                    onClick={() => pasteShelfItem(item.id, primaryId)}
+                    data-testid={`btn-shelf-paste-primary-${item.id}`}
+                    className="inline-flex items-center gap-1 rounded-md bg-blue-600/15 px-2 py-1
+                      text-[10px] font-medium text-blue-700 hover:bg-blue-600/25
+                      dark:text-blue-300"
+                  >
+                    <Send className="h-3 w-3" />
+                    <span>→ Paste Primary</span>
+                  </button>
+                )}
+
+                {splitId && (
+                  <button
+                    type="button"
+                    onClick={() => pasteShelfItem(item.id, splitId)}
+                    data-testid={`btn-shelf-paste-split-${item.id}`}
+                    className="inline-flex items-center gap-1 rounded-md bg-violet-600/15 px-2 py-1
+                      text-[10px] font-medium text-violet-700 hover:bg-violet-600/25
+                      dark:text-violet-300"
+                  >
+                    <Send className="h-3 w-3" />
+                    <span>→ Paste Split</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </aside>
+  );
+}
