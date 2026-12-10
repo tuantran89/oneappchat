@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BedDouble,
   Bell,
   Columns2,
   Eye,
   EyeOff,
+  HelpCircle,
   Lock,
   Mic,
   Moon,
@@ -14,12 +16,11 @@ import {
   RotateCcw,
   Settings,
   Sliders,
+  Sun,
   Trash2,
   Volume2,
   VolumeX,
   Zap,
-  BedDouble,
-  Sun,
 } from 'lucide-react';
 import { getRecipe, type ServiceInstance } from '@onechat/shared';
 import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
@@ -38,6 +39,7 @@ export function Sidebar(): React.ReactElement {
   const notifications = useAppStore((s) => s.notifications);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const isPrivacyBlurred = useAppStore((s) => s.isPrivacyBlurred);
+  const menuServiceId = useAppStore((s) => s.contextMenuServiceId);
 
   const switchWorkspace = useAppStore((s) => s.switchWorkspace);
   const toggleWorkspaceMute = useAppStore((s) => s.toggleWorkspaceMute);
@@ -50,11 +52,12 @@ export function Sidebar(): React.ReactElement {
   const deleteService = useAppStore((s) => s.deleteService);
   const toggleDrawer = useAppStore((s) => s.toggleDrawer);
   const openModal = useAppStore((s) => s.openModal);
+  const setMenuServiceId = useAppStore((s) => s.setContextMenuServiceId);
   const toggleGlobalDnd = useAppStore((s) => s.toggleGlobalDnd);
   const togglePrivacyBlur = useAppStore((s) => s.togglePrivacyBlur);
   const lockApp = useAppStore((s) => s.lockApp);
 
-  const [menuServiceId, setMenuServiceId] = useState<string | null>(null);
+  const [menuTopPx, setMenuTopPx] = useState<number>(96);
 
   useEffect(() => {
     if (!menuServiceId) {
@@ -63,7 +66,7 @@ export function Sidebar(): React.ReactElement {
     const handleGlobalClick = (): void => setMenuServiceId(null);
     window.addEventListener('click', handleGlobalClick);
     return () => window.removeEventListener('click', handleGlobalClick);
-  }, [menuServiceId]);
+  }, [menuServiceId, setMenuServiceId]);
 
   const activeWorkspace = getActiveWorkspace(config);
   const orderedWorkspaces = [...config.workspaces].sort((a, b) => a.order - b.order);
@@ -78,7 +81,10 @@ export function Sidebar(): React.ReactElement {
   const handleOpenContextMenu = (event: React.MouseEvent, serviceId: string): void => {
     event.preventDefault();
     event.stopPropagation();
-    setMenuServiceId((prev) => (prev === serviceId ? null : serviceId));
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const maxTop = Math.max(24, window.innerHeight - 330);
+    setMenuTopPx(Math.min(Math.max(16, Math.round(rect.top)), maxTop));
+    setMenuServiceId(menuServiceId === serviceId ? null : serviceId);
   };
 
   const menuService = services.find((svc) => svc.id === menuServiceId) ?? null;
@@ -401,6 +407,18 @@ export function Sidebar(): React.ReactElement {
 
         <button
           type="button"
+          onClick={() => openModal('help', null)}
+          title="Help & Keyboard Shortcuts (F1)"
+          aria-label="Help and Keyboard Shortcuts"
+          data-testid="btn-sidebar-help"
+          className="flex h-9 w-11 items-center justify-center rounded-lg text-slate-600
+            transition hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          <HelpCircle className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => openModal('settings', null)}
           title="Settings"
           aria-label="Settings"
@@ -424,8 +442,9 @@ export function Sidebar(): React.ReactElement {
             }
           }}
           tabIndex={-1}
-          className="absolute left-[72px] top-28 z-40 w-52 rounded-xl border border-slate-200
-            bg-white p-1.5 text-xs shadow-xl dark:border-slate-700 dark:bg-slate-900"
+          style={{ top: `${menuTopPx}px` }}
+          className="fixed left-[72px] z-50 w-52 rounded-xl border border-slate-200
+            bg-white p-1.5 text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="border-b border-slate-200 px-2.5 py-1.5 font-semibold dark:border-slate-800">
             {menuService.name}

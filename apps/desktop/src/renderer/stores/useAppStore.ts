@@ -22,7 +22,7 @@ import { getBridge } from '../lib/bridge';
 import { computeDndUntil, createId } from '../lib/utils';
 
 export type DrawerType = 'shelf' | 'notifications' | 'snippets' | null;
-export type ModalType = 'quickSwitcher' | 'serviceCatalog' | 'settings' | null;
+export type ModalType = 'quickSwitcher' | 'serviceCatalog' | 'settings' | 'help' | null;
 export type RendererShortcutCommand =
   ShortcutCommand | 'toggle-privacy-blur' | `switch-service:${number}`;
 
@@ -59,6 +59,7 @@ export interface AppStoreState {
   isPrivacyBlurred: boolean;
   activeDrawer: DrawerType;
   activeModal: ModalType;
+  contextMenuServiceId: string | null;
   editingServiceId: string | null;
   findBarOpen: boolean;
   findQuery: string;
@@ -101,6 +102,7 @@ export interface AppStoreState {
   closeDrawer: () => void;
   openModal: (modal: Exclude<ModalType, null>, editingServiceId?: string | null) => void;
   closeModal: () => void;
+  setContextMenuServiceId: (serviceId: string | null) => void;
 
   // DND, Settings & Backup
   toggleGlobalDnd: () => Promise<void>;
@@ -205,6 +207,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     isPrivacyBlurred: false,
     activeDrawer: null,
     activeModal: null,
+    contextMenuServiceId: null,
     editingServiceId: null,
     findBarOpen: false,
     findQuery: '',
@@ -481,7 +484,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         workspaces: nextWorkspaces,
         services: remainingServices,
       };
+      set((state) => ({
+        contextMenuServiceId:
+          state.contextMenuServiceId === serviceId ? null : state.contextMenuServiceId,
+        toastMessage: `Removed "${target.name}".`,
+      }));
       await persistConfig(nextConfig, true);
+      await get().syncOverlayState();
     },
 
     async toggleSplitView() {
@@ -666,12 +675,17 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     openModal(modal, editingServiceId = null) {
-      set({ activeModal: modal, editingServiceId });
+      set({ activeModal: modal, editingServiceId, contextMenuServiceId: null });
       get().syncOverlayState();
     },
 
     closeModal() {
       set({ activeModal: null, editingServiceId: null });
+      get().syncOverlayState();
+    },
+
+    setContextMenuServiceId(serviceId) {
+      set({ contextMenuServiceId: serviceId });
       get().syncOverlayState();
     },
 
@@ -892,8 +906,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async syncOverlayState() {
-      const { activeModal, isLocked, isPrivacyBlurred } = get();
-      const overlayActive = activeModal !== null || isLocked || isPrivacyBlurred;
+      const { activeModal, contextMenuServiceId, isLocked, isPrivacyBlurred } = get();
+      const overlayActive =
+        activeModal !== null || contextMenuServiceId !== null || isLocked || isPrivacyBlurred;
       await getBridge().views.setOverlayActive(overlayActive);
     },
 
@@ -941,6 +956,25 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }
       if (command === 'open-settings') {
         state.openModal('settings');
+        return;
+      }
+      if (command === 'open-help') {
+        if (state.activeModal === 'help') {
+          state.closeModal();
+        } else {
+          state.openModal('help');
+        }
+        return;
+      }
+      if (command === 'add-service') {
+        state.openModal('serviceCatalog', null);
+        return;
+      }
+      if (command === 'reset-active-session') {
+        const activeWs = getActiveWorkspace(state.config);
+        if (activeWs?.activeServiceId) {
+          await state.resetServiceSession(activeWs.activeServiceId);
+        }
         return;
       }
       if (command === 'reload-service') {

@@ -37,14 +37,21 @@ export function mapInputToShortcutCommand(input: ShortcutInputLike): ShortcutCom
     return null;
   }
 
+  const key = input.key.toLowerCase();
+
+  if (key === 'f1' && !input.alt && !input.control && !input.meta && !input.shift) {
+    return 'open-help';
+  }
+
   const primaryModifier = input.control || input.meta;
   if (!primaryModifier || input.alt) {
     return null;
   }
 
-  const key = input.key.toLowerCase();
-
   if (input.shift) {
+    if (key === '?' || key === '/') {
+      return 'open-help';
+    }
     if (key === 'tab') {
       return 'prev-service';
     }
@@ -77,6 +84,9 @@ export function mapInputToShortcutCommand(input: ShortcutInputLike): ShortcutCom
   }
   if (key === ',') {
     return 'open-settings';
+  }
+  if (key === '/') {
+    return 'open-help';
   }
   if (key === 'r') {
     return 'reload-service';

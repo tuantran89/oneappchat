@@ -222,8 +222,11 @@ export type ShortcutCommand =
   | 'toggle-split-view'
   | 'toggle-dnd'
   | 'reload-service'
+  | 'reset-active-session'
+  | 'add-service'
   | 'lock-app'
   | 'open-settings'
+  | 'open-help'
   | 'next-service'
   | 'prev-service';
 

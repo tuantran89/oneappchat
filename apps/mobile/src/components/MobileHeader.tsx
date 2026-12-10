@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Bell,
   ChevronDown,
   Columns2,
   FolderOpen,
+  HelpCircle,
   Lock,
   MessageSquareText,
   Moon,
@@ -15,6 +16,7 @@ import {
   Search,
   Settings,
   Smartphone,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -54,7 +56,10 @@ export function MobileHeader(): React.ReactElement {
   const reloadActiveService = useMobileStore((s) => s.reloadActiveService);
   const toggleServiceHibernation = useMobileStore((s) => s.toggleServiceHibernation);
   const toggleServiceMute = useMobileStore((s) => s.toggleServiceMute);
+  const deleteService = useMobileStore((s) => s.deleteService);
   const lockNow = useMobileStore((s) => s.lockNow);
+
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   const activeWorkspace = getActiveMobileWorkspace(config);
   const wsServices = activeWorkspace ? getMobileWorkspaceServices(config, activeWorkspace.id) : [];
@@ -220,7 +225,10 @@ export function MobileHeader(): React.ReactElement {
 
           <button
             type="button"
-            onClick={() => setOverflowMenuOpen(!overflowMenuOpen)}
+            onClick={() => {
+              setConfirmRemove(false);
+              setOverflowMenuOpen(!overflowMenuOpen);
+            }}
             aria-label="More actions"
             aria-expanded={overflowMenuOpen}
             data-testid="btn-overflow-menu"
@@ -339,6 +347,36 @@ export function MobileHeader(): React.ReactElement {
                   <Pencil className="h-4 w-4 text-slate-400" />
                   <span>Edit Service</span>
                 </button>
+
+                {confirmRemove ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={async () => {
+                      setConfirmRemove(false);
+                      await deleteService(activeService.id);
+                      await setOverflowMenuOpen(false);
+                    }}
+                    data-testid="menu-confirm-remove-service"
+                    className="flex w-full items-center gap-2.5 rounded-xl bg-rose-600 px-3 py-2
+                      text-left font-semibold text-white"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>{`Confirm Remove ${activeService.name}?`}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfirmRemove(true)}
+                    data-testid="menu-remove-service"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left
+                      font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>Remove Service</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -365,6 +403,19 @@ export function MobileHeader(): React.ReactElement {
                   {unreadNotifs}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => openSheet('help')}
+              data-testid="menu-help"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left
+                font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200
+                dark:hover:bg-slate-800"
+            >
+              <HelpCircle className="h-4 w-4 text-sky-500" />
+              <span>Help &amp; Quick Guide</span>
             </button>
 
             <button

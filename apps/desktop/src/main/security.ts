@@ -34,18 +34,59 @@ export interface WebContentsGuardOptions {
 }
 
 /**
- * Strips `Electron/<version>` and `OneChatApp/<version>` tokens from a User-Agent string
- * so web apps such as WhatsApp Web, Messenger, and Google SSO do not block login.
+ * Builds a canonical pure Google Chrome User-Agent string by stripping `Electron/<ver>`,
+ * `OneChatApp/<ver>`, `@onechat/<pkg>/<ver>`, and `; wv` tokens so web apps such as
+ * WhatsApp Web, Messenger, Zalo, and Google SSO never trigger legacy browser gates.
  *
  * @param userAgent - Original Chromium/Electron user agent string.
- * @returns Sanitized user agent string.
+ * @returns Sanitized canonical Chrome user agent string.
  */
 export function sanitizeUserAgent(userAgent: string): string {
-  return userAgent
+  const cleaned = userAgent
     .replace(/\s*Electron\/\S+/gi, '')
     .replace(/\s*OneChatApp\/\S+/gi, '')
+    .replace(/\s*@onechat\/\S+/gi, '')
+    .replace(/;\s*wv\b/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+
+  const platformMatch = cleaned.match(/^Mozilla\/5\.0\s*(\([^)]+\))/i);
+  const chromeMatch = cleaned.match(/Chrome\/(\d+)(?:\.(\d+\.\d+\.\d+))?/i);
+  if (platformMatch && chromeMatch) {
+    const major = Number.parseInt(chromeMatch[1], 10);
+    const safeMajor = Number.isFinite(major) && major >= 120 ? major : 131;
+    const fullVer =
+      Number.isFinite(major) && major >= 120 && chromeMatch[2]
+        ? `${major}.${chromeMatch[2]}`
+        : `${safeMajor}.0.0.0`;
+    return `Mozilla/5.0 ${platformMatch[1]} AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${fullVer} Safari/537.36`;
+  }
+
+  return cleaned;
+}
+
+/**
+ * Extracts the Chrome major version and Sec-CH-UA-Platform label from a User-Agent string.
+ *
+ * @param sanitizedUa - Sanitized Chrome User-Agent string.
+ * @returns Major version string and Client Hints platform name.
+ */
+export function extractChromeClientHints(sanitizedUa: string): {
+  major: string;
+  platform: string;
+} {
+  const majorMatch = sanitizedUa.match(/Chrome\/(\d+)/i);
+  const majorNum = majorMatch ? Number.parseInt(majorMatch[1], 10) : 131;
+  const major = String(Number.isFinite(majorNum) && majorNum >= 120 ? majorNum : 131);
+
+  let platform = 'Windows';
+  if (/Macintosh|Mac OS X/i.test(sanitizedUa)) {
+    platform = 'macOS';
+  } else if (/Linux/i.test(sanitizedUa) && !/Windows/i.test(sanitizedUa)) {
+    platform = 'Linux';
+  }
+
+  return { major, platform };
 }
 
 /**
@@ -188,9 +229,12 @@ function mapDownloadState(state: string): DownloadRecord['state'] {
 /** Tracks which sessions already have download/permission guards installed. */
 const configuredSessions = new WeakSet<Session>();
 
+/** Tracks which sessions already have User-Agent and Sec-CH-UA header normalization installed. */
+const headerConfiguredSessions = new WeakSet<Session>();
+
 /**
- * Configures strict permission handlers, sanitized User-Agent, and download tracking
- * on an isolated per-service Electron Session.
+ * Configures strict permission handlers, sanitized User-Agent + Sec-CH-UA Client Hints,
+ * and download tracking on an isolated per-service Electron Session.
  *
  * @param sess - Target Electron Session (`persist:service_<id>`).
  * @param options - Security and download callback options.
@@ -199,6 +243,25 @@ export function configureSessionSecurity(sess: Session, options: SessionSecurity
   if (options.stripElectronFromUA) {
     const sanitized = sanitizeUserAgent(sess.getUserAgent());
     sess.setUserAgent(sanitized);
+
+    if (
+      !headerConfiguredSessions.has(sess) &&
+      sess.webRequest &&
+      typeof sess.webRequest.onBeforeSendHeaders === 'function'
+    ) {
+      headerConfiguredSessions.add(sess);
+      const { major, platform } = extractChromeClientHints(sanitized);
+      const secChUa = `"Google Chrome";v="${major}", "Chromium";v="${major}", "Not_A Brand";v="24"`;
+
+      sess.webRequest.onBeforeSendHeaders((details, callback) => {
+        const requestHeaders = { ...details.requestHeaders };
+        requestHeaders['User-Agent'] = sanitized;
+        requestHeaders['Sec-CH-UA'] = secChUa;
+        requestHeaders['Sec-CH-UA-Mobile'] = '?0';
+        requestHeaders['Sec-CH-UA-Platform'] = `"${platform}"`;
+        callback({ requestHeaders });
+      });
+    }
   }
 
   sess.setPermissionRequestHandler((webContents, permission, callback, details) => {

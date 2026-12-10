@@ -40,7 +40,8 @@ export type MobileSheetType =
   | 'notifications'
   | 'catalog'
   | 'settings'
-  | 'workspaces';
+  | 'workspaces'
+  | 'help';
 
 /**
  * Input payload for adding a new service instance on mobile.
@@ -604,6 +605,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
             : ws.splitServiceId;
         return { ...ws, activeServiceId: nextActive, splitServiceId: nextSplit };
       });
+      await getMobileEngine()
+        .resetServiceSession({ serviceId })
+        .catch(() => {});
       await persistConfig(
         {
           ...config,

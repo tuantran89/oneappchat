@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Lock, Moon, Plus, Settings, Shield, Trash2, Upload, X } from 'lucide-react';
-import { useAppStore } from '../stores/useAppStore';
+import {
+  Download,
+  Lock,
+  Moon,
+  Plus,
+  Settings,
+  Shield,
+  Sliders,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { getWorkspaceServices, useAppStore } from '../stores/useAppStore';
 
 type SettingsTab = 'general' | 'workspaces' | 'focus' | 'security' | 'backup';
 
@@ -16,6 +27,8 @@ export function SettingsModal(): React.ReactElement {
   const addWorkspace = useAppStore((s) => s.addWorkspace);
   const renameWorkspace = useAppStore((s) => s.renameWorkspace);
   const deleteWorkspace = useAppStore((s) => s.deleteWorkspace);
+  const deleteService = useAppStore((s) => s.deleteService);
+  const openModal = useAppStore((s) => s.openModal);
   const setPin = useAppStore((s) => s.setPin);
   const disablePin = useAppStore((s) => s.disablePin);
   const exportBackup = useAppStore((s) => s.exportBackup);
@@ -300,39 +313,85 @@ export function SettingsModal(): React.ReactElement {
                   </button>
                 </form>
 
-                <div className="space-y-2">
-                  {config.workspaces.map((ws) => (
-                    <div
-                      key={ws.id}
-                      className="flex items-center gap-2 rounded-xl border border-slate-200 p-2.5
-                        dark:border-slate-800"
-                    >
-                      <span className="text-base">{ws.icon}</span>
-                      <input
-                        type="text"
-                        defaultValue={ws.name}
-                        aria-label={`Rename ${ws.name}`}
-                        onBlur={(event) => {
-                          if (event.target.value.trim() && event.target.value !== ws.name) {
-                            renameWorkspace(ws.id, event.target.value);
-                          }
-                        }}
-                        className="flex-1 rounded border border-transparent bg-transparent px-1.5
-                          py-1 font-medium hover:border-slate-300 focus:border-blue-500
-                          focus:outline-none dark:hover:border-slate-700"
-                      />
-                      <button
-                        type="button"
-                        disabled={config.workspaces.length <= 1}
-                        onClick={() => deleteWorkspace(ws.id)}
-                        aria-label={`Delete workspace ${ws.name}`}
-                        className="rounded p-1.5 text-slate-400 hover:bg-rose-50
-                          hover:text-rose-600 disabled:opacity-30 dark:hover:bg-rose-950/50"
+                <div className="space-y-2.5">
+                  {config.workspaces.map((ws) => {
+                    const wsServices = getWorkspaceServices(config, ws.id);
+                    return (
+                      <div
+                        key={ws.id}
+                        className="space-y-2 rounded-xl border border-slate-200 p-3
+                          dark:border-slate-800"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                        <div className="flex items-center gap-2">
+                          <span className="text-base">{ws.icon}</span>
+                          <input
+                            type="text"
+                            defaultValue={ws.name}
+                            aria-label={`Rename ${ws.name}`}
+                            onBlur={(event) => {
+                              if (event.target.value.trim() && event.target.value !== ws.name) {
+                                renameWorkspace(ws.id, event.target.value);
+                              }
+                            }}
+                            className="flex-1 rounded border border-transparent bg-transparent
+                              px-1.5 py-1 font-semibold hover:border-slate-300
+                              focus:border-blue-500 focus:outline-none dark:hover:border-slate-700"
+                          />
+                          <button
+                            type="button"
+                            disabled={config.workspaces.length <= 1}
+                            onClick={() => deleteWorkspace(ws.id)}
+                            aria-label={`Delete workspace ${ws.name}`}
+                            className="rounded p-1.5 text-slate-400 hover:bg-rose-50
+                              hover:text-rose-600 disabled:opacity-30 dark:hover:bg-rose-950/50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        {wsServices.length > 0 ? (
+                          <div className="space-y-1 border-t border-slate-100 pt-2 dark:border-slate-800/80">
+                            {wsServices.map((svc) => (
+                              <div
+                                key={svc.id}
+                                data-testid={`settings-service-row-${svc.id}`}
+                                className="flex items-center justify-between rounded-lg
+                                  bg-slate-50 px-2.5 py-1.5 dark:bg-slate-950/60"
+                              >
+                                <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                                  {svc.name}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openModal('serviceCatalog', svc.id)}
+                                    aria-label={`Edit ${svc.name}`}
+                                    className="rounded p-1 text-slate-500 hover:bg-slate-200
+                                      dark:hover:bg-slate-800"
+                                  >
+                                    <Sliders className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteService(svc.id)}
+                                    aria-label={`Remove ${svc.name}`}
+                                    data-testid={`settings-remove-service-${svc.id}`}
+                                    className="rounded p-1 text-rose-500 hover:bg-rose-500/15"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-slate-400">
+                            No chat services in this workspace.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

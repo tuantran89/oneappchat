@@ -6,6 +6,7 @@ import type { Session, WebContents } from 'electron';
 import {
   attachWebContentsGuards,
   configureSessionSecurity,
+  extractChromeClientHints,
   isAllowedInternalNavigation,
   isHttpsOrigin,
   sanitizeFolderName,
@@ -32,16 +33,38 @@ describe('security module', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('strips Electron and OneChatApp tokens from User-Agent', () => {
-    const raw =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-      'OneChatApp/1.0.0 Chrome/130.0.0.0 Electron/33.2.0 Safari/537.36';
-    const sanitized = sanitizeUserAgent(raw);
+  it('strips Electron, OneChatApp, and @onechat/desktop tokens into a canonical Chrome UA', () => {
+    const rawPackaged =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+      'OneChatApp/1.0.0 Chrome/130.0.6723.137 Electron/33.2.0 Safari/537.36';
+    const sanitized = sanitizeUserAgent(rawPackaged);
 
-    expect(sanitized).not.toContain('Electron/');
-    expect(sanitized).not.toContain('OneChatApp/');
-    expect(sanitized).toContain('Chrome/130.0.0.0');
-    expect(sanitized).toContain('Safari/537.36');
+    expect(sanitized).toBe(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.137 Safari/537.36',
+    );
+
+    const rawDev =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+      '@onechat/desktop/1.0.0 Chrome/130.0.6723.137 Electron/33.2.1 Safari/537.36';
+    expect(sanitizeUserAgent(rawDev)).not.toContain('@onechat/desktop');
+    expect(sanitizeUserAgent(rawDev)).toContain('Chrome/130.0.6723.137');
+
+    expect(extractChromeClientHints(sanitized)).toEqual({
+      major: '130',
+      platform: 'Windows',
+    });
+    expect(
+      extractChromeClientHints(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36',
+      ),
+    ).toEqual({
+      major: '131',
+      platform: 'macOS',
+    });
+    expect(extractChromeClientHints('Mozilla/5.0 (X11; Linux x86_64) Chrome/99.0')).toEqual({
+      major: '131',
+      platform: 'Linux',
+    });
   });
 
   it('sanitizes download subfolder names against path traversal and illegal characters', () => {
@@ -100,6 +123,10 @@ describe('security module', () => {
     const handlers: {
       request?: (...args: unknown[]) => void;
       check?: (...args: unknown[]) => boolean;
+      beforeSend?: (
+        details: { requestHeaders: Record<string, string> },
+        cb: (res: { requestHeaders: Record<string, string> }) => void,
+      ) => void;
     } = {};
     let currentUa = 'Chrome/130.0 Electron/33.0 OneChatApp/1.0';
 
@@ -107,6 +134,11 @@ describe('security module', () => {
       getUserAgent: () => currentUa,
       setUserAgent: (ua: string) => {
         currentUa = ua;
+      },
+      webRequest: {
+        onBeforeSendHeaders: jest.fn((fn: typeof handlers.beforeSend) => {
+          handlers.beforeSend = fn;
+        }),
       },
       setPermissionRequestHandler: jest.fn((fn: (...args: unknown[]) => void) => {
         handlers.request = fn;
@@ -130,6 +162,13 @@ describe('security module', () => {
     });
 
     expect(currentUa).toBe('Chrome/130.0');
+
+    let outHeaders: Record<string, string> = {};
+    handlers.beforeSend?.({ requestHeaders: { Accept: '*/*' } }, (res) => {
+      outHeaders = res.requestHeaders;
+    });
+    expect(outHeaders['Sec-CH-UA']).toContain('"Google Chrome";v="130"');
+    expect(outHeaders['Sec-CH-UA-Mobile']).toBe('?0');
 
     // Permission request checks
     const cb = jest.fn();

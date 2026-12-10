@@ -173,6 +173,92 @@ export function buildNotificationShimScript(nonce: string): string {
 }
 
 /**
+ * Builds an idempotent script injected into WhatsApp Web views to detect if a stale
+ * Service Worker cached the legacy `"WhatsApp works with Google Chrome 100+"` browser-gate
+ * screen. If detected, unregisters all Service Workers and clears CacheStorage so the main
+ * process can reload cleanly without losing IndexedDB/cookie login state.
+ *
+ * @returns JavaScript expression resolving to `true` when stale browser-gate cache was purged.
+ */
+export function buildWhatsAppGateHealerScript(): string {
+  return `(async function() {
+  try {
+    if (navigator.userAgentData && !window.__onechatUaDataPatched) {
+      window.__onechatUaDataPatched = true;
+      var chromeMatch = navigator.userAgent.match(/Chrome\\/(\\d+)/);
+      var major = chromeMatch ? chromeMatch[1] : '131';
+      var fullVer = (navigator.userAgent.match(/Chrome\\/([\\d.]+)/) || [])[1] || (major + '.0.0.0');
+      var brands = [
+        { brand: 'Google Chrome', version: major },
+        { brand: 'Chromium', version: major },
+        { brand: 'Not_A Brand', version: '24' }
+      ];
+      var uaData = {
+        brands: brands,
+        mobile: false,
+        platform: 'Windows',
+        getHighEntropyValues: function() {
+          return Promise.resolve({
+            brands: brands,
+            fullVersionList: [
+              { brand: 'Google Chrome', version: fullVer },
+              { brand: 'Chromium', version: fullVer },
+              { brand: 'Not_A Brand', version: '24.0.0.0' }
+            ],
+            mobile: false,
+            platform: 'Windows',
+            platformVersion: '15.0.0',
+            architecture: 'x86',
+            bitness: '64',
+            model: '',
+            uaFullVersion: fullVer
+          });
+        },
+        toJSON: function() {
+          return { brands: brands, mobile: false, platform: 'Windows' };
+        }
+      };
+      try {
+        Object.defineProperty(navigator, 'userAgentData', {
+          get: function() { return uaData; },
+          configurable: true
+        });
+      } catch (_) {}
+    }
+    if (!location.hostname || !location.hostname.toLowerCase().endsWith('whatsapp.com')) {
+      return false;
+    }
+    var hasActiveUi = Boolean(
+      document.querySelector('#pane-side, #side, canvas, [data-ref], [data-testid="qrcode"]')
+    );
+    if (hasActiveUi) {
+      return false;
+    }
+    var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
+    var hasChromeLink = Boolean(document.querySelector('a[href*="google.com/chrome"]'));
+    var isBrowserGate =
+      hasChromeLink ||
+      /(works with|requires|update)\\s+Google\\s+Chrome/i.test(bodyText) ||
+      /Chrome\\s+\\d{2,3}\\+/i.test(bodyText);
+    if (!isBrowserGate) {
+      return false;
+    }
+    if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+      var regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(function(r) { return r.unregister(); }));
+    }
+    if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+      var keys = await caches.keys();
+      await Promise.all(keys.map(function(k) { return caches.delete(k); }));
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+})();`;
+}
+
+/**
  * Manages the lifecycle, session isolation, split-view layout, modal z-order suspension,
  * hibernation, audio mute, zoom, custom CSS, and find-in-page state of all service
  * `WebContentsView` instances.
@@ -203,6 +289,8 @@ export class ViewManager {
   private readonly sleepingIds = new Set<string>();
 
   private readonly activeAudioIds = new Set<string>();
+
+  private readonly healedBrowserGateIds = new Set<string>();
 
   private activePrimaryId: string | null = null;
 
@@ -633,7 +721,8 @@ export class ViewManager {
   }
 
   /**
-   * Destroys and removes a deleted service from all internal maps.
+   * Destroys and removes a deleted service from all internal maps and purges its
+   * isolated `persist:service_<id>` session storage on disk.
    *
    * @param serviceId - Service ID to remove.
    */
@@ -641,6 +730,16 @@ export class ViewManager {
     this.destroyView(serviceId);
     const hadSleep = this.sleepingIds.delete(serviceId);
     const hadAudio = this.activeAudioIds.delete(serviceId);
+    this.healedBrowserGateIds.delete(serviceId);
+
+    try {
+      const serviceSession = session.fromPartition(`persist:service_${serviceId}`);
+      if (typeof serviceSession?.clearStorageData === 'function') {
+        serviceSession.clearStorageData().catch(() => {});
+      }
+    } catch {
+      // Non-fatal in mocked unit test environments without a backing partition store.
+    }
 
     if (this.activePrimaryId === serviceId) {
       this.activePrimaryId = null;
@@ -958,6 +1057,33 @@ export class ViewManager {
 
     webContents.on('dom-ready', () => {
       webContents.executeJavaScript(buildNotificationShimScript(notifNonce)).catch(() => {});
+      webContents
+        .executeJavaScript(buildWhatsAppGateHealerScript())
+        .then(async (needsHeal) => {
+          if (
+            !needsHeal ||
+            service.recipeId !== 'whatsapp' ||
+            this.healedBrowserGateIds.has(service.id) ||
+            webContents.isDestroyed()
+          ) {
+            return;
+          }
+          this.healedBrowserGateIds.add(service.id);
+          try {
+            await serviceSession.clearStorageData({
+              storages: ['serviceworkers', 'cachestorage'],
+            });
+            if (typeof serviceSession.clearCache === 'function') {
+              await serviceSession.clearCache();
+            }
+          } catch {
+            // Proceed with hard reload even if partial storage clear fails.
+          }
+          if (!webContents.isDestroyed()) {
+            webContents.reloadIgnoringCache();
+          }
+        })
+        .catch(() => {});
       const latest = this.findService(service.id);
       if (latest) {
         const latestWs = this.getConfig().workspaces.find((w) => w.id === latest.workspaceId);

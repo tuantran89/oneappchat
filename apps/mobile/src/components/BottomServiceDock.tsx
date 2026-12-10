@@ -1,5 +1,5 @@
 import React from 'react';
-import { Moon, Plus, VolumeX } from 'lucide-react';
+import { Moon, Pencil, Plus, VolumeX } from 'lucide-react';
 import { getRecipe } from '@onechat/shared';
 import {
   getActiveMobileWorkspace,
@@ -50,55 +50,77 @@ export function BottomServiceDock(): React.ReactElement {
           }
 
           return (
-            <button
+            <div
               key={service.id}
-              type="button"
-              onClick={() => selectService(service.id)}
-              aria-current={isPrimary ? 'page' : undefined}
-              data-testid={`dock-service-${service.id}`}
-              className={`relative flex shrink-0 items-center gap-2 rounded-xl border px-2.5 py-1.5
-                text-xs font-medium transition active:scale-95 ${cardStateClass}`}
+              className={`relative flex shrink-0 items-center rounded-xl border text-xs
+                font-medium transition ${cardStateClass}`}
             >
-              <span
-                className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg
-                  text-[11px] font-bold text-white shadow-sm"
-                style={{
-                  backgroundColor: recipe.accentColor,
-                  opacity: isSleeping ? 0.55 : 1,
+              <button
+                type="button"
+                onClick={() => selectService(service.id)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  openSheet('catalog', service.id);
                 }}
+                aria-current={isPrimary ? 'page' : undefined}
+                data-testid={`dock-service-${service.id}`}
+                className="flex items-center gap-2 px-2.5 py-1.5 active:scale-95"
               >
-                {recipe.shortCode}
+                <span
+                  className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg
+                    text-[11px] font-bold text-white shadow-sm"
+                  style={{
+                    backgroundColor: recipe.accentColor,
+                    opacity: isSleeping ? 0.55 : 1,
+                  }}
+                >
+                  {recipe.shortCode}
 
-                {direct > 0 && (
-                  <span
-                    data-testid={`badge-direct-${service.id}`}
-                    className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center
-                      justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white"
-                  >
-                    {direct > 99 ? '99+' : direct}
-                  </span>
-                )}
+                  {direct > 0 && (
+                    <span
+                      data-testid={`badge-direct-${service.id}`}
+                      className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center
+                        justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold
+                        text-white"
+                    >
+                      {direct > 99 ? '99+' : direct}
+                    </span>
+                  )}
 
-                {direct === 0 && indirect > 0 && (
-                  <span
-                    data-testid={`badge-indirect-${service.id}`}
-                    className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-slate-400
-                      ring-2 ring-white dark:ring-slate-900"
+                  {direct === 0 && indirect > 0 && (
+                    <span
+                      data-testid={`badge-indirect-${service.id}`}
+                      className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-slate-400
+                        ring-2 ring-white dark:ring-slate-900"
+                    />
+                  )}
+                </span>
+
+                <span className="max-w-[84px] truncate">{service.name}</span>
+
+                {isSleeping && (
+                  <Moon
+                    data-testid={`icon-sleeping-${service.id}`}
+                    className="h-3 w-3 shrink-0 text-amber-500"
                   />
                 )}
-              </span>
 
-              <span className="max-w-[84px] truncate">{service.name}</span>
+                {service.isMuted && <VolumeX className="h-3 w-3 shrink-0 text-slate-400" />}
+              </button>
 
-              {isSleeping && (
-                <Moon
-                  data-testid={`icon-sleeping-${service.id}`}
-                  className="h-3 w-3 shrink-0 text-amber-500"
-                />
+              {isPrimary && (
+                <button
+                  type="button"
+                  onClick={() => openSheet('catalog', service.id)}
+                  aria-label={`Edit or remove ${service.name}`}
+                  data-testid={`dock-edit-${service.id}`}
+                  className="mr-1.5 rounded-lg p-1 text-slate-500 hover:bg-slate-200/70
+                    dark:text-slate-400 dark:hover:bg-slate-700/70"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
               )}
-
-              {service.isMuted && <VolumeX className="h-3 w-3 shrink-0 text-slate-400" />}
-            </button>
+            </div>
           );
         })}
 

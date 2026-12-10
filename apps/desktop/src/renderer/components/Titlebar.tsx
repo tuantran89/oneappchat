@@ -1,5 +1,5 @@
 import React from 'react';
-import { Cpu, MessageSquare, Moon, Search } from 'lucide-react';
+import { Cpu, HelpCircle, MessageSquare, Moon, Search } from 'lucide-react';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { isDndCurrentlyActive, RAM_SAVED_PER_VIEW_MB } from '../lib/utils';
 
@@ -94,6 +94,21 @@ export function Titlebar(): React.ReactElement {
           <Cpu className="h-3 w-3" />
           <span>{`${ramSavedMb} MB saved`}</span>
         </span>
+
+        <button
+          type="button"
+          onClick={() => openModal('help')}
+          title="Help & Keyboard Shortcuts (F1)"
+          aria-label="Help & Keyboard Shortcuts"
+          data-testid="btn-titlebar-help"
+          className="flex h-6 items-center gap-1 rounded-md border border-slate-300/80
+            bg-white/80 px-2 text-[11px] font-medium text-slate-600 transition
+            hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900
+            dark:text-slate-300 dark:hover:border-blue-500"
+        >
+          <HelpCircle className="h-3.5 w-3.5" />
+          <span>Help</span>
+        </button>
       </div>
     </header>
   );

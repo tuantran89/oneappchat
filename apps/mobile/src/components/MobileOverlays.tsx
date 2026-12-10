@@ -2,14 +2,19 @@ import React, { useState } from 'react';
 import {
   BellOff,
   CheckCheck,
+  Columns2,
   Download,
   Fingerprint,
+  FolderOpen,
+  HelpCircle,
   KeyRound,
   Lock,
   Plus,
+  QrCode,
   RotateCcw,
   Send,
   Shield,
+  Smartphone,
   Trash2,
   Upload,
   Volume2,
@@ -37,6 +42,7 @@ export function WorkspaceSheet(): React.ReactElement {
   const addWorkspace = useMobileStore((s) => s.addWorkspace);
   const deleteWorkspace = useMobileStore((s) => s.deleteWorkspace);
   const toggleWorkspaceMute = useMobileStore((s) => s.toggleWorkspaceMute);
+  const deleteService = useMobileStore((s) => s.deleteService);
 
   const [newName, setNewName] = useState('');
   const [newIcon, setNewIcon] = useState<string>('🚀');
@@ -90,71 +96,100 @@ export function WorkspaceSheet(): React.ReactElement {
             {config.workspaces.map((ws) => {
               const isActive = ws.id === config.activeWorkspaceId;
               const counts = computeWorkspaceBadges(ws.id, config.services, badges);
-              const svcCount = config.services.filter((s) => s.workspaceId === ws.id).length;
+              const wsServices = getMobileWorkspaceServices(config, ws.id);
+              const svcCount = wsServices.length;
 
               return (
                 <div
                   key={ws.id}
                   data-testid={`workspace-row-${ws.id}`}
-                  className={`flex items-center justify-between gap-2 rounded-2xl border p-2.5 ${
+                  className={`space-y-2 rounded-2xl border p-2.5 ${
                     isActive
                       ? 'border-blue-500 bg-blue-500/10'
                       : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950/60'
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => switchWorkspace(ws.id)}
-                    data-testid={`btn-select-workspace-${ws.id}`}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                  >
-                    <span className="text-lg">{ws.icon}</span>
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-900 dark:text-slate-100">
-                        {ws.name}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {`${svcCount} service${svcCount === 1 ? '' : 's'}`}
-                      </p>
-                    </div>
-                    {counts.direct > 0 && (
-                      <span
-                        className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold
-                          text-white"
-                      >
-                        {counts.direct}
-                      </span>
-                    )}
-                  </button>
-
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => toggleWorkspaceMute(ws.id)}
-                      aria-label={ws.isMuted ? `Unmute ${ws.name}` : `Mute ${ws.name}`}
-                      data-testid={`btn-mute-workspace-${ws.id}`}
-                      className="rounded-xl p-2 text-slate-500 hover:bg-slate-200
-                        dark:hover:bg-slate-800"
+                      onClick={() => switchWorkspace(ws.id)}
+                      data-testid={`btn-select-workspace-${ws.id}`}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
-                      {ws.isMuted ? (
-                        <VolumeX className="h-4 w-4 text-rose-500" />
-                      ) : (
-                        <Volume2 className="h-4 w-4" />
+                      <span className="text-lg">{ws.icon}</span>
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                          {ws.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {`${svcCount} service${svcCount === 1 ? '' : 's'}`}
+                        </p>
+                      </div>
+                      {counts.direct > 0 && (
+                        <span
+                          className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold
+                            text-white"
+                        >
+                          {counts.direct}
+                        </span>
                       )}
                     </button>
 
-                    {config.workspaces.length > 1 && (
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => deleteWorkspace(ws.id)}
-                        aria-label={`Delete ${ws.name}`}
-                        data-testid={`btn-delete-workspace-${ws.id}`}
-                        className="rounded-xl p-2 text-rose-500 hover:bg-rose-500/10"
+                        onClick={() => toggleWorkspaceMute(ws.id)}
+                        aria-label={ws.isMuted ? `Unmute ${ws.name}` : `Mute ${ws.name}`}
+                        data-testid={`btn-mute-workspace-${ws.id}`}
+                        className="rounded-xl p-2 text-slate-500 hover:bg-slate-200
+                          dark:hover:bg-slate-800"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        {ws.isMuted ? (
+                          <VolumeX className="h-4 w-4 text-rose-500" />
+                        ) : (
+                          <Volume2 className="h-4 w-4" />
+                        )}
                       </button>
-                    )}
+
+                      {config.workspaces.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => deleteWorkspace(ws.id)}
+                          aria-label={`Delete ${ws.name}`}
+                          data-testid={`btn-delete-workspace-${ws.id}`}
+                          className="rounded-xl p-2 text-rose-500 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {wsServices.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 border-t border-slate-200/70 pt-2 dark:border-slate-800">
+                      {wsServices.map((svc) => (
+                        <div
+                          key={svc.id}
+                          className="inline-flex items-center gap-1 rounded-xl border
+                            border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-700
+                            dark:bg-slate-900"
+                        >
+                          <span className="max-w-[110px] truncate font-medium text-slate-700 dark:text-slate-200">
+                            {svc.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => deleteService(svc.id)}
+                            aria-label={`Remove ${svc.name}`}
+                            data-testid={`ws-remove-service-${svc.id}`}
+                            className="rounded p-0.5 text-rose-500 hover:bg-rose-500/15"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -991,6 +1026,139 @@ export function MobileLockScreen(): React.ReactElement {
           </p>
         )}
       </form>
+    </div>
+  );
+}
+
+/**
+ * Mobile Help & Quick Guide bottom sheet explaining Multi-Account `ProfileStore`,
+ * Focus vs Desktop QR modes, 1-Tap Shared Shelf attachment, PC LAN QR Sync, and Service Removal.
+ */
+export function HelpSheet(): React.ReactElement {
+  const config = useMobileStore((s) => s.config);
+  const closeSheet = useMobileStore((s) => s.closeSheet);
+  const openSheet = useMobileStore((s) => s.openSheet);
+  const reloadActiveService = useMobileStore((s) => s.reloadActiveService);
+
+  const activeWs = getActiveMobileWorkspace(config);
+  const hasActiveService = Boolean(activeWs?.activeServiceId);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Help and Quick Guide"
+      data-testid="sheet-help"
+      className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
+    >
+      <button
+        type="button"
+        aria-label="Close help sheet"
+        onClick={() => closeSheet()}
+        className="flex-1 cursor-default bg-transparent"
+      />
+
+      <div
+        className="safe-bottom relative max-h-[84vh] w-full overflow-hidden rounded-t-3xl border-t
+          border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div
+          className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5
+            dark:border-slate-800"
+        >
+          <div className="flex items-center gap-2">
+            <HelpCircle className="h-4 w-4 text-sky-500" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              OneChatApp Mobile Guide (v1.0.1)
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => closeSheet()}
+            aria-label="Close help"
+            data-testid="btn-close-help"
+            className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="max-h-[70vh] space-y-3 overflow-y-auto p-4 text-xs">
+          <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+              <Smartphone className="h-3.5 w-3.5 text-blue-500" />
+              <span>Focus Mode vs Desktop Mode (Zalo / WhatsApp / Messenger)</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              Tap the mode chip in the top bar to switch between <strong>Desktop</strong> (full
+              pan/pinch-zoom canvas—ideal for scanning login QR codes) and <strong>Focus</strong>{' '}
+              (single-column phone layout with the <strong>Chats</strong> list toggle).
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+              <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+              <span>Edit or Remove Any Chat Service</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              Tap the pencil icon on the active service tab in the bottom dock, open the top-right{' '}
+              <strong>⋮</strong> menu → <strong>Remove Service</strong>, or manage services inside
+              the <strong>Workspaces</strong> sheet.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+              <FolderOpen className="h-3.5 w-3.5 text-emerald-500" />
+              <span>1-Tap Cross-Chat Photo &amp; PDF Forwarding</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              Long-press any photo in a chat (or use Android <strong>Share → OneChatApp</strong>) to
+              arm it on the <strong>Shared Media Shelf</strong>. Then tap the paperclip button in
+              another chat to attach it in 1 tap!
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+              <Columns2 className="h-3.5 w-3.5 text-violet-500" />
+              <span>Foldable / Tablet Split View &amp; PC LAN QR Sync</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              Use <strong>⋮ → Split View</strong> on wide screens to run two chats side-by-side, or
+              tap the <strong>QR</strong> icon to pair with OneChatApp Desktop over encrypted Wi-Fi.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              disabled={!hasActiveService}
+              onClick={async () => {
+                await reloadActiveService(true);
+                await closeSheet();
+              }}
+              data-testid="btn-mobile-help-hard-reload"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2
+                font-semibold text-white disabled:opacity-40"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Hard Reload Active Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openSheet('lansync')}
+              data-testid="btn-mobile-help-lansync"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3
+                py-2 font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              <span>Open PC LAN QR Sync</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

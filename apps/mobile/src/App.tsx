@@ -4,6 +4,7 @@ import { MobileCatalogModal } from './components/MobileCatalogModal';
 import { MobileHeader } from './components/MobileHeader';
 import { MobileLanSyncSheet } from './components/MobileLanSyncSheet';
 import {
+  HelpSheet,
   MobileLockScreen,
   NotificationsSheet,
   SettingsSheet,
@@ -104,6 +105,7 @@ export function App(): React.ReactElement {
       {activeSheet === 'snippets' && <SnippetsSheet />}
       {activeSheet === 'notifications' && <NotificationsSheet />}
       {activeSheet === 'settings' && <SettingsSheet />}
+      {activeSheet === 'help' && <HelpSheet />}
 
       {/* Transient Toast Pill */}
       {toastMessage && (

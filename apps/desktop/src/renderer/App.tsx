@@ -10,6 +10,7 @@ import { SnippetsDrawer } from './components/SnippetsDrawer';
 import { QuickSwitcher } from './components/QuickSwitcher';
 import { ServiceCatalogModal } from './components/ServiceCatalogModal';
 import { SettingsModal } from './components/SettingsModal';
+import { HelpModal } from './components/HelpModal';
 import { AppLockScreen, PrivacyBlurCover } from './components/PrivacyOverlays';
 import { useAppStore } from './stores/useAppStore';
 
@@ -23,6 +24,7 @@ export function App(): React.ReactElement {
   const theme = useAppStore((s) => s.config.settings.theme);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const activeModal = useAppStore((s) => s.activeModal);
+  const contextMenuServiceId = useAppStore((s) => s.contextMenuServiceId);
   const isLocked = useAppStore((s) => s.isLocked);
   const isPrivacyBlurred = useAppStore((s) => s.isPrivacyBlurred);
   const toastMessage = useAppStore((s) => s.toastMessage);
@@ -80,7 +82,7 @@ export function App(): React.ReactElement {
   // Keep native WebContentsView visibility synced whenever overlays toggle
   useEffect(() => {
     syncOverlayState();
-  }, [activeModal, isLocked, isPrivacyBlurred, syncOverlayState]);
+  }, [activeModal, contextMenuServiceId, isLocked, isPrivacyBlurred, syncOverlayState]);
 
   // Auto-dismiss transient toast notifications
   useEffect(() => {
@@ -94,6 +96,11 @@ export function App(): React.ReactElement {
   // Renderer-side keyboard shortcuts complementing main-process IPC shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'F1') {
+        event.preventDefault();
+        handleShortcutCommand('open-help');
+        return;
+      }
       const mod = event.ctrlKey || event.metaKey;
       if (!mod) {
         return;
@@ -183,6 +190,7 @@ export function App(): React.ReactElement {
       {activeModal === 'quickSwitcher' && <QuickSwitcher />}
       {activeModal === 'serviceCatalog' && <ServiceCatalogModal />}
       {activeModal === 'settings' && <SettingsModal />}
+      {activeModal === 'help' && <HelpModal />}
       {isPrivacyBlurred && !isLocked && <PrivacyBlurCover />}
       {isLocked && <AppLockScreen />}
     </div>

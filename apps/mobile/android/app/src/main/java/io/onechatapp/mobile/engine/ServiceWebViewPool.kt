@@ -168,10 +168,11 @@ class ServiceWebViewPool(
             }
         }
 
-        // Clean up WebViews belonging to deleted services
+        // Clean up WebViews and isolated ProfileStore data belonging to deleted services
         val deletedIds = slots.keys.filter { !activeIds.contains(it) }
         for (deletedId in deletedIds) {
             destroySlot(deletedId)
+            purgeProfileStorage(toProfileName(deletedId))
             hibernated.remove(deletedId)
             descriptors.remove(deletedId)
         }
@@ -289,7 +290,16 @@ class ServiceWebViewPool(
     fun resetServiceSession(serviceId: String) {
         val profileName = toProfileName(serviceId)
         destroySlot(serviceId)
+        purgeProfileStorage(profileName)
 
+        hibernated[serviceId] = false
+        if (serviceId == primaryServiceId || serviceId == secondaryServiceId) {
+            ensureSlot(serviceId)
+            applyStageVisibilityAndBounds()
+        }
+    }
+
+    private fun purgeProfileStorage(profileName: String) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             try {
                 val store = ProfileStore.getInstance()
@@ -309,12 +319,6 @@ class ServiceWebViewPool(
             }
         } else {
             clearDefaultWebViewStorageFallback()
-        }
-
-        hibernated[serviceId] = false
-        if (serviceId == primaryServiceId || serviceId == secondaryServiceId) {
-            ensureSlot(serviceId)
-            applyStageVisibilityAndBounds()
         }
     }
 
@@ -1037,10 +1041,84 @@ class ServiceWebViewPool(
         val quotedViewport = JSONObject.quote(viewportContent)
         val quotedRecipe = JSONObject.quote(descriptor.recipeId)
         val quotedNonce = JSONObject.quote(slot.nonce)
+        val isDesktopMode = slot.appliedMode == "desktop-focus" || slot.appliedMode == "desktop-pan"
 
         val script = """
             (function() {
               try {
+                if ($isDesktopMode && navigator.userAgentData && !window.__onechatUaDataPatched) {
+                  window.__onechatUaDataPatched = true;
+                  var brands = [
+                    { brand: 'Google Chrome', version: '131' },
+                    { brand: 'Chromium', version: '131' },
+                    { brand: 'Not_A Brand', version: '24' }
+                  ];
+                  var uaData = {
+                    brands: brands,
+                    mobile: false,
+                    platform: 'Windows',
+                    getHighEntropyValues: function() {
+                      return Promise.resolve({
+                        brands: brands,
+                        fullVersionList: [
+                          { brand: 'Google Chrome', version: '131.0.0.0' },
+                          { brand: 'Chromium', version: '131.0.0.0' },
+                          { brand: 'Not_A Brand', version: '24.0.0.0' }
+                        ],
+                        mobile: false,
+                        platform: 'Windows',
+                        platformVersion: '15.0.0',
+                        architecture: 'x86',
+                        bitness: '64',
+                        model: '',
+                        uaFullVersion: '131.0.0.0'
+                      });
+                    },
+                    toJSON: function() {
+                      return { brands: brands, mobile: false, platform: 'Windows' };
+                    }
+                  };
+                  try {
+                    Object.defineProperty(navigator, 'userAgentData', {
+                      get: function() { return uaData; },
+                      configurable: true
+                    });
+                  } catch (_) {}
+                }
+
+                if (
+                  $quotedRecipe === 'whatsapp' &&
+                  location.hostname &&
+                  location.hostname.toLowerCase().indexOf('whatsapp.com') !== -1 &&
+                  !sessionStorage.getItem('__onechat_wa_healed')
+                ) {
+                  var hasWaUi = !!(document.querySelector('#pane-side, #side, canvas, [data-ref], [data-testid="qrcode"]'));
+                  var bodyTxt = (document.body && document.body.innerText) ? document.body.innerText : '';
+                  var isGate = !hasWaUi && (
+                    !!document.querySelector('a[href*="google.com/chrome"]') ||
+                    /(works with|requires|update)\s+Google\s+Chrome/i.test(bodyTxt) ||
+                    /Chrome\s+\d{2,3}\+/i.test(bodyTxt)
+                  );
+                  if (isGate) {
+                    sessionStorage.setItem('__onechat_wa_healed', '1');
+                    Promise.all([
+                      navigator.serviceWorker && navigator.serviceWorker.getRegistrations
+                        ? navigator.serviceWorker.getRegistrations().then(function(rs) {
+                            return Promise.all(rs.map(function(r) { return r.unregister(); }));
+                          })
+                        : Promise.resolve(),
+                      typeof caches !== 'undefined' && caches.keys
+                        ? caches.keys().then(function(ks) {
+                            return Promise.all(ks.map(function(k) { return caches.delete(k); }));
+                          })
+                        : Promise.resolve()
+                    ]).finally(function() {
+                      location.reload();
+                    });
+                    return;
+                  }
+                }
+
                 var head = document.head || document.documentElement;
                 if (head) {
                   var vp = document.querySelector('meta[name="viewport"]');

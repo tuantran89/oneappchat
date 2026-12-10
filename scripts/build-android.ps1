@@ -34,6 +34,7 @@ $androidDir = Join-Path $mobileDir "android"
 $distDir = Join-Path $mobileDir "dist"
 $publicAssetsDir = Join-Path $androidDir "app\src\main\assets\public"
 $releaseOutDir = Join-Path $mobileDir "release"
+$pkgVersion = (Get-Content (Join-Path $mobileDir "package.json") -Raw | ConvertFrom-Json).version
 
 # Ensure local.properties points to D:\Android\Sdk
 $escapedSdk = $SdkRoot.Replace("\", "\\").Replace(":", "\:")
@@ -114,21 +115,21 @@ if ($Target -in @("apk-debug", "all")) {
   $producedArtifacts += Copy-BuildArtifact `
     -SearchDir (Join-Path $androidDir "app\build\outputs\apk\sideload\debug") `
     -Filter "*.apk" `
-    -DestFileName "OneChatApp-1.0.0-debug.apk"
+    -DestFileName "OneChatApp-$pkgVersion-debug.apk"
 }
 
 if ($Target -in @("apk-release", "all")) {
   $producedArtifacts += Copy-BuildArtifact `
     -SearchDir (Join-Path $androidDir "app\build\outputs\apk\sideload\release") `
     -Filter "*.apk" `
-    -DestFileName "OneChatApp-1.0.0-release.apk"
+    -DestFileName "OneChatApp-$pkgVersion-release.apk"
 }
 
 if ($Target -in @("aab-playstore", "all")) {
   $producedArtifacts += Copy-BuildArtifact `
     -SearchDir (Join-Path $androidDir "app\build\outputs\bundle\playstoreRelease") `
     -Filter "*.aab" `
-    -DestFileName "OneChatApp-1.0.0-playstore.aab"
+    -DestFileName "OneChatApp-$pkgVersion-playstore.aab"
 }
 
 Write-Host "[OneChat Android Build] Completed $($producedArtifacts.Count) artifact(s) successfully."

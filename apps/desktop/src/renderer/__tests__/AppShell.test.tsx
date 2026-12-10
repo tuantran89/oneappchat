@@ -39,6 +39,7 @@ function setupBridgeWithSpies(): {
     isPrivacyBlurred: false,
     activeDrawer: null,
     activeModal: null,
+    contextMenuServiceId: null,
     editingServiceId: null,
     findBarOpen: false,
     findQuery: '',
@@ -365,5 +366,43 @@ describe('AppShell, Sidebar, ContextToolbar, ChatViewport & DownloadStatusBar', 
         services[1]?.id,
       );
     });
+  });
+
+  test('opens HelpModal via Titlebar/F1, suspends WebContentsView on Sidebar context menu, and removes services from toolbar & modal', async () => {
+    const user = userEvent.setup();
+    const { setOverlaySpy } = setupBridgeWithSpies();
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    // 1) Titlebar Help button & F1 open HelpModal
+    await user.click(screen.getByTestId('btn-titlebar-help'));
+    expect(screen.getByTestId('modal-help')).toBeInTheDocument();
+    expect(setOverlaySpy).toHaveBeenLastCalledWith(true);
+
+    await user.click(screen.getByTestId('btn-close-help'));
+    expect(screen.queryByTestId('modal-help')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'F1' });
+    expect(screen.getByTestId('modal-help')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('modal-help')).not.toBeInTheDocument();
+
+    // 2) Sidebar service context menu sets overlay active so native WebContentsView cannot hide it
+    setOverlaySpy.mockClear();
+    await user.click(screen.getByTestId('service-menu-trigger-svc-zalo-work'));
+    expect(screen.getByTestId('service-context-menu')).toBeInTheDocument();
+    expect(setOverlaySpy).toHaveBeenCalledWith(true);
+
+    // 3) ContextToolbar inline 2-step Remove removes active service cleanly
+    await user.click(screen.getByTestId('btn-toolbar-remove-service'));
+    await user.click(screen.getByTestId('btn-toolbar-confirm-remove'));
+    expect(screen.queryByTestId('service-icon-svc-zalo-work')).not.toBeInTheDocument();
+
+    // 4) Edit remaining service from toolbar and remove via ServiceCatalogModal
+    await user.click(screen.getByTestId('btn-toolbar-edit-service'));
+    expect(screen.getByTestId('modal-service-catalog')).toBeInTheDocument();
+    await user.click(screen.getByTestId('btn-modal-delete-service'));
+    await user.click(screen.getByTestId('btn-confirm-delete-service'));
+    expect(screen.queryByTestId('service-icon-svc-telegram-work')).not.toBeInTheDocument();
   });
 });

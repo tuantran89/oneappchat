@@ -1,6 +1,7 @@
 import path from 'path';
-import { BrowserWindow, app, powerMonitor, shell } from 'electron';
+import { BrowserWindow, Menu, app, powerMonitor, session, shell } from 'electron';
 import { DownloadRecord, IPC_CHANNELS, ShortcutCommand, isSafeHttpUrl } from '@onechat/shared';
+import { buildApplicationMenu } from './app-menu';
 import { ClipboardBridge } from './clipboard-bridge';
 import { ConfigStore } from './config-store';
 import { HibernationManager } from './hibernation';
@@ -186,6 +187,35 @@ function createMainWindow(): void {
     },
   });
   trayManager.init();
+
+  const appMenu = buildApplicationMenu({
+    getMainWindow: () => mainWindow,
+    emitCommand: emitShortcutCommand,
+    onRepairActiveServiceCache: async () => {
+      const cfg = configStore.get();
+      const activeWs =
+        cfg.workspaces.find((ws) => ws.id === cfg.activeWorkspaceId) ?? cfg.workspaces[0];
+      const targetId = activeWs?.activeServiceId;
+      if (!targetId) {
+        return;
+      }
+      try {
+        const svcSession = session.fromPartition(`persist:service_${targetId}`);
+        await svcSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
+        if (typeof svcSession.clearCache === 'function') {
+          await svcSession.clearCache();
+        }
+      } catch {
+        // Proceed with hard reload even if storage clear partially fails.
+      }
+      viewManager?.reload(targetId, true);
+    },
+    onQuit: () => {
+      isQuitting = true;
+      app.quit();
+    },
+  });
+  Menu.setApplicationMenu(appMenu);
 
   const cleanupIpc = registerIpcHandlers({
     mainWindow,

@@ -210,6 +210,20 @@ describe('Mobile Shell UI: Header, Viewport Stage, Dock, Workspaces & Service Ca
     await user.click(screen.getByTestId('btn-delete-service'));
     expect(screen.queryByText('Team Portal v2')).not.toBeInTheDocument();
 
+    // Open Help & Quick Guide sheet from overflow menu
+    await user.click(screen.getByTestId('btn-overflow-menu'));
+    await user.click(screen.getByTestId('menu-help'));
+    expect(screen.getByTestId('sheet-help')).toBeInTheDocument();
+    await user.click(screen.getByTestId('btn-close-help'));
+    expect(screen.queryByTestId('sheet-help')).not.toBeInTheDocument();
+
+    // Direct 2-tap Remove Service from overflow menu & BottomServiceDock edit pencil
+    expect(screen.getByTestId('dock-edit-svc-zalo-work')).toBeInTheDocument();
+    await user.click(screen.getByTestId('btn-overflow-menu'));
+    await user.click(screen.getByTestId('menu-remove-service'));
+    await user.click(screen.getByTestId('menu-confirm-remove-service'));
+    expect(screen.queryByTestId('dock-service-svc-zalo-work')).not.toBeInTheDocument();
+
     // Workspaces sheet: create new workspace -> renders empty workspace CTA -> switch & delete
     await user.click(screen.getByTestId('btn-workspace-pill'));
     expect(screen.getByTestId('sheet-workspaces')).toBeInTheDocument();
