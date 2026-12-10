@@ -84,6 +84,8 @@ class ServiceWebViewPool(
         var appliedMode: String,
         var showFocusChatList: Boolean = false,
         var activeFindQuery: String = "",
+        var forceDesktopUaForCompat: Boolean = false,
+        var lastTrapRecoveryAtMs: Long = 0L,
     )
 
     val serviceStageLayout: FrameLayout = FrameLayout(activity).apply {
@@ -321,7 +323,18 @@ class ServiceWebViewPool(
         if (hard) {
             slot.webView.clearCache(true)
         }
-        slot.webView.reload()
+        val descriptor = descriptors[serviceId]
+        val currentUrl = slot.webView.url
+        if (
+            descriptor != null &&
+            (currentUrl.isNullOrBlank() ||
+                currentUrl == "about:blank" ||
+                isPromoOrDownloadTrapUrl(currentUrl, descriptor.url, descriptor.recipeId))
+        ) {
+            slot.webView.loadUrl(descriptor.url)
+        } else {
+            slot.webView.reload()
+        }
     }
 
     fun resetServiceSession(serviceId: String) {
@@ -550,7 +563,13 @@ class ServiceWebViewPool(
             showFocusChatList = initialShowList,
         )
 
-        configureWebSettings(webView, descriptor.resolvedMode, descriptor.zoomFactor)
+        configureWebSettings(
+            webView = webView,
+            recipeId = descriptor.recipeId,
+            mode = descriptor.resolvedMode,
+            zoomFactor = descriptor.zoomFactor,
+            forceCompat = slot.forceDesktopUaForCompat,
+        )
         webView.setBackgroundColor(Color.WHITE)
         webView.isFocusable = true
         webView.isFocusableInTouchMode = true
@@ -578,11 +597,29 @@ class ServiceWebViewPool(
                     }
                     return true
                 }
+                val liveDesc = descriptors[serviceId] ?: descriptor
+                val targetUrl = targetUri.toString()
+                if (
+                    request.isForMainFrame &&
+                    isPromoOrDownloadTrapUrl(targetUrl, liveDesc.url, liveDesc.recipeId)
+                ) {
+                    if (recoverFromPromoTrap(slot, liveDesc)) {
+                        return true
+                    }
+                }
                 return false
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                val liveDesc = descriptors[serviceId] ?: descriptor
+                if (
+                    !url.isNullOrBlank() &&
+                    isPromoOrDownloadTrapUrl(url, liveDesc.url, liveDesc.recipeId) &&
+                    recoverFromPromoTrap(slot, liveDesc)
+                ) {
+                    return
+                }
                 injectStylesAndObserver(slot)
             }
 
@@ -1123,9 +1160,14 @@ class ServiceWebViewPool(
     // User-Agent, Focus CSS & Nonce-Authenticated Observer Injection
     // -------------------------------------------------------------------------
 
-    private fun configureWebSettings(webView: WebView, mode: String, zoomFactor: Double) {
-        val isDesktopUa = mode == "desktop-focus" || mode == "desktop-pan"
-        val isPanMode = mode == "desktop-pan"
+    private fun configureWebSettings(
+        webView: WebView,
+        recipeId: String,
+        mode: String,
+        zoomFactor: Double,
+        forceCompat: Boolean = false,
+    ) {
+        val isDesktopUa = requiresDesktopUa(recipeId, mode, forceCompat)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -1136,13 +1178,38 @@ class ServiceWebViewPool(
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
             userAgentString = if (isDesktopUa) DESKTOP_CHROME_UA else defaultMobileUserAgent
-            useWideViewPort = isPanMode
-            loadWithOverviewMode = isPanMode
+            useWideViewPort = true
+            loadWithOverviewMode = true
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
             textZoom = (zoomFactor * 100.0).roundToInt().coerceIn(50, 250)
         }
+    }
+
+    private fun recoverFromPromoTrap(
+        slot: ServiceSlot,
+        descriptor: ServiceDescriptor,
+    ): Boolean {
+        if (isPromoOrDownloadTrapUrl(descriptor.url, descriptor.url, descriptor.recipeId)) {
+            return false
+        }
+        val now = System.currentTimeMillis()
+        if (now - slot.lastTrapRecoveryAtMs < 2_500L) {
+            return false
+        }
+        slot.lastTrapRecoveryAtMs = now
+        slot.forceDesktopUaForCompat = true
+        configureWebSettings(
+            webView = slot.webView,
+            recipeId = descriptor.recipeId,
+            mode = slot.appliedMode,
+            zoomFactor = descriptor.zoomFactor,
+            forceCompat = true,
+        )
+        slot.webView.stopLoading()
+        slot.webView.loadUrl(descriptor.url)
+        return true
     }
 
     private fun applyZoomFactor(webView: WebView, zoomFactor: Double) {
@@ -1155,16 +1222,44 @@ class ServiceWebViewPool(
         showFocusChatList: Boolean,
         reloadIfUaChanged: Boolean,
     ) {
-        val prevDesktopUa = slot.appliedMode == "desktop-focus" || slot.appliedMode == "desktop-pan"
-        val nextDesktopUa = resolvedMode == "desktop-focus" || resolvedMode == "desktop-pan"
+        val descriptor = descriptors[slot.serviceId]
+        val recipeId = descriptor?.recipeId ?: "custom"
+        val prevDesktopUa = slot.webView.settings.userAgentString == DESKTOP_CHROME_UA
+        if (resolvedMode != slot.appliedMode) {
+            slot.forceDesktopUaForCompat = false
+        }
+        val nextDesktopUa = requiresDesktopUa(recipeId, resolvedMode, slot.forceDesktopUaForCompat)
         slot.appliedMode = resolvedMode
         slot.showFocusChatList = showFocusChatList
 
-        val zoom = descriptors[slot.serviceId]?.zoomFactor ?: 1.0
-        configureWebSettings(slot.webView, resolvedMode, zoom)
+        val zoom = descriptor?.zoomFactor ?: 1.0
+        configureWebSettings(
+            webView = slot.webView,
+            recipeId = recipeId,
+            mode = resolvedMode,
+            zoomFactor = zoom,
+            forceCompat = slot.forceDesktopUaForCompat,
+        )
 
-        if (reloadIfUaChanged && prevDesktopUa != nextDesktopUa) {
-            slot.webView.reload()
+        val currentUrl = slot.webView.url
+        val serviceUrl = descriptor?.url
+        val onInvalidOrTrapPage = !serviceUrl.isNullOrBlank() && (
+            currentUrl.isNullOrBlank() ||
+                currentUrl == "about:blank" ||
+                isPromoOrDownloadTrapUrl(currentUrl, serviceUrl, recipeId)
+            )
+
+        if (onInvalidOrTrapPage && serviceUrl != null) {
+            slot.webView.loadUrl(serviceUrl)
+        } else if (reloadIfUaChanged && prevDesktopUa != nextDesktopUa) {
+            if (
+                !serviceUrl.isNullOrBlank() &&
+                (currentUrl.isNullOrBlank() || !isSameServiceChatHost(currentUrl, serviceUrl, recipeId))
+            ) {
+                slot.webView.loadUrl(serviceUrl)
+            } else {
+                slot.webView.reload()
+            }
         } else {
             injectStylesAndObserver(slot)
         }
@@ -1177,23 +1272,21 @@ class ServiceWebViewPool(
         } else {
             ""
         }
-        val viewportContent = if (slot.appliedMode == "desktop-pan") {
-            "width=1280, initial-scale=0.45, minimum-scale=0.25, maximum-scale=4.0, user-scalable=yes"
-        } else {
-            "width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes"
-        }
-
+        val quotedMode = JSONObject.quote(slot.appliedMode)
         val quotedFocusCss = JSONObject.quote(focusCss)
         val quotedCustomCss = JSONObject.quote(descriptor.customCss)
-        val quotedViewport = JSONObject.quote(viewportContent)
         val quotedRecipe = JSONObject.quote(descriptor.recipeId)
         val quotedNonce = JSONObject.quote(slot.nonce)
-        val isDesktopMode = slot.appliedMode == "desktop-focus" || slot.appliedMode == "desktop-pan"
+        val isDesktopUa = requiresDesktopUa(
+            descriptor.recipeId,
+            slot.appliedMode,
+            slot.forceDesktopUaForCompat,
+        )
 
         val script = """
             (function() {
               try {
-                if ($isDesktopMode && navigator.userAgentData && !window.__onechatUaDataPatched) {
+                if ($isDesktopUa && navigator.userAgentData && !window.__onechatUaDataPatched) {
                   window.__onechatUaDataPatched = true;
                   var brands = [
                     { brand: 'Google Chrome', version: '131' },
@@ -1266,15 +1359,64 @@ class ServiceWebViewPool(
                   }
                 }
 
-                var head = document.head || document.documentElement;
-                if (head) {
-                  var vp = document.querySelector('meta[name="viewport"]');
-                  if (!vp) {
-                    vp = document.createElement('meta');
-                    vp.setAttribute('name', 'viewport');
-                    head.appendChild(vp);
+                function hasAuthenticatedChatShell(recipe) {
+                  if (recipe === 'zalo') {
+                    return !!(document.querySelector('#sidebarNav, #conversationListId, #chatView'));
                   }
-                  vp.setAttribute('content', $quotedViewport);
+                  if (recipe === 'whatsapp') {
+                    return !!(document.querySelector('#pane-side, #side, #main'));
+                  }
+                  if (recipe === 'messenger') {
+                    return !!(document.querySelector('[role="navigation"]') && document.querySelector('[role="main"]'));
+                  }
+                  if (recipe === 'teams') {
+                    return !!(document.querySelector('[data-tid="app-bar"], [data-tid="left-rail"], [data-tid*="chat-list"]'));
+                  }
+                  return true;
+                }
+
+                function syncLayoutAdaptation() {
+                  var head = document.head || document.documentElement;
+                  if (!head) return;
+                  var mode = $quotedMode;
+                  var recipe = $quotedRecipe;
+                  var chatMounted = hasAuthenticatedChatShell(recipe);
+
+                  var vp = document.querySelector('meta[name="viewport"]');
+                  if (mode === 'desktop-pan') {
+                    if (!vp) {
+                      vp = document.createElement('meta');
+                      vp.setAttribute('name', 'viewport');
+                      vp.setAttribute('data-onechat-created-vp', '1');
+                      head.appendChild(vp);
+                    } else if (!vp.hasAttribute('data-onechat-orig-vp') && !vp.hasAttribute('data-onechat-created-vp')) {
+                      vp.setAttribute('data-onechat-orig-vp', vp.getAttribute('content') || '');
+                    }
+                    vp.setAttribute(
+                      'content',
+                      'width=1280, initial-scale=0.45, minimum-scale=0.25, maximum-scale=4.0, user-scalable=yes'
+                    );
+                  } else if (mode === 'desktop-focus' && chatMounted) {
+                    if (!vp) {
+                      vp = document.createElement('meta');
+                      vp.setAttribute('name', 'viewport');
+                      vp.setAttribute('data-onechat-created-vp', '1');
+                      head.appendChild(vp);
+                    } else if (!vp.hasAttribute('data-onechat-orig-vp') && !vp.hasAttribute('data-onechat-created-vp')) {
+                      vp.setAttribute('data-onechat-orig-vp', vp.getAttribute('content') || '');
+                    }
+                    vp.setAttribute(
+                      'content',
+                      'width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes'
+                    );
+                  } else if (vp) {
+                    if (vp.hasAttribute('data-onechat-created-vp')) {
+                      if (vp.parentNode) vp.parentNode.removeChild(vp);
+                    } else if (vp.hasAttribute('data-onechat-orig-vp')) {
+                      vp.setAttribute('content', vp.getAttribute('data-onechat-orig-vp') || '');
+                      vp.removeAttribute('data-onechat-orig-vp');
+                    }
+                  }
 
                   var focusEl = document.getElementById('__onechat_focus_css');
                   if (!focusEl) {
@@ -1282,7 +1424,7 @@ class ServiceWebViewPool(
                     focusEl.id = '__onechat_focus_css';
                     head.appendChild(focusEl);
                   }
-                  focusEl.textContent = $quotedFocusCss;
+                  focusEl.textContent = (mode === 'desktop-focus' && chatMounted) ? $quotedFocusCss : '';
 
                   var customEl = document.getElementById('__onechat_custom_css');
                   if (!customEl) {
@@ -1292,6 +1434,8 @@ class ServiceWebViewPool(
                   }
                   customEl.textContent = $quotedCustomCss;
                 }
+                window.__onechatSyncLayout = syncLayoutAdaptation;
+                syncLayoutAdaptation();
 
                 if (window.__onechatObserverInstalled) return;
                 Object.defineProperty(window, '__onechatObserverInstalled', {
@@ -1389,6 +1533,9 @@ class ServiceWebViewPool(
 
                 var lastDirect = -1, lastIndirect = -1, timer = null;
                 function reportNow() {
+                  if (typeof window.__onechatSyncLayout === 'function') {
+                    window.__onechatSyncLayout();
+                  }
                   if (!bridge || typeof bridge.postBadge !== 'function') return;
                   var b = detectBadges();
                   if (b.direct === lastDirect && b.indirect === lastIndirect) return;
@@ -1754,7 +1901,10 @@ class ServiceWebViewPool(
             return "service_$sanitized"
         }
 
-        fun resolveDisplayMode(recipeId: String, requestedMode: String?): String {
+        fun resolveDisplayMode(
+            @Suppress("UNUSED_PARAMETER") recipeId: String,
+            requestedMode: String?,
+        ): String {
             if (
                 requestedMode == "mobile-responsive" ||
                 requestedMode == "desktop-focus" ||
@@ -1762,9 +1912,157 @@ class ServiceWebViewPool(
             ) {
                 return requestedMode
             }
+            return "mobile-responsive"
+        }
+
+        fun requiresDesktopUa(
+            recipeId: String,
+            mode: String,
+            forceCompat: Boolean = false,
+        ): Boolean {
+            if (mode == "desktop-focus" || mode == "desktop-pan" || forceCompat) {
+                return true
+            }
             return when (recipeId) {
-                "zalo", "messenger", "whatsapp", "teams" -> "desktop-focus"
-                else -> "mobile-responsive"
+                "zalo", "whatsapp", "messenger", "teams" -> true
+                else -> false
+            }
+        }
+
+        fun isPromoOrDownloadTrapUrl(
+            candidateUrl: String,
+            serviceUrl: String,
+            recipeId: String,
+        ): Boolean {
+            if (!isSafeHttpUrl(candidateUrl)) return false
+            return try {
+                val targetUri = Uri.parse(candidateUrl.trim())
+                val host = targetUri.host?.lowercase() ?: return false
+                val path = targetUri.path?.lowercase() ?: ""
+                val svcHost = Uri.parse(serviceUrl.trim()).host?.lowercase() ?: ""
+
+                if (
+                    host == "play.google.com" ||
+                    host == "market.android.com" ||
+                    host == "apps.apple.com" ||
+                    host == "itunes.apple.com" ||
+                    host == "apps.microsoft.com"
+                ) {
+                    return true
+                }
+
+                if (recipeId == "zalo" || svcHost == "chat.zalo.me") {
+                    if (host == "zalo.me" || host == "www.zalo.me") {
+                        return true
+                    }
+                }
+
+                if (recipeId == "whatsapp" || svcHost == "web.whatsapp.com") {
+                    if (host == "whatsapp.com" || host == "www.whatsapp.com") {
+                        return true
+                    }
+                }
+
+                if (
+                    recipeId == "messenger" ||
+                    svcHost == "www.messenger.com" ||
+                    svcHost == "messenger.com"
+                ) {
+                    if (host == "m.me" || host == "www.m.me") {
+                        return true
+                    }
+                    if (
+                        (host == "www.messenger.com" || host == "messenger.com") &&
+                        (path.startsWith("/desktop") ||
+                            path.startsWith("/mobile") ||
+                            path.startsWith("/download") ||
+                            path.startsWith("/app"))
+                    ) {
+                        return true
+                    }
+                    if (
+                        host.endsWith("facebook.com") &&
+                        (path.startsWith("/unsupportedbrowser") ||
+                            path.startsWith("/mobileprotection"))
+                    ) {
+                        return true
+                    }
+                }
+
+                if (
+                    recipeId == "teams" ||
+                    svcHost == "teams.cloud.microsoft" ||
+                    svcHost == "teams.microsoft.com"
+                ) {
+                    if (host == "aka.ms") {
+                        return true
+                    }
+                    if (
+                        (host == "microsoft.com" || host == "www.microsoft.com") &&
+                        (path.contains("microsoft-teams") || path.contains("download"))
+                    ) {
+                        return true
+                    }
+                    if (
+                        (host == "teams.microsoft.com" ||
+                            host == "teams.cloud.microsoft" ||
+                            host == "teams.live.com") &&
+                        (path.startsWith("/downloads") ||
+                            path.startsWith("/download") ||
+                            path.startsWith("/mobile-app") ||
+                            path.startsWith("/get-app"))
+                    ) {
+                        return true
+                    }
+                }
+
+                if (recipeId == "discord" && host == "discord.com" && path.startsWith("/download")) {
+                    return true
+                }
+                if (
+                    recipeId == "slack" &&
+                    (host == "slack.com" || host == "www.slack.com") &&
+                    path.startsWith("/downloads")
+                ) {
+                    return true
+                }
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun isSameServiceChatHost(
+            currentUrl: String,
+            serviceUrl: String,
+            recipeId: String,
+        ): Boolean {
+            if (!isSafeHttpUrl(currentUrl) || !isSafeHttpUrl(serviceUrl)) return false
+            if (isPromoOrDownloadTrapUrl(currentUrl, serviceUrl, recipeId)) return false
+            return try {
+                val currUri = Uri.parse(currentUrl.trim())
+                val svcUri = Uri.parse(serviceUrl.trim())
+                val currHost = currUri.host?.lowercase() ?: return false
+                val svcHost = svcUri.host?.lowercase() ?: return false
+                val currPath = currUri.path?.lowercase() ?: ""
+                if (
+                    currPath.startsWith("/login") ||
+                    currPath.startsWith("/signin") ||
+                    currPath.contains("/oauth") ||
+                    currPath.contains("/authorize") ||
+                    currPath.contains("/unsupported") ||
+                    currPath.contains("/error")
+                ) {
+                    return false
+                }
+                if (recipeId == "teams") {
+                    return currHost == "teams.cloud.microsoft" ||
+                        currHost == "teams.microsoft.com" ||
+                        currHost == "teams.live.com"
+                }
+                currHost == svcHost
+            } catch (_: Exception) {
+                false
             }
         }
 

@@ -399,6 +399,7 @@ export interface OneChatApi {
   shelf: {
     list: () => Promise<SharedShelfItem[]>;
     addLocalFiles: (filePaths?: string[]) => Promise<SharedShelfItem[]>;
+    getPathForFile?: (file: File) => string;
     copyToClipboard: (itemId: string) => Promise<ActionResult>;
     pasteToService: (itemId: string, serviceId: string) => Promise<ActionResult>;
     removeItem: (itemId: string) => Promise<SharedShelfItem[]>;
@@ -479,7 +480,7 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     allowedAuthHosts: ['chat.zalo.me', 'id.zalo.me', 'zalo.me', 'accounts.zalo.me'],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 0,
-    defaultMobileMode: 'desktop-focus',
+    defaultMobileMode: 'mobile-responsive',
   },
   telegram: {
     id: 'telegram',
@@ -508,7 +509,7 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     ],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
-    defaultMobileMode: 'desktop-focus',
+    defaultMobileMode: 'mobile-responsive',
   },
   whatsapp: {
     id: 'whatsapp',
@@ -519,7 +520,7 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     allowedAuthHosts: ['web.whatsapp.com', 'whatsapp.com'],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 0,
-    defaultMobileMode: 'desktop-focus',
+    defaultMobileMode: 'mobile-responsive',
   },
   discord: {
     id: 'discord',
@@ -568,7 +569,7 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     ],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
-    defaultMobileMode: 'desktop-focus',
+    defaultMobileMode: 'mobile-responsive',
   },
   custom: {
     id: 'custom',

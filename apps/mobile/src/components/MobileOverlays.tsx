@@ -1069,7 +1069,7 @@ export function HelpSheet(): React.ReactElement {
           <div className="flex items-center gap-2">
             <HelpCircle className="h-4 w-4 text-sky-500" />
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              OneChatApp Mobile Guide (v1.0.2)
+              OneChatApp Mobile Guide (v1.0.3)
             </h2>
           </div>
           <button

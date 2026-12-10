@@ -93,9 +93,9 @@ describe('mobileUtils, mobileBridge, and useMobileStore', () => {
     expect(formatShortTime(new Date(Date.now() - 7200_000).toISOString())).toBe('2h ago');
     expect(formatShortTime(new Date(Date.now() - 172_800_000).toISOString())).not.toBe('');
 
-    expect(cycleMobileDisplayMode('desktop-focus')).toBe('desktop-pan');
-    expect(cycleMobileDisplayMode('desktop-pan')).toBe('mobile-responsive');
-    expect(cycleMobileDisplayMode('mobile-responsive')).toBe('desktop-focus');
+    expect(cycleMobileDisplayMode('mobile-responsive')).toBe('desktop-pan');
+    expect(cycleMobileDisplayMode('desktop-pan')).toBe('desktop-focus');
+    expect(cycleMobileDisplayMode('desktop-focus')).toBe('mobile-responsive');
 
     expect(getDisplayModeLabel('desktop-focus')).toBe('Focus');
     expect(getDisplayModeLabel('desktop-pan')).toBe('Desktop');
@@ -229,14 +229,27 @@ describe('mobileUtils, mobileBridge, and useMobileStore', () => {
     await useMobileStore.getState().closeSheet();
     expect(engine.getOverlayActive()).toBe(false);
 
-    // Display mode cycling & focus chat list
+    // Display mode cycling (Responsive -> Desktop -> Focus -> Responsive) & focus chat list
+    await useMobileStore.getState().toggleFocusChatList();
+    expect(useMobileStore.getState().showFocusChatList).toBe(false);
+
+    await useMobileStore.getState().cycleActiveServiceDisplayMode();
+    let activeWs = getActiveMobileWorkspace(useMobileStore.getState().config)!;
+    let [zalo] = getMobileWorkspaceServices(useMobileStore.getState().config, activeWs.id);
+    expect(zalo.mobileDisplayMode).toBe('desktop-pan');
+
+    await useMobileStore.getState().cycleActiveServiceDisplayMode();
+    activeWs = getActiveMobileWorkspace(useMobileStore.getState().config)!;
+    [zalo] = getMobileWorkspaceServices(useMobileStore.getState().config, activeWs.id);
+    expect(zalo.mobileDisplayMode).toBe('desktop-focus');
+
     await useMobileStore.getState().toggleFocusChatList();
     expect(useMobileStore.getState().showFocusChatList).toBe(true);
 
     await useMobileStore.getState().cycleActiveServiceDisplayMode();
-    const activeWs = getActiveMobileWorkspace(useMobileStore.getState().config)!;
-    const zalo = getMobileWorkspaceServices(useMobileStore.getState().config, activeWs.id)[0];
-    expect(zalo.mobileDisplayMode).toBe('desktop-pan');
+    activeWs = getActiveMobileWorkspace(useMobileStore.getState().config)!;
+    [zalo] = getMobileWorkspaceServices(useMobileStore.getState().config, activeWs.id);
+    expect(zalo.mobileDisplayMode).toBe('mobile-responsive');
     expect(useMobileStore.getState().showFocusChatList).toBe(false);
 
     // Selecting service as split pane & toggling split view off

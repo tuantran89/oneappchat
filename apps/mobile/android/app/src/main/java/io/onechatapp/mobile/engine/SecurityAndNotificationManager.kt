@@ -134,6 +134,16 @@ class SecurityAndNotificationManager(private val context: Context) {
                 val parsed = JSONObject(raw)
                 if (isStructurallyValidConfig(parsed)) {
                     val normalized = validateAndNormalizeConfig(parsed, preserveLocalLockState = true)
+                    if (!prefs.getBoolean(KEY_MIGRATED_RESPONSIVE_V103, false)) {
+                        val services = normalized.optJSONArray("services")
+                        if (services != null) {
+                            for (i in 0 until services.length()) {
+                                services.optJSONObject(i)?.put("mobileDisplayMode", "auto")
+                            }
+                        }
+                        persistJsonAtomically(configFile, normalized)
+                        prefs.edit().putBoolean(KEY_MIGRATED_RESPONSIVE_V103, true).apply()
+                    }
                     return normalized
                 }
             } catch (_: Exception) {
@@ -142,6 +152,7 @@ class SecurityAndNotificationManager(private val context: Context) {
         }
         val defaults = createDefaultConfigJson()
         persistJsonAtomically(configFile, defaults)
+        prefs.edit().putBoolean(KEY_MIGRATED_RESPONSIVE_V103, true).apply()
         return defaults
     }
 
@@ -258,6 +269,21 @@ class SecurityAndNotificationManager(private val context: Context) {
                     .put("zoomFactor", 1)
                     .put("hibernationMinutes", 30)
                     .put("order", 1)
+                    .put("createdAt", now),
+            )
+            .put(
+                JSONObject()
+                    .put("id", "svc-teams-work")
+                    .put("workspaceId", "ws-work")
+                    .put("recipeId", "teams")
+                    .put("name", "Microsoft Teams")
+                    .put("url", "https://teams.cloud.microsoft")
+                    .put("customCss", "")
+                    .put("isMuted", false)
+                    .put("audioMuted", false)
+                    .put("zoomFactor", 1)
+                    .put("hibernationMinutes", 30)
+                    .put("order", 2)
                     .put("createdAt", now),
             )
             .put(
@@ -784,6 +810,7 @@ class SecurityAndNotificationManager(private val context: Context) {
         private const val KEY_PIN_HASH = "pin_hash_hex"
         private const val KEY_PIN_SALT = "pin_salt_hex"
         private const val KEY_PRIVACY_SHIELD = "privacy_shield"
+        private const val KEY_MIGRATED_RESPONSIVE_V103 = "migrated_default_responsive_v103"
 
         private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
         private const val PBKDF2_ITERATIONS = 120_000

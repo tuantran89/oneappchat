@@ -232,10 +232,10 @@ export function MobileCatalogModal(): React.ReactElement {
                   text-xs text-slate-900 focus:border-blue-500 focus:outline-none
                   dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
-                <option value="auto">Auto (Recommended)</option>
-                <option value="desktop-focus">Focus Mode</option>
-                <option value="desktop-pan">Desktop Pan/Zoom</option>
+                <option value="auto">Auto (Mobile Responsive)</option>
                 <option value="mobile-responsive">Mobile Responsive</option>
+                <option value="desktop-pan">Desktop Pan/Zoom</option>
+                <option value="desktop-focus">Focus Mode</option>
               </select>
             </label>
 

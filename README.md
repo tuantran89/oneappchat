@@ -7,9 +7,9 @@ OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android 
 - **Built-in Service Recipes & Multi-Account Isolation**:
   - **Desktop (`apps/desktop`)**: Persistent Electron sessions (`persist:service-<id>`).
   - **Android (`apps/mobile`)**: Isolated Jetpack WebKit profiles (`WebViewCompat.setProfile` via `ProfileStore`) allowing 2+ Zalo, Telegram, or Messenger accounts simultaneously in one APK.
-- **Adaptive Mobile Display Modes (`Focus`, `Desktop`, `Responsive`)**:
-  - Clean User-Agent sanitization (strips Electron & Android `; wv` tokens).
-  - Mobile Single-Column **Focus Mode** makes desktop-oriented web apps (`chat.zalo.me`, `web.whatsapp.com`, `messenger.com`) readable on 6" phone screens while keeping full zoomable **Desktop Pan Mode** one tap away for QR logins, plus **2-Pane Split View** on foldables and tablets.
+- **Adaptive Mobile Display Modes (`Responsive`, `Desktop`, `Focus`)**:
+  - Defaults to **Mobile Responsive (`Responsive`)** across all Android services with clean User-Agent sanitization (strips Electron & Android `; wv` tokens) and automatic anti-download-wall protection.
+  - Switch seamlessly between **Responsive**, zoomable **Desktop Pan Mode** (`1280px`), and single-column **Focus Mode** without losing login/chat sessions, plus **2-Pane Split View** on foldables and tablets.
 - **Cross-Chat Shared Media Shelf**:
   - **Desktop**: Collect photos and files, write Windows `CF_HDROP` + `NativeImage` clipboard formats, drag directly into chats, or 1-click paste.
   - **Android**: Receive photos/PDFs from any app via the **Android Share Sheet (`ACTION_SEND`)** or long-press any chat photo, then **1-Tap Arm** to inject directly into `WebChromeClient.onShowFileChooser` inside Zalo, Telegram, Messenger, or WhatsApp.
@@ -102,7 +102,7 @@ const validated = AppConfigSchema.parse(config);
 const zaloService = validated.services[0];
 
 console.log(getRecipe(zaloService.recipeId).defaultUrl);
-console.log(resolveMobileDisplayMode(zaloService)); // 'desktop-focus'
+console.log(resolveMobileDisplayMode(zaloService)); // 'mobile-responsive'
 ```
 
 ### Calling the Desktop Bridge (`window.onechat`) & Starting Android LAN QR Sync

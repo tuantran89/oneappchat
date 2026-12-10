@@ -126,18 +126,13 @@ test.describe('OneChatApp Electron E2E', () => {
     await page.getByTestId('btn-close-settings').click();
     await expect(page.getByTestId('modal-settings')).toBeHidden();
 
-    // Open Shared Files & Photos drawer and stage sample local photo + text file via preload API.
+    // Open Shared Files & Photos drawer and stage sample local photo + text file via real
+    // <input type="file"> to verify Electron 33+ webUtils.getPathForFile resolution end-to-end.
     await page.getByTestId('btn-drawer-shelf').click();
     await expect(page.getByTestId('drawer-shelf')).toBeVisible();
+    await expect(page.getByTestId('btn-shelf-browse')).toBeVisible();
 
-    const stagedCount = await page.evaluate(
-      async ([photoPath, docPath]) => {
-        const items = await window.onechat?.shelf.addLocalFiles([photoPath, docPath]);
-        return items?.length ?? 0;
-      },
-      [samplePhotoPath, sampleDocPath] as const,
-    );
-    expect(stagedCount).toBeGreaterThanOrEqual(2);
+    await page.locator('#shelf-file-input').setInputFiles([samplePhotoPath, sampleDocPath]);
 
     await expect(page.getByTestId('drawer-shelf')).toContainText('sprint-mockup.png');
     await expect(page.getByTestId('drawer-shelf')).toContainText('release-notes.txt');

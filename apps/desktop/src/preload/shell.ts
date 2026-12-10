@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { IpcRenderer, IpcRendererEvent } from 'electron';
 import { IPC_CHANNELS } from '@onechat/shared/channels';
 import type {
@@ -84,6 +84,16 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
       list: () => ipc.invoke(IPC_CHANNELS.SHELF_LIST),
       addLocalFiles: (filePaths?: string[]) =>
         ipc.invoke(IPC_CHANNELS.SHELF_ADD_LOCAL_FILES, filePaths),
+      getPathForFile: (file: File) => {
+        if (webUtils && typeof webUtils.getPathForFile === 'function') {
+          try {
+            return webUtils.getPathForFile(file);
+          } catch {
+            return '';
+          }
+        }
+        return '';
+      },
       copyToClipboard: (itemId: string) => ipc.invoke(IPC_CHANNELS.SHELF_COPY_TO_CLIPBOARD, itemId),
       pasteToService: (itemId: string, serviceId: string) =>
         ipc.invoke(IPC_CHANNELS.SHELF_PASTE_TO_SERVICE, itemId, serviceId),

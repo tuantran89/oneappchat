@@ -54,7 +54,8 @@ describe('Drawers, Modals & Privacy Overlays', () => {
 
   test('SharedShelfDrawer supports drag/drop, thumbnail, copy, paste, remove, clear', async () => {
     const user = userEvent.setup();
-    const { startDragSpy, copySpy, pasteSpy } = setupApp();
+    const { bridge, startDragSpy, copySpy, pasteSpy } = setupApp();
+    const addLocalFilesSpy = jest.spyOn(bridge.shelf, 'addLocalFiles');
 
     render(<App />);
     await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
@@ -88,6 +89,29 @@ describe('Drawers, Modals & Privacy Overlays', () => {
     await waitFor(() => {
       expect(screen.getByText('screenshot.png')).toBeInTheDocument();
     });
+
+    // Simulate Electron 33+ sandboxed File without .path resolved via preload getPathForFile
+    bridge.shelf.getPathForFile = jest.fn((file: File) =>
+      file.name === 'electron33.png' ? 'C:\\Users\\OS\\Pictures\\electron33.png' : '',
+    );
+    const electron33File = new File(['png33'], 'electron33.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText(/Drop files here/i), {
+      target: { files: [electron33File] },
+    });
+    await waitFor(() => {
+      expect(screen.getByText('electron33.png')).toBeInTheDocument();
+    });
+
+    // Virtual file with empty path shows guidance toast instead of passing bare filename
+    const virtualFile = new File(['virtual'], 'clipboard-blob.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText(/Drop files here/i), {
+      target: { files: [virtualFile] },
+    });
+    expect(useAppStore.getState().toastMessage).toContain('Browse Local Files');
+
+    // Native Browse Local Files button invokes addLocalFiles(undefined)
+    await user.click(screen.getByTestId('btn-shelf-browse'));
+    expect(addLocalFilesSpy).toHaveBeenCalledWith(undefined);
 
     act(() => {
       useAppStore.setState((state) => ({

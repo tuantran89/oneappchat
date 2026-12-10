@@ -79,7 +79,7 @@ export function HelpModal(): React.ReactElement {
           <div className="flex items-center gap-2">
             <HelpCircle className="h-4 w-4 text-blue-500" />
             <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              OneChatApp Help &amp; Quick Guide (v1.0.2)
+              OneChatApp Help &amp; Quick Guide (v1.0.3)
             </h2>
           </div>
           <button

@@ -784,8 +784,16 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async addLocalFilesToShelf(filePaths) {
+      const prevCount = get().shelfItems.length;
       const items = await getBridge().shelf.addLocalFiles(filePaths);
-      set({ shelfItems: items });
+      const addedCount = Math.max(0, items.length - prevCount);
+      set((state) => ({
+        shelfItems: items,
+        toastMessage:
+          addedCount > 0
+            ? `Staged ${addedCount} file${addedCount > 1 ? 's' : ''} on Shared Shelf.`
+            : state.toastMessage,
+      }));
     },
 
     async copyShelfItem(itemId) {

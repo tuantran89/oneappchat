@@ -4,6 +4,7 @@ import {
   ChevronUp,
   Copy,
   FileText,
+  FolderOpen,
   Image as ImageIcon,
   Paperclip,
   QrCode,
@@ -14,6 +15,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { getBridge } from '../lib/bridge';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { formatBytes } from '../lib/utils';
 
@@ -51,24 +53,42 @@ export function SharedShelfDrawer(): React.ReactElement {
     if (!files) {
       return [];
     }
+    const bridge = getBridge();
+    const hasNativePathResolver = typeof bridge.shelf.getPathForFile === 'function';
     return Array.from(files)
-      .map((file) => (file as ElectronFile).path ?? file.name)
+      .map((file) => {
+        const resolved = bridge.shelf.getPathForFile?.(file)?.trim() ?? '';
+        if (resolved.length > 0) {
+          return resolved;
+        }
+        const legacyPath = (file as ElectronFile).path?.trim() ?? '';
+        if (legacyPath.length > 0) {
+          return legacyPath;
+        }
+        return hasNativePathResolver ? '' : file.name;
+      })
       .filter((entry) => entry.length > 0);
   };
 
   const handleDrop = (event: React.DragEvent): void => {
     event.preventDefault();
     setIsDragOver(false);
-    const paths = extractPaths(event.dataTransfer.files);
+    const { files } = event.dataTransfer;
+    const paths = extractPaths(files);
     if (paths.length > 0) {
       addLocalFilesToShelf(paths);
+    } else if (files && files.length > 0) {
+      showToast('Could not read disk path for dropped item. Use Browse Local Files.');
     }
   };
 
   const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
-    const paths = extractPaths(event.target.files);
+    const { files } = event.target;
+    const paths = extractPaths(files);
     if (paths.length > 0) {
       addLocalFilesToShelf(paths);
+    } else if (files && files.length > 0) {
+      showToast('Could not read disk path for selected file. Use Browse Local Files.');
     }
     const { target } = event;
     target.value = '';
@@ -309,6 +329,20 @@ export function SharedShelfDrawer(): React.ReactElement {
             className="sr-only"
           />
         </label>
+        <button
+          type="button"
+          onClick={() => {
+            addLocalFilesToShelf();
+          }}
+          data-testid="btn-shelf-browse"
+          className="mt-1.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg
+            border border-slate-200 bg-slate-100/80 px-2.5 py-1.5 text-[11px] font-medium
+            text-slate-700 hover:bg-slate-200/80 dark:border-slate-800 dark:bg-slate-800/80
+            dark:text-slate-200 dark:hover:bg-slate-700"
+        >
+          <FolderOpen className="h-3.5 w-3.5 text-blue-500" />
+          <span>Browse Local Files...</span>
+        </button>
       </div>
 
       {/* Staged Items List */}

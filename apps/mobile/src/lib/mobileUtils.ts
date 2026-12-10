@@ -60,8 +60,8 @@ export function formatShortTime(isoTimestamp: string): string {
 }
 
 /**
- * Cycles through the three mobile WebView display modes:
- * `'desktop-focus'` -> `'desktop-pan'` -> `'mobile-responsive'` -> `'desktop-focus'`.
+ * Cycles through the three mobile WebView display modes starting from default responsive:
+ * `'mobile-responsive'` -> `'desktop-pan'` -> `'desktop-focus'` -> `'mobile-responsive'`.
  *
  * @param current - Currently resolved mobile display mode.
  * @returns Next resolved mobile display mode in the cycle.
@@ -69,13 +69,13 @@ export function formatShortTime(isoTimestamp: string): string {
 export function cycleMobileDisplayMode(
   current: ResolvedMobileDisplayMode,
 ): ResolvedMobileDisplayMode {
-  if (current === 'desktop-focus') {
+  if (current === 'mobile-responsive') {
     return 'desktop-pan';
   }
   if (current === 'desktop-pan') {
-    return 'mobile-responsive';
+    return 'desktop-focus';
   }
-  return 'desktop-focus';
+  return 'mobile-responsive';
 }
 
 /**

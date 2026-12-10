@@ -90,7 +90,15 @@ describe('Mobile Shell UI: Header, Viewport Stage, Dock, Workspaces & Service Ca
     expect(screen.getByTestId('badge-indirect-svc-telegram-work')).toBeInTheDocument();
     expect(screen.getByTestId('other-workspace-unread-dot')).toBeInTheDocument();
 
-    // Zalo defaults to Focus mode -> toggle Focus Chat List sidebar, then cycle modes
+    // Zalo defaults to Responsive mode -> cycle Responsive -> Desktop -> Focus -> Responsive
+    expect(screen.getByTestId('btn-display-mode')).toHaveTextContent('Responsive');
+    expect(screen.queryByTestId('btn-focus-chats')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('btn-display-mode'));
+    expect(screen.getByTestId('btn-display-mode')).toHaveTextContent('Desktop');
+    expect(screen.queryByTestId('btn-focus-chats')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('btn-display-mode'));
     expect(screen.getByTestId('btn-display-mode')).toHaveTextContent('Focus');
     await user.click(screen.getByTestId('btn-focus-chats'));
     expect(screen.getByTestId('preview-card-svc-zalo-work')).toHaveTextContent(
@@ -98,14 +106,7 @@ describe('Mobile Shell UI: Header, Viewport Stage, Dock, Workspaces & Service Ca
     );
 
     await user.click(screen.getByTestId('btn-display-mode'));
-    expect(screen.getByTestId('btn-display-mode')).toHaveTextContent('Desktop');
-    expect(screen.queryByTestId('btn-focus-chats')).not.toBeInTheDocument();
-
-    await user.click(screen.getByTestId('btn-display-mode'));
     expect(screen.getByTestId('btn-display-mode')).toHaveTextContent('Responsive');
-
-    await user.click(screen.getByTestId('btn-display-mode'));
-    expect(screen.getByTestId('btn-display-mode')).toHaveTextContent('Focus');
 
     // Overflow actions: Split View, Find in Page, Reload, Mute, Hibernate & Wake
     await user.click(screen.getByTestId('btn-overflow-menu'));

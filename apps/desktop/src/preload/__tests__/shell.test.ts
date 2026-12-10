@@ -1,6 +1,10 @@
 import { EventEmitter } from 'events';
 import { IPC_CHANNELS, createDefaultConfig } from '@onechat/shared';
 
+const mockGetPathForFile = jest.fn((file: { name?: string }) =>
+  file?.name ? `/resolved/${file.name}` : '',
+);
+
 jest.mock('electron', () => ({
   contextBridge: {
     exposeInMainWorld: jest.fn(),
@@ -10,6 +14,9 @@ jest.mock('electron', () => ({
     send: jest.fn(),
     on: jest.fn(),
     removeListener: jest.fn(),
+  },
+  webUtils: {
+    getPathForFile: (file: { name?: string }) => mockGetPathForFile(file),
   },
 }));
 
@@ -60,6 +67,11 @@ describe('preload createShellApi bridge', () => {
 
     await api.shelf.list();
     await api.shelf.addLocalFiles(['/tmp/a.png']);
+    expect(api.shelf.getPathForFile?.({ name: 'photo.png' } as File)).toBe('/resolved/photo.png');
+    mockGetPathForFile.mockImplementationOnce(() => {
+      throw new Error('Unsupported virtual file');
+    });
+    expect(api.shelf.getPathForFile?.({ name: 'virtual.png' } as File)).toBe('');
     await api.shelf.copyToClipboard('item-1');
     await api.shelf.pasteToService('item-1', 'svc-1');
     await api.shelf.removeItem('item-1');

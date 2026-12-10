@@ -76,7 +76,7 @@ describe('@onechat/shared contracts and schemas', () => {
           url: 'https://teams.cloud.microsoft',
           mobileDisplayMode: 'auto',
         }),
-      ).toBe('desktop-focus');
+      ).toBe('mobile-responsive');
     });
 
     it('resolves known recipes and safely falls back to custom for unknown or prototype keys', () => {
@@ -235,7 +235,7 @@ describe('@onechat/shared contracts and schemas', () => {
 
     it('resolves mobile display modes and validates LAN pairing/upload schemas', () => {
       expect(resolveMobileDisplayMode({ recipeId: 'zalo', mobileDisplayMode: undefined })).toBe(
-        'desktop-focus',
+        'mobile-responsive',
       );
       expect(resolveMobileDisplayMode({ recipeId: 'telegram', mobileDisplayMode: 'auto' })).toBe(
         'mobile-responsive',
@@ -243,6 +243,9 @@ describe('@onechat/shared contracts and schemas', () => {
       expect(resolveMobileDisplayMode({ recipeId: 'zalo', mobileDisplayMode: 'desktop-pan' })).toBe(
         'desktop-pan',
       );
+      expect(
+        resolveMobileDisplayMode({ recipeId: 'zalo', mobileDisplayMode: 'desktop-focus' }),
+      ).toBe('desktop-focus');
 
       expect(isPrivateLanHost('192.168.1.25')).toBe(true);
       expect(isPrivateLanHost('10.0.0.8')).toBe(true);

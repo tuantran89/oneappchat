@@ -80,7 +80,7 @@ flowchart TB
 
 ### Key Android Engineering Controls
 - **True Multi-Account Cookie Isolation**: Uses `androidx.webkit:webkit:1.12.1` (`WebViewFeature.MULTI_PROFILE` + `WebViewCompat.setProfile`) so each `ServiceInstance` owns an isolated profile jar.
-- **Adaptive Mobile Focus vs Desktop Pan**: Strips `; wv` from User-Agents, uses responsive mobile touch UAs for Telegram/Discord/Slack, and applies Desktop Chrome UA + injectable Single-Column Focus CSS (or wide-viewport pinch-zoom) for desktop-only web messengers (`chat.zalo.me`, `web.whatsapp.com`, `messenger.com`).
+- **Adaptive Mobile Responsive, Desktop Pan & Focus**: Defaults every service to `mobile-responsive` (`useWideViewPort` + `loadWithOverviewMode` with native `<meta name="viewport">` preservation), strips `; wv` from User-Agents, prevents app-download marketing redirects on desktop-gated web messengers (`chat.zalo.me`, `web.whatsapp.com`, `messenger.com`, `teams.cloud.microsoft`), and lets users switch in-place to `desktop-pan` (`1280px` pinch-zoom) or `desktop-focus` (single-column chat pane).
 - **1-Tap Cross-Chat File Forwarding**: Long-pressing chat images or sharing from Android Gallery (`Intent.ACTION_SEND`) stores files in `filesDir/shelf` via `FileProvider`. Arming a shelf item satisfies the next `WebChromeClient.onShowFileChooser` callback in 1 tap without opening folder pickers, falling back cleanly to Android SAF (`ACTION_OPEN_DOCUMENT`) with zero `READ_MEDIA_*` / `MANAGE_EXTERNAL_STORAGE` permissions.
 - **Dual Gradle Flavors (`sideload` vs `playstore`)**:
   - `sideload` (`assembleSideloadDebug` / `assembleSideloadRelease` → `.apk`): Includes optional `KeepAliveSyncService` foreground notification helper.
