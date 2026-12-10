@@ -18,6 +18,7 @@ const commonMapper = {
   '^@onechat/shared/channels$': '<rootDir>/packages/shared/src/channels.ts',
   '^@onechat/shared$': '<rootDir>/packages/shared/src/index.ts',
   '^@renderer/(.*)$': '<rootDir>/apps/desktop/src/renderer/$1',
+  '^@mobile/(.*)$': '<rootDir>/apps/mobile/src/$1',
   '\\.(css|less|scss|sass)$': 'identity-obj-proxy',
 };
 
@@ -25,10 +26,12 @@ module.exports = {
   collectCoverageFrom: [
     'packages/shared/src/**/*.ts',
     'apps/desktop/src/**/*.{ts,tsx}',
+    'apps/mobile/src/**/*.{ts,tsx}',
     '!**/__tests__/**',
     '!**/*.d.ts',
     '!apps/desktop/src/main/index.ts',
     '!apps/desktop/src/renderer/main.tsx',
+    '!apps/mobile/src/main.tsx',
   ],
   coverageDirectory: '<rootDir>/coverage',
   coverageReporters: ['text', 'lcov', 'json-summary'],
@@ -66,6 +69,13 @@ module.exports = {
       displayName: 'desktop-renderer',
       testEnvironment: 'jsdom',
       testMatch: ['<rootDir>/apps/desktop/src/renderer/**/*.test.{ts,tsx}'],
+      transform: commonTransform,
+      moduleNameMapper: commonMapper,
+    },
+    {
+      displayName: 'mobile-shell',
+      testEnvironment: 'jsdom',
+      testMatch: ['<rootDir>/apps/mobile/src/**/*.test.{ts,tsx}'],
       transform: commonTransform,
       moduleNameMapper: commonMapper,
     },

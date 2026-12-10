@@ -8,6 +8,7 @@ import {
   type DownloadRecord,
   type ExportBackupResult,
   type ImportBackupResult,
+  type LanSyncStatus,
   type NotificationRecord,
   type RecipeId,
   type ServiceInstance,
@@ -24,6 +25,17 @@ export type DrawerType = 'shelf' | 'notifications' | 'snippets' | null;
 export type ModalType = 'quickSwitcher' | 'serviceCatalog' | 'settings' | null;
 export type RendererShortcutCommand =
   ShortcutCommand | 'toggle-privacy-blur' | `switch-service:${number}`;
+
+/** Default stopped status for Desktop LAN QR Sync. */
+export const DEFAULT_LAN_STATUS: LanSyncStatus = {
+  running: false,
+  port: null,
+  hosts: [],
+  pairingPayload: null,
+  qrSvg: null,
+  pairedClientsCount: 0,
+  expiresAt: null,
+};
 
 export interface AddServiceInput {
   recipeId: RecipeId;
@@ -42,6 +54,7 @@ export interface AppStoreState {
   notifications: NotificationRecord[];
   shelfItems: SharedShelfItem[];
   downloads: DownloadRecord[];
+  lanStatus: LanSyncStatus;
   isLocked: boolean;
   isPrivacyBlurred: boolean;
   activeDrawer: DrawerType;
@@ -110,6 +123,10 @@ export interface AppStoreState {
   removeShelfItem: (itemId: string) => Promise<void>;
   clearShelf: () => Promise<void>;
   startShelfDrag: (itemId: string) => void;
+
+  // Android LAN QR Sync
+  startLanSync: () => Promise<void>;
+  stopLanSync: () => Promise<void>;
 
   // Notifications
   markAllNotificationsRead: () => Promise<void>;
@@ -183,6 +200,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     notifications: [],
     shelfItems: [],
     downloads: [],
+    lanStatus: DEFAULT_LAN_STATUS,
     isLocked: false,
     isPrivacyBlurred: false,
     activeDrawer: null,
@@ -198,19 +216,22 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     async init() {
       const bridge = getBridge();
-      const [config, notifications, shelfItems, downloads, lockRequired] = await Promise.all([
-        bridge.config.get(),
-        bridge.notifications.list(),
-        bridge.shelf.list(),
-        bridge.downloads.list(),
-        bridge.security.isLockRequired(),
-      ]);
+      const [config, notifications, shelfItems, downloads, lockRequired, lanStatus] =
+        await Promise.all([
+          bridge.config.get(),
+          bridge.notifications.list(),
+          bridge.shelf.list(),
+          bridge.downloads.list(),
+          bridge.security.isLockRequired(),
+          bridge.lan ? bridge.lan.getStatus() : Promise.resolve(DEFAULT_LAN_STATUS),
+        ]);
 
       set({
         config,
         notifications,
         shelfItems,
         downloads,
+        lanStatus,
         isLocked: lockRequired,
         initialized: true,
       });
@@ -243,6 +264,14 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           get().handleShortcutCommand(command);
         }),
       ];
+
+      if (bridge.events.onLanStatusChanged) {
+        unsubs.push(
+          bridge.events.onLanStatusChanged((nextLanStatus) => {
+            set({ lanStatus: nextLanStatus });
+          }),
+        );
+      }
 
       return () => {
         unsubs.forEach((unsub) => unsub());
@@ -773,6 +802,24 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     startShelfDrag(itemId) {
       getBridge().shelf.startDrag(itemId);
+    },
+
+    async startLanSync() {
+      const bridge = getBridge();
+      if (!bridge.lan) {
+        return;
+      }
+      const nextStatus = await bridge.lan.start();
+      set({ lanStatus: nextStatus });
+    },
+
+    async stopLanSync() {
+      const bridge = getBridge();
+      if (!bridge.lan) {
+        return;
+      }
+      const nextStatus = await bridge.lan.stop();
+      set({ lanStatus: nextStatus });
     },
 
     async markAllNotificationsRead() {

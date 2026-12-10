@@ -1,22 +1,30 @@
 # OneChatApp
 
-OneChatApp is a unified Windows desktop messaging workspace built with Electron (`WebContentsView`), React 18, TypeScript, Tailwind CSS, and Zustand. It brings Zalo, Telegram, Messenger, WhatsApp, Discord, Slack, and custom web apps into one focused shell with isolated sessions, split view, smart hibernation, and a cross-service Shared Media Shelf.
+OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android `io.onechatapp.mobile`) messaging workspace built with TypeScript, React 18, Tailwind CSS, Zustand, Electron `WebContentsView`, and Capacitor 6 + Jetpack WebKit `ProfileStore`. It brings Zalo, Telegram, Messenger, WhatsApp, Discord, Slack, and custom HTTPS web apps into one focused shell with true multi-account session isolation, split view, smart hibernation, a cross-service Shared Media Shelf, and TLS-pinned PC ↔ Android Local Wi-Fi QR Sync.
 
 ## Key Features
 
-- **Built-in Service Recipes**: Zalo, Telegram, Messenger, WhatsApp, Discord, Slack, plus any custom HTTPS web app—each isolated in its own persistent Electron session (`persist:service-<id>`).
-- **Workspaces & Split View**: Organize services into independent workspaces (e.g., *Work*, *Personal*) with side-by-side split view and adjustable split ratios.
-- **Shared Media Shelf**: Collect photos and files from local disk or drag-and-drop, copy them to the Windows clipboard (including `CF_HDROP` file drop format), drag them directly into chats, or paste into the active service in one click.
-- **Smart Memory Hibernation**: Automatically hibernate idle services on a per-service timer to keep RAM low while preserving login sessions.
-- **Unified Notification Center & Global DND**: Aggregate web notifications from every service with per-service mute, per-workspace mute, and timed Global Do Not Disturb.
-- **Quick Reply Snippets**: Store reusable responses and insert them directly into the active chat input.
-- **App Lock PIN & Backups**: Protect access with a salted `scrypt` PIN + auto-lock timer, and export/import validated JSON configuration backups.
+- **Built-in Service Recipes & Multi-Account Isolation**:
+  - **Desktop (`apps/desktop`)**: Persistent Electron sessions (`persist:service-<id>`).
+  - **Android (`apps/mobile`)**: Isolated Jetpack WebKit profiles (`WebViewCompat.setProfile` via `ProfileStore`) allowing 2+ Zalo, Telegram, or Messenger accounts simultaneously in one APK.
+- **Adaptive Mobile Display Modes (`Focus`, `Desktop`, `Responsive`)**:
+  - Clean User-Agent sanitization (strips Electron & Android `; wv` tokens).
+  - Mobile Single-Column **Focus Mode** makes desktop-oriented web apps (`chat.zalo.me`, `web.whatsapp.com`, `messenger.com`) readable on 6" phone screens while keeping full zoomable **Desktop Pan Mode** one tap away for QR logins, plus **2-Pane Split View** on foldables and tablets.
+- **Cross-Chat Shared Media Shelf**:
+  - **Desktop**: Collect photos and files, write Windows `CF_HDROP` + `NativeImage` clipboard formats, drag directly into chats, or 1-click paste.
+  - **Android**: Receive photos/PDFs from any app via the **Android Share Sheet (`ACTION_SEND`)** or long-press any chat photo, then **1-Tap Arm** to inject directly into `WebChromeClient.onShowFileChooser` inside Zalo, Telegram, Messenger, or WhatsApp.
+- **TLS-Pinned PC ↔ Android Local Wi-Fi QR Sync**:
+  - Ephemeral ECDSA P-256 HTTPS server on Desktop with a QR-pinned 64-hex SHA-256 certificate fingerprint and 256-bit Bearer token—sync workspaces/snippets and transfer Shared Media Shelf files directly over local Wi-Fi or Tailscale with zero cloud relay and `cleartextTrafficPermitted="false"` on Android.
+- **Security, Privacy & Play Store Readiness**:
+  - Salted `scrypt` (Desktop) / `PBKDF2-HMAC-SHA256` + `BiometricPrompt` (Android) App Lock, Android `FLAG_SECURE` recent-apps shield, and dual Gradle flavors: **`sideload`** (`.apk`) and **`playstore`** (`.aab`, `targetSdk = 35` Android 15, 16 KB page-size safe, zero restricted storage/foreground permissions).
 
 ## Prerequisites
 
 - **OS**: Windows 10 / 11 (x64)
-- **Node.js**: 22.x
-- **pnpm**: 9.15.4 (`corepack enable; corepack prepare pnpm@9.15.4 --activate`)
+- **Node.js**: 22.x & **pnpm**: 9.15.4 (`corepack enable; corepack prepare pnpm@9.15.4 --activate`)
+- **Android Build Toolchain** *(for `apps/mobile` APK / AAB builds)*:
+  - **JDK 17** (`C:\Program Files\Java\jdk-17.0.4.1`)
+  - **Android Command-Line SDK (`API 35`)** — automatically bootstrapped onto `D:\Android\Sdk` via `scripts/setup-android-sdk.ps1`
 
 ## Quick Start
 
@@ -24,34 +32,52 @@ OneChatApp is a unified Windows desktop messaging workspace built with Electron 
 # Install workspace dependencies
 pnpm install
 
-# Run in development mode
+# Run Desktop (Electron) or Mobile Shell (Vite) in development mode
 pnpm dev
+pnpm mobile:dev
 
-# Run unit tests with coverage (>= 80% threshold)
+# Run unit & component tests across all 5 projects (>= 80% coverage threshold)
 pnpm test:coverage
 
-# Run ESLint and TypeScript typechecks
+# Run ESLint (Airbnb) and TypeScript typechecks across shared, desktop, and mobile
 pnpm lint
 pnpm typecheck
 
-# Build production bundles
+# Build all production bundles (shared + desktop + mobile)
 pnpm build
 
-# Package Windows NSIS installer and portable binary
+# Package Windows Desktop NSIS installer & Portable .exe
 pnpm package:win
+
+# Bootstrap Android SDK (API 35 on D:\Android\Sdk) & build Android APK / Play Store AAB
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-android-sdk.ps1
+pnpm mobile:apk:debug
+pnpm mobile:apk:release
+pnpm mobile:aab:playstore
 
 # Run Playwright Electron E2E tests
 pnpm test:e2e
 ```
 
-## Keyboard Shortcuts
+## Android Signing for Google Play Store (`.aab` & Release `.apk`)
+
+Release builds automatically sign with a local debug fallback when no keystore is configured so `pnpm mobile:apk:release` works out of the box. Before uploading `OneChatApp-1.0.0-playstore.aab` to Google Play Console, create a gitignored `apps/mobile/android/keystore.properties` (never committed to Git):
+
+```properties
+storeFile=D:/Android/keystores/onechat-upload.jks
+storePassword=YOUR_STORE_PASSWORD
+keyAlias=upload
+keyPassword=YOUR_KEY_PASSWORD
+```
+
+## Desktop Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+K` | Open Quick Switcher (jump to workspace, service, or action) |
 | `Ctrl+F` | Find in active service page |
 | `Ctrl+\` | Toggle Split View |
-| `Ctrl+Shift+S` | Toggle Shared Media Shelf drawer |
+| `Ctrl+Shift+S` | Toggle Shared Media Shelf & Android LAN QR Sync drawer |
 | `Ctrl+Shift+N` | Toggle Notification Center drawer |
 | `Ctrl+Shift+Q` | Toggle Quick Snippets drawer |
 | `Ctrl+Shift+D` | Toggle Global Do Not Disturb |
@@ -61,45 +87,53 @@ pnpm test:e2e
 
 ## API & Configuration Examples
 
-### Creating a Default Config (`@onechat/shared`)
+### Creating a Default Config & Resolving Mobile Display Modes (`@onechat/shared`)
 
 ```ts
-import { AppConfigSchema, createDefaultConfig, getRecipe } from '@onechat/shared';
+import {
+  AppConfigSchema,
+  createDefaultConfig,
+  getRecipe,
+  resolveMobileDisplayMode,
+} from '@onechat/shared';
 
 const config = createDefaultConfig();
 const validated = AppConfigSchema.parse(config);
-const zaloRecipe = getRecipe('zalo');
+const zaloService = validated.services[0];
 
-console.log(validated.activeWorkspaceId, zaloRecipe.defaultUrl);
+console.log(getRecipe(zaloService.recipeId).defaultUrl);
+console.log(resolveMobileDisplayMode(zaloService)); // 'desktop-focus'
 ```
 
-### Calling the Typed Renderer Bridge (`window.onechat`)
+### Calling the Desktop Bridge (`window.onechat`) & Starting Android LAN QR Sync
 
 ```ts
-// Activate primary and split-view services
+// Activate primary and split-view services on Desktop
 await window.onechat.views.activate('svc-zalo-work', 'svc-telegram-work');
 
-// Suspend native WebContentsView overlays while a modal is open
-await window.onechat.views.setOverlayActive(true);
-
-// Paste a Shared Media Shelf item directly into the active service
-await window.onechat.shelf.pasteToService('shelf-item-1', 'svc-zalo-work');
-
-// Subscribe to live unread badge updates with automatic cleanup
-const unsubscribe = window.onechat.events.onBadgesUpdated((badges) => {
-  console.log('Unread badges:', badges);
-});
-unsubscribe();
+// Start TLS-pinned Local Wi-Fi QR Sync server for Android pairing
+const lanStatus = await window.onechat.lan?.start();
+console.log('Scan QR payload on Android:', lanStatus?.pairingPayload);
 ```
 
-## Security Highlights
+### Calling the Android Capacitor Engine (`mobileBridge`)
 
-- `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true` on shell and service views.
-- Zero raw `ipcRenderer` exposed to renderer or embedded web pages; all channels are enumerated in `IPC_CHANNELS`.
-- Per-view cryptographic nonce guards `window.postMessage` traffic from the main-world Notification shim.
-- Strict `isSafeHttpUrl` validation on service URLs and `setWindowOpenHandler` external links.
-- Atomic config writes validated by Zod schemas (`AppConfigSchema`, `BackupPayloadSchema`).
+```ts
+import { getMobileBridge } from './lib/mobileBridge';
+
+const mobile = getMobileBridge();
+
+// Switch Zalo on Android between single-column Focus Mode and zoomable Desktop Pan Mode
+await mobile.setServiceDisplayMode({
+  serviceId: 'svc-zalo-work',
+  mode: 'desktop-focus',
+  showFocusChatList: false,
+});
+
+// Arm a Shared Media Shelf item so the next chat file picker attaches it in 1 tap
+await mobile.armShelfItem({ itemId: 'shelf-item-1' });
+```
 
 ## Architecture
 
-See [docs/architecture.md](docs/architecture.md) for detailed process diagrams, `WebContentsView` z-order management, and the Windows `CF_HDROP` clipboard bridge design.
+See [docs/architecture.md](docs/architecture.md) for detailed Desktop (`WebContentsView` + `CF_HDROP`) and Android (`ProfileStore` + `FileProvider` + TLS Certificate-Pinned LAN QR Sync) architecture diagrams.

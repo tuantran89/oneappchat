@@ -11,8 +11,7 @@ import {
 
 const DESKTOP_ROOT = path.resolve(__dirname, '..');
 const MAIN_ENTRY = path.join(DESKTOP_ROOT, 'out', 'main', 'index.js');
-const DEFAULT_SCREENSHOT_PATH =
-  'C:\\Users\\OS\\AppData\\Roaming\\orca\\agy-sessions\\191c137480a9dadeba711857790f2167\\brain\\05ea6718-d1d9-423f-a9d7-9196c62579d6\\onechat-e2e-verified.png';
+const DEFAULT_SCREENSHOT_PATH = path.join(os.tmpdir(), 'onechat-e2e-verified.png');
 const SCREENSHOT_PATH = process.env.ONECHAT_E2E_SCREENSHOT_PATH || DEFAULT_SCREENSHOT_PATH;
 
 /** Valid 1x1 blue PNG pixel used to verify photo staging & thumbnail rendering on the shelf. */

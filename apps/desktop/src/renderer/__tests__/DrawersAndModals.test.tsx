@@ -117,6 +117,28 @@ describe('Drawers, Modals & Privacy Overlays', () => {
     await user.click(screen.getByLabelText(`Remove ${item.fileName}`));
     await user.click(screen.getByTestId('btn-shelf-clear'));
     expect(useAppStore.getState().shelfItems).toHaveLength(0);
+
+    // Toggle Android LAN QR Sync card, start pairing, copy pairing JSON, and stop
+    await user.click(screen.getByTestId('btn-toggle-lan-card'));
+    expect(screen.getByTestId('lan-pairing-panel')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('btn-lan-start'));
+    await waitFor(() => {
+      expect(screen.getByTestId('img-lan-qr')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('img-lan-qr').getAttribute('src')).toMatch(
+      /^data:image\/svg\+xml;utf8,/,
+    );
+    expect(screen.getByTestId('lan-host-port')).toHaveTextContent('192.168.1.100:54321');
+    expect(screen.getByTestId('lan-clients-count')).toHaveTextContent('0 connected');
+
+    await user.click(screen.getByTestId('btn-lan-copy-json'));
+    expect(useAppStore.getState().toastMessage).toContain('LAN pairing JSON copied');
+
+    await user.click(screen.getByTestId('btn-lan-stop'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('img-lan-qr')).not.toBeInTheDocument();
+    });
   });
 
   test('NotificationDrawer filters unread, jumps to service, marks read, and clears', async () => {

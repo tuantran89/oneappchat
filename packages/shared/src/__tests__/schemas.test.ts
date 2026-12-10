@@ -3,6 +3,8 @@ import {
   BUILT_IN_RECIPES,
   BackupPayloadSchema,
   IPC_CHANNELS,
+  LanPairingPayloadSchema,
+  LanUploadPayloadSchema,
   SERVICE_CATALOG,
   ServiceInstanceSchema,
   SharedShelfItemSchema,
@@ -10,8 +12,13 @@ import {
   ViewportBoundsSchema,
   WorkspaceSchema,
   createDefaultConfig,
+  detectBadgeCount,
   getRecipe,
+  isPrivateLanHost,
   isSafeHttpUrl,
+  parsePositiveInt,
+  parseTitleBadgeCount,
+  resolveMobileDisplayMode,
 } from '../index';
 
 describe('@onechat/shared contracts and schemas', () => {
@@ -208,6 +215,67 @@ describe('@onechat/shared contracts and schemas', () => {
 
       expect(BackupPayloadSchema.safeParse({ ...payload, format: 'other' }).success).toBe(false);
       expect(BackupPayloadSchema.safeParse({ ...payload, version: 99 }).success).toBe(false);
+    });
+
+    it('resolves mobile display modes and validates LAN pairing/upload schemas', () => {
+      expect(resolveMobileDisplayMode({ recipeId: 'zalo', mobileDisplayMode: undefined })).toBe(
+        'desktop-focus',
+      );
+      expect(resolveMobileDisplayMode({ recipeId: 'telegram', mobileDisplayMode: 'auto' })).toBe(
+        'mobile-responsive',
+      );
+      expect(resolveMobileDisplayMode({ recipeId: 'zalo', mobileDisplayMode: 'desktop-pan' })).toBe(
+        'desktop-pan',
+      );
+
+      expect(isPrivateLanHost('192.168.1.25')).toBe(true);
+      expect(isPrivateLanHost('10.0.0.8')).toBe(true);
+      expect(isPrivateLanHost('172.20.5.4')).toBe(true);
+      expect(isPrivateLanHost('100.88.12.3')).toBe(true);
+      expect(isPrivateLanHost('127.0.0.1')).toBe(true);
+      expect(isPrivateLanHost('8.8.8.8')).toBe(false);
+      expect(isPrivateLanHost('999.1.1.1')).toBe(false);
+      expect(isPrivateLanHost('example.com')).toBe(false);
+      expect(isPrivateLanHost(null as unknown as string)).toBe(false);
+
+      const validPair = {
+        format: 'onechat-lan-pair' as const,
+        version: 1 as const,
+        host: '192.168.1.25',
+        hosts: ['192.168.1.25', '100.88.12.3'],
+        port: 49210,
+        token: 'a'.repeat(48),
+        certFingerprintSha256: 'b'.repeat(64),
+        deviceName: 'Windows-PC',
+        expiresAt: new Date().toISOString(),
+      };
+      expect(LanPairingPayloadSchema.safeParse(validPair).success).toBe(true);
+      expect(LanPairingPayloadSchema.safeParse({ ...validPair, host: '8.8.8.8' }).success).toBe(
+        false,
+      );
+
+      expect(
+        LanUploadPayloadSchema.safeParse({
+          fileName: 'photo.png',
+          mimeType: 'image/png',
+          dataBase64: 'AAAA',
+          sourceName: 'Android',
+        }).success,
+      ).toBe(true);
+      expect(
+        LanUploadPayloadSchema.safeParse({
+          fileName: '../secret.txt',
+          mimeType: 'text/plain',
+          dataBase64: 'AAAA',
+        }).success,
+      ).toBe(false);
+
+      expect(parsePositiveInt('99+')).toBe(99);
+      expect(parseTitleBadgeCount('(7) Zalo')).toBe(7);
+      expect(detectBadgeCount('custom', {} as Document, '(4) Inbox')).toEqual({
+        direct: 4,
+        indirect: 0,
+      });
     });
   });
 });

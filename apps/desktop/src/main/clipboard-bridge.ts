@@ -45,6 +45,8 @@ export interface AddFileOptions {
   sourceServiceId?: string | null;
   sourceName?: string;
   kind?: 'photo' | 'file';
+  fileName?: string;
+  mimeType?: string;
 }
 
 /**
@@ -292,9 +294,9 @@ export class ClipboardBridge {
     const item: SharedShelfItem = {
       id: crypto.randomUUID(),
       kind: isPhoto ? 'photo' : 'file',
-      fileName: path.basename(absPath),
+      fileName: opts.fileName ?? path.basename(absPath),
       filePath: absPath,
-      mimeType: guessMimeType(absPath),
+      mimeType: opts.mimeType ?? guessMimeType(absPath),
       sizeBytes: stat.size,
       sourceServiceId: opts.sourceServiceId ?? null,
       sourceName: opts.sourceName ?? 'Local File',

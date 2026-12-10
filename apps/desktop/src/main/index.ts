@@ -5,6 +5,7 @@ import { ClipboardBridge } from './clipboard-bridge';
 import { ConfigStore } from './config-store';
 import { HibernationManager } from './hibernation';
 import { registerIpcHandlers } from './ipc/register';
+import { LanSyncServer } from './lan-sync';
 import { NotificationManager } from './notifications';
 import { attachShortcutListener } from './shortcuts';
 import { TrayManager } from './tray';
@@ -17,6 +18,7 @@ const MAX_DOWNLOAD_RECORDS = 50;
 const AUTO_LOCK_CHECK_INTERVAL_MS = 30_000;
 
 let mainWindow: BrowserWindow | null = null;
+let activeLanSyncServer: LanSyncServer | null = null;
 let isQuitting = false;
 
 /**
@@ -82,6 +84,16 @@ function createMainWindow(): void {
   const clipboardBridge = new ClipboardBridge(userDataDir, (items) => {
     sendToRenderer(IPC_CHANNELS.EVENT_SHELF_UPDATED, items);
   });
+
+  const lanSyncServer = new LanSyncServer({
+    userDataDir,
+    configStore,
+    clipboardBridge,
+    onStatusChanged: (status) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_LAN_STATUS_CHANGED, status);
+    },
+  });
+  activeLanSyncServer = lanSyncServer;
 
   let trayManager: TrayManager | null = null;
   let viewManager: ViewManager | null = null;
@@ -187,6 +199,7 @@ function createMainWindow(): void {
     },
     getDownloads: getDownloadsList,
     onUnreadCountChanged: (total) => trayManager?.updateUnreadCount(total),
+    lanSyncServer,
   });
 
   const autoLockTimer = setInterval(() => {
@@ -216,6 +229,10 @@ function createMainWindow(): void {
     hibernationManager.stop();
     detachMainShortcuts();
     cleanupIpc();
+    lanSyncServer.stop().catch(() => {});
+    if (activeLanSyncServer === lanSyncServer) {
+      activeLanSyncServer = null;
+    }
     viewManager?.destroyAll();
     trayManager?.destroy();
     mainWindow = null;
@@ -245,6 +262,7 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    activeLanSyncServer?.stop().catch(() => {});
   });
 
   app.whenReady().then(() => {

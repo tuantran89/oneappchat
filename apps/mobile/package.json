@@ -1,0 +1,39 @@
+{
+  "name": "@onechat/mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OneChatApp Android mobile and foldable workspace shell (io.onechatapp.mobile)",
+  "scripts": {
+    "dev": "vite --port 5175",
+    "build": "vite build",
+    "preview": "vite preview --port 5175",
+    "typecheck": "tsc --noEmit",
+    "apk:debug": "vite build && powershell -NoProfile -ExecutionPolicy Bypass -File ../../scripts/build-android.ps1 -Target apk-debug",
+    "apk:release": "vite build && powershell -NoProfile -ExecutionPolicy Bypass -File ../../scripts/build-android.ps1 -Target apk-release",
+    "aab:playstore": "vite build && powershell -NoProfile -ExecutionPolicy Bypass -File ../../scripts/build-android.ps1 -Target aab-playstore"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@onechat/shared": "workspace:*",
+    "clsx": "^2.1.1",
+    "jsqr": "^1.4.0",
+    "lucide-react": "^0.460.0",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^3.23.8",
+    "zustand": "^5.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.3",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.15",
+    "vite": "^5.4.11"
+  }
+}

@@ -8,10 +8,12 @@ import {
   ExportBackupResult,
   IPC_CHANNELS,
   ImportBackupResult,
+  LanSyncStatus,
   ViewportBoundsSchema,
 } from '@onechat/shared';
 import { ClipboardBridge } from '../clipboard-bridge';
 import { ConfigStore } from '../config-store';
+import type { LanSyncServer } from '../lan-sync';
 import { NotificationManager } from '../notifications';
 import { TrayManager } from '../tray';
 import { ViewManager } from '../view-manager';
@@ -58,6 +60,7 @@ export interface RegisterIpcDeps {
   lockController: LockStateController;
   getDownloads: () => DownloadRecord[];
   onUnreadCountChanged?: (totalDirectUnread: number) => void;
+  lanSyncServer?: Pick<LanSyncServer, 'start' | 'stop' | 'getStatus'>;
 }
 
 /**
@@ -77,6 +80,7 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     lockController,
     getDownloads,
     onUnreadCountChanged,
+    lanSyncServer,
   } = deps;
 
   const registeredHandleChannels: string[] = [];
@@ -360,6 +364,27 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
       lockController.setLocked(true);
     }
   });
+
+  // --- LAN Sync domain ---
+  const createStoppedLanStatus = (): LanSyncStatus => ({
+    running: false,
+    port: null,
+    hosts: [],
+    pairingPayload: null,
+    qrSvg: null,
+    pairedClientsCount: 0,
+    expiresAt: null,
+  });
+
+  handle(IPC_CHANNELS.LAN_START, async () =>
+    lanSyncServer ? lanSyncServer.start() : createStoppedLanStatus(),
+  );
+  handle(IPC_CHANNELS.LAN_STOP, async () =>
+    lanSyncServer ? lanSyncServer.stop() : createStoppedLanStatus(),
+  );
+  handle(IPC_CHANNELS.LAN_STATUS, () =>
+    lanSyncServer ? lanSyncServer.getStatus() : createStoppedLanStatus(),
+  );
 
   // --- Service preload telemetry (validated against owning WebContents sender) ---
   const onServiceBadge = (event: IpcMainEvent, rawPayload: unknown): void => {

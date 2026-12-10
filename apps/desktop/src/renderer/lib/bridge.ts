@@ -8,6 +8,7 @@ import {
   type FindInPageResult,
   type HibernationMap,
   type ImportBackupResult,
+  type LanSyncStatus,
   type MediaStateMap,
   type NotificationRecord,
   type OneChatApi,
@@ -34,6 +35,15 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
   let pinSecret: string | null = null;
   let isLocked = false;
   let lastExportedBackup: AppConfig | null = null;
+  let lanStatus: LanSyncStatus = {
+    running: false,
+    port: null,
+    hosts: [],
+    pairingPayload: null,
+    qrSvg: null,
+    pairedClientsCount: 0,
+    expiresAt: null,
+  };
 
   const badgeListeners = new Set<(badges: BadgeMap) => void>();
   const hibernationListeners = new Set<(hibernated: HibernationMap) => void>();
@@ -42,6 +52,23 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
   const shelfListeners = new Set<(items: SharedShelfItem[]) => void>();
   const downloadListeners = new Set<(records: DownloadRecord[]) => void>();
   const shortcutListeners = new Set<(command: ShortcutCommand) => void>();
+  const lanListeners = new Set<(status: LanSyncStatus) => void>();
+
+  const cloneLanStatus = (): LanSyncStatus => ({
+    ...lanStatus,
+    hosts: [...lanStatus.hosts],
+    pairingPayload: lanStatus.pairingPayload
+      ? {
+          ...lanStatus.pairingPayload,
+          hosts: [...lanStatus.pairingPayload.hosts],
+        }
+      : null,
+  });
+
+  const emitLanStatus = (): void => {
+    const snapshot = cloneLanStatus();
+    lanListeners.forEach((cb) => cb(snapshot));
+  };
 
   const emitHibernation = (): void => {
     const snapshot: HibernationMap = { ...hibernatedMap };
@@ -270,6 +297,50 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
         }
       },
     },
+    lan: {
+      async start(): Promise<LanSyncStatus> {
+        const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
+        lanStatus = {
+          running: true,
+          port: 54321,
+          hosts: ['192.168.1.100'],
+          pairingPayload: {
+            format: 'onechat-lan-pair',
+            version: 1,
+            host: '192.168.1.100',
+            hosts: ['192.168.1.100'],
+            port: 54321,
+            token: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718',
+            certFingerprintSha256: '0123456789abcdef'.repeat(4),
+            deviceName: 'OneChat-Desktop',
+            expiresAt,
+          },
+          qrSvg:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">' +
+            '<rect width="180" height="180" fill="#ffffff"/></svg>',
+          pairedClientsCount: 0,
+          expiresAt,
+        };
+        emitLanStatus();
+        return cloneLanStatus();
+      },
+      async stop(): Promise<LanSyncStatus> {
+        lanStatus = {
+          running: false,
+          port: null,
+          hosts: [],
+          pairingPayload: null,
+          qrSvg: null,
+          pairedClientsCount: 0,
+          expiresAt: null,
+        };
+        emitLanStatus();
+        return cloneLanStatus();
+      },
+      async getStatus(): Promise<LanSyncStatus> {
+        return cloneLanStatus();
+      },
+    },
     events: {
       onBadgesUpdated(cb): Unsubscribe {
         badgeListeners.add(cb);
@@ -298,6 +369,10 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
       onShortcutCommand(cb): Unsubscribe {
         shortcutListeners.add(cb);
         return () => shortcutListeners.delete(cb);
+      },
+      onLanStatusChanged(cb): Unsubscribe {
+        lanListeners.add(cb);
+        return () => lanListeners.delete(cb);
       },
     },
   };

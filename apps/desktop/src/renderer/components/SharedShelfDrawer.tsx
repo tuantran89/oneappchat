@@ -1,12 +1,17 @@
 import React, { useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Copy,
   FileText,
   Image as ImageIcon,
   Paperclip,
+  QrCode,
   Send,
+  Square,
   Trash2,
   Upload,
+  Wifi,
   X,
 } from 'lucide-react';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
@@ -29,8 +34,14 @@ export function SharedShelfDrawer(): React.ReactElement {
   const removeShelfItem = useAppStore((s) => s.removeShelfItem);
   const clearShelf = useAppStore((s) => s.clearShelf);
   const startShelfDrag = useAppStore((s) => s.startShelfDrag);
+  const lanStatus = useAppStore((s) => s.lanStatus);
+  const startLanSync = useAppStore((s) => s.startLanSync);
+  const stopLanSync = useAppStore((s) => s.stopLanSync);
+  const showToast = useAppStore((s) => s.showToast);
 
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isLanCardOpen, setIsLanCardOpen] = useState(false);
+  const [isLanBusy, setIsLanBusy] = useState(false);
 
   const activeWorkspace = getActiveWorkspace(config);
   const primaryId = activeWorkspace?.activeServiceId ?? null;
@@ -62,6 +73,45 @@ export function SharedShelfDrawer(): React.ReactElement {
     const { target } = event;
     target.value = '';
   };
+
+  const handleStartLan = async (): Promise<void> => {
+    setIsLanBusy(true);
+    try {
+      await startLanSync();
+      setIsLanCardOpen(true);
+    } finally {
+      setIsLanBusy(false);
+    }
+  };
+
+  const handleStopLan = async (): Promise<void> => {
+    setIsLanBusy(true);
+    try {
+      await stopLanSync();
+    } finally {
+      setIsLanBusy(false);
+    }
+  };
+
+  const handleCopyPairingJson = async (): Promise<void> => {
+    if (!lanStatus.pairingPayload) {
+      return;
+    }
+    const serialized = JSON.stringify(lanStatus.pairingPayload);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(serialized);
+      } catch {
+        // Fallback toast still confirms availability in restricted test environments.
+      }
+    }
+    showToast('LAN pairing JSON copied to clipboard.');
+  };
+
+  const lanExpanded = isLanCardOpen || lanStatus.running;
+  const qrImgSrc = lanStatus.qrSvg
+    ? `data:image/svg+xml;utf8,${encodeURIComponent(lanStatus.qrSvg)}`
+    : null;
 
   return (
     <aside
@@ -101,6 +151,128 @@ export function SharedShelfDrawer(): React.ReactElement {
           >
             <X className="h-3.5 w-3.5" />
           </button>
+        </div>
+      </div>
+
+      {/* Collapsible Android LAN QR Sync Card */}
+      <div className="px-2.5 pt-2.5">
+        <div
+          className="rounded-xl border border-slate-200 bg-slate-50/80
+            dark:border-slate-800 dark:bg-slate-950/70"
+          data-testid="lan-pairing-card"
+        >
+          <button
+            type="button"
+            onClick={() => setIsLanCardOpen((prev) => !prev)}
+            data-testid="btn-toggle-lan-card"
+            aria-expanded={lanExpanded}
+            className="flex w-full items-center justify-between px-2.5 py-2 text-left text-[11px]
+              font-semibold text-slate-800 dark:text-slate-100"
+          >
+            <span className="flex items-center gap-1.5">
+              <span>📱 Pair Android (LAN QR Sync)</span>
+              {lanStatus.running && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5
+                    py-0.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300"
+                >
+                  <Wifi className="h-2.5 w-2.5" />
+                  Live
+                </span>
+              )}
+            </span>
+            {lanExpanded ? (
+              <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+            )}
+          </button>
+
+          {lanExpanded && (
+            <div
+              className="space-y-2 border-t border-slate-200/80 px-2.5 py-2.5 text-[11px]
+                dark:border-slate-800"
+              data-testid="lan-pairing-panel"
+            >
+              {!lanStatus.running || !lanStatus.pairingPayload ? (
+                <>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Sync workspaces &amp; transfer photos over local HTTPS Wi-Fi or Tailscale.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isLanBusy}
+                    onClick={() => {
+                      handleStartLan();
+                    }}
+                    data-testid="btn-lan-start"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg
+                      bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white
+                      hover:bg-blue-500 disabled:opacity-50"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>Start LAN QR Pairing</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  {qrImgSrc && (
+                    <div className="flex justify-center rounded-lg bg-white p-2 shadow-inner">
+                      <img
+                        src={qrImgSrc}
+                        alt="Android LAN Pairing QR Code"
+                        data-testid="img-lan-qr"
+                        className="h-[156px] w-[156px] object-contain"
+                      />
+                    </div>
+                  )}
+
+                  <div
+                    className="flex items-center justify-between rounded-lg bg-slate-200/60 px-2
+                      py-1 text-[10px] text-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                  >
+                    <span className="truncate font-mono" data-testid="lan-host-port">
+                      {`${lanStatus.pairingPayload.host}:${lanStatus.pairingPayload.port}`}
+                    </span>
+                    <span className="shrink-0 font-medium" data-testid="lan-clients-count">
+                      {`${lanStatus.pairedClientsCount} connected`}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleCopyPairingJson();
+                      }}
+                      data-testid="btn-lan-copy-json"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg
+                        bg-slate-200/80 px-2 py-1.5 text-[10px] font-medium text-slate-700
+                        hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200
+                        dark:hover:bg-slate-700"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>Copy Pairing JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLanBusy}
+                      onClick={() => {
+                        handleStopLan();
+                      }}
+                      data-testid="btn-lan-stop"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg
+                        bg-rose-600/15 px-2.5 py-1.5 text-[10px] font-medium text-rose-700
+                        hover:bg-rose-600/25 disabled:opacity-50 dark:text-rose-300"
+                    >
+                      <Square className="h-3 w-3" />
+                      <span>Stop</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

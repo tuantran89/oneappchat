@@ -454,7 +454,85 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     await invoke(IPC_CHANNELS.NOTIFICATIONS_CLEAR);
     expect(await invoke(IPC_CHANNELS.NOTIFICATIONS_LIST)).toHaveLength(0);
 
+    // LAN Sync default fallback when lanSyncServer is omitted
+    expect(await invoke(IPC_CHANNELS.LAN_STATUS)).toEqual({
+      running: false,
+      port: null,
+      hosts: [],
+      pairingPayload: null,
+      qrSvg: null,
+      pairedClientsCount: 0,
+      expiresAt: null,
+    });
+    expect((await invoke(IPC_CHANNELS.LAN_START)) as { running: boolean }).toMatchObject({
+      running: false,
+    });
+    expect((await invoke(IPC_CHANNELS.LAN_STOP)) as { running: boolean }).toMatchObject({
+      running: false,
+    });
+
     cleanup();
+    expect(ipcHandlers.size).toBe(0);
+
+    // Verify LAN Sync delegation when lanSyncServer is provided
+    const mockLanServer = {
+      start: jest.fn(() =>
+        Promise.resolve({
+          running: true,
+          port: 49152,
+          hosts: ['127.0.0.1'],
+          pairingPayload: null,
+          qrSvg: '<svg/>',
+          pairedClientsCount: 0,
+          expiresAt: '2026-12-31T00:00:00.000Z',
+        }),
+      ),
+      stop: jest.fn(() =>
+        Promise.resolve({
+          running: false,
+          port: null,
+          hosts: [],
+          pairingPayload: null,
+          qrSvg: null,
+          pairedClientsCount: 0,
+          expiresAt: null,
+        }),
+      ),
+      getStatus: jest.fn(() => ({
+        running: true,
+        port: 49152,
+        hosts: ['127.0.0.1'],
+        pairingPayload: null,
+        qrSvg: '<svg/>',
+        pairedClientsCount: 1,
+        expiresAt: '2026-12-31T00:00:00.000Z',
+      })),
+    };
+
+    const cleanupWithLan = registerIpcHandlers({
+      mainWindow: {} as BrowserWindow,
+      configStore,
+      viewManager: mockViewManager,
+      clipboardBridge,
+      notificationManager,
+      lockController: {
+        isLocked: () => locked,
+        setLocked: () => {},
+      },
+      getDownloads: () => downloads,
+      lanSyncServer: mockLanServer,
+    });
+
+    await invoke(IPC_CHANNELS.LAN_START);
+    expect(mockLanServer.start).toHaveBeenCalledTimes(1);
+    expect(await invoke(IPC_CHANNELS.LAN_STATUS)).toMatchObject({
+      running: true,
+      pairedClientsCount: 1,
+    });
+    await invoke(IPC_CHANNELS.LAN_STOP);
+    expect(mockLanServer.stop).toHaveBeenCalledTimes(1);
+
+    cleanupWithLan();
     expect(ipcHandlers.size).toBe(0);
   });
 });

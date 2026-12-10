@@ -18,6 +18,18 @@ release/
 build/
 *.tsbuildinfo
 
+# Android & Play Store signing secrets
+*.jks
+*.keystore
+keystore.properties
+local.properties
+.gradle/
+apps/mobile/android/build/
+apps/mobile/android/app/build/
+apps/mobile/android/capacitor-cordova-android-plugins/build/
+apps/mobile/android/.gradle/
+apps/mobile/release/
+
 # Test & coverage
 coverage/
 playwright-report/

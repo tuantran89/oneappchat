@@ -6,15 +6,20 @@
   "packageManager": "pnpm@9.15.4",
   "scripts": {
     "dev": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/desktop dev",
-    "build": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/desktop build",
+    "build": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/desktop build && pnpm --filter @onechat/mobile build",
     "package:win": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/desktop package:win",
+    "mobile:dev": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/mobile dev",
+    "mobile:build": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/mobile build",
+    "mobile:apk:debug": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/mobile apk:debug",
+    "mobile:apk:release": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/mobile apk:release",
+    "mobile:aab:playstore": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/mobile aab:playstore",
     "test": "jest",
     "test:coverage": "jest --coverage",
     "test:e2e": "pnpm --filter @onechat/desktop test:e2e",
-    "lint": "eslint \"packages/shared/src/**/*.ts\" \"apps/desktop/src/**/*.{ts,tsx}\"",
-    "typecheck": "pnpm --filter @onechat/shared typecheck && pnpm --filter @onechat/desktop typecheck",
-    "format": "prettier --write \"packages/shared/src/**/*.ts\" \"apps/desktop/src/**/*.{ts,tsx,css,html}\"",
-    "format:check": "prettier --check \"packages/shared/src/**/*.ts\" \"apps/desktop/src/**/*.{ts,tsx,css,html}\""
+    "lint": "eslint \"packages/shared/src/**/*.ts\" \"apps/desktop/src/**/*.{ts,tsx}\" \"apps/mobile/src/**/*.{ts,tsx}\"",
+    "typecheck": "pnpm --filter @onechat/shared typecheck && pnpm --filter @onechat/desktop typecheck && pnpm --filter @onechat/mobile typecheck",
+    "format": "prettier --write \"packages/shared/src/**/*.ts\" \"apps/desktop/src/**/*.{ts,tsx,css,html}\" \"apps/mobile/src/**/*.{ts,tsx,css}\"",
+    "format:check": "prettier --check \"packages/shared/src/**/*.ts\" \"apps/desktop/src/**/*.{ts,tsx,css,html}\" \"apps/mobile/src/**/*.{ts,tsx,css}\""
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",

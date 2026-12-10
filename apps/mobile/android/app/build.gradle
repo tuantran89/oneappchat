@@ -1,0 +1,132 @@
+apply plugin: 'com.android.application'
+apply plugin: 'kotlin-android'
+
+def keystorePropsFile = rootProject.file("keystore.properties")
+if (!keystorePropsFile.exists()) {
+    keystorePropsFile = file("keystore.properties")
+}
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { stream -> keystoreProps.load(stream) }
+}
+
+def resolvedStorePath = (keystoreProps.getProperty("storeFile") ?: System.getenv("ONECHAT_KEYSTORE_FILE"))?.trim()
+def resolvedStorePassword = (keystoreProps.getProperty("storePassword") ?: System.getenv("ONECHAT_KEYSTORE_PASSWORD"))?.trim()
+def resolvedKeyAlias = (keystoreProps.getProperty("keyAlias") ?: System.getenv("ONECHAT_KEY_ALIAS"))?.trim()
+def resolvedKeyPassword = (keystoreProps.getProperty("keyPassword") ?: System.getenv("ONECHAT_KEY_PASSWORD"))?.trim()
+
+def resolvedStoreFile = resolvedStorePath ? rootProject.file(resolvedStorePath) : null
+if (resolvedStoreFile != null && !resolvedStoreFile.exists()) {
+    def appRelative = file(resolvedStorePath)
+    if (appRelative.exists()) {
+        resolvedStoreFile = appRelative
+    }
+}
+
+def hasCustomReleaseKeystore = (
+    resolvedStoreFile != null &&
+    resolvedStoreFile.exists() &&
+    resolvedStorePassword &&
+    resolvedKeyAlias &&
+    resolvedKeyPassword
+)
+
+android {
+    namespace "io.onechatapp.mobile"
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId "io.onechatapp.mobile"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    signingConfigs {
+        if (hasCustomReleaseKeystore) {
+            release {
+                storeFile resolvedStoreFile
+                storePassword resolvedStorePassword
+                keyAlias resolvedKeyAlias
+                keyPassword resolvedKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            signingConfig hasCustomReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    flavorDimensions = ["distribution"]
+    productFlavors {
+        sideload {
+            dimension "distribution"
+            buildConfigField "String", "DIST_FLAVOR", "\"sideload\""
+        }
+        playstore {
+            dimension "distribution"
+            buildConfigField "String", "DIST_FLAVOR", "\"playstore\""
+        }
+    }
+}
+
+repositories {
+    flatDir {
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.activity:activity-ktx:$androidxActivityVersion"
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-ktx:$androidxCoreVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.fragment:fragment-ktx:$androidxFragmentVersion"
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+    implementation "androidx.biometric:biometric:1.1.0"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

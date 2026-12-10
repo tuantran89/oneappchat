@@ -37,6 +37,9 @@ export const IPC_CHANNELS = {
   SECURITY_DISABLE_PIN: 'onechat:security:disable-pin',
   SECURITY_UNLOCK: 'onechat:security:unlock',
   SECURITY_LOCK_NOW: 'onechat:security:lock-now',
+  LAN_START: 'onechat:lan:start',
+  LAN_STOP: 'onechat:lan:stop',
+  LAN_STATUS: 'onechat:lan:status',
   EVENT_BADGES_UPDATED: 'onechat:event:badges-updated',
   EVENT_HIBERNATION_CHANGED: 'onechat:event:hibernation-changed',
   EVENT_MEDIA_STATE_CHANGED: 'onechat:event:media-state-changed',
@@ -44,6 +47,7 @@ export const IPC_CHANNELS = {
   EVENT_SHELF_UPDATED: 'onechat:event:shelf-updated',
   EVENT_DOWNLOAD_UPDATED: 'onechat:event:download-updated',
   EVENT_SHORTCUT_COMMAND: 'onechat:event:shortcut-command',
+  EVENT_LAN_STATUS_CHANGED: 'onechat:event:lan-status-changed',
   SERVICE_BADGE: 'service:badge',
   SERVICE_NOTIFICATION: 'service:notification',
 } as const;

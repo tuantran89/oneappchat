@@ -7,6 +7,7 @@ import type {
   DownloadRecord,
   FindInPageOptions,
   HibernationMap,
+  LanSyncStatus,
   MediaStateMap,
   NotificationRecord,
   OneChatApi,
@@ -110,6 +111,11 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
       unlock: (pin: string) => ipc.invoke(IPC_CHANNELS.SECURITY_UNLOCK, pin),
       lockNow: () => ipc.invoke(IPC_CHANNELS.SECURITY_LOCK_NOW),
     },
+    lan: {
+      start: () => ipc.invoke(IPC_CHANNELS.LAN_START),
+      stop: () => ipc.invoke(IPC_CHANNELS.LAN_STOP),
+      getStatus: () => ipc.invoke(IPC_CHANNELS.LAN_STATUS),
+    },
     events: {
       onBadgesUpdated: (listener: (badges: BadgeMap) => void) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_BADGES_UPDATED, listener),
@@ -125,6 +131,8 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_DOWNLOAD_UPDATED, listener),
       onShortcutCommand: (listener: (command: ShortcutCommand) => void) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_SHORTCUT_COMMAND, listener),
+      onLanStatusChanged: (listener: (status: LanSyncStatus) => void) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_LAN_STATUS_CHANGED, listener),
     },
   };
 }
