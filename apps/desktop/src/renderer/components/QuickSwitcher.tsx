@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Columns2, EyeOff, Lock, Moon, Paperclip, Plus, Search, Settings, X } from 'lucide-react';
-import { getRecipe } from '@onechat/shared';
+import { resolveEffectiveRecipe } from '@onechat/shared';
 import { useAppStore } from '../stores/useAppStore';
 import { fuzzyMatch } from '../lib/utils';
 
@@ -49,7 +49,7 @@ export function QuickSwitcher(): React.ReactElement {
 
     const serviceItems: SwitcherItem[] = config.services.map((svc) => {
       const ws = workspaceMap.get(svc.workspaceId);
-      const recipe = getRecipe(svc.recipeId);
+      const recipe = resolveEffectiveRecipe(svc);
       return {
         id: `svc:${svc.id}`,
         category: 'Service',

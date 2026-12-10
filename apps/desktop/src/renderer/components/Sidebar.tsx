@@ -22,7 +22,7 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import { getRecipe, type ServiceInstance } from '@onechat/shared';
+import { resolveEffectiveRecipe, type ServiceInstance } from '@onechat/shared';
 import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
 import { computeWorkspaceBadges, isDndCurrentlyActive } from '../lib/utils';
 
@@ -177,7 +177,7 @@ export function Sidebar(): React.ReactElement {
         aria-label="Chat services"
       >
         {services.map((service) => {
-          const recipe = getRecipe(service.recipeId);
+          const recipe = resolveEffectiveRecipe(service);
           const isPrimary = activeWorkspace?.activeServiceId === service.id;
           const isSplit = activeWorkspace?.splitServiceId === service.id;
           const isSleeping = sleepingIds.includes(service.id);

@@ -10,8 +10,8 @@ import {
   ServiceInstance,
   ShortcutCommand,
   ViewportBounds,
-  getRecipe,
   isSafeHttpUrl,
+  resolveEffectiveRecipe,
 } from '@onechat/shared';
 import { ClipboardBridge } from './clipboard-bridge';
 import { attachContextMenu } from './context-menu';
@@ -942,7 +942,7 @@ export class ViewManager {
     }
 
     const config = this.getConfig();
-    const recipe = getRecipe(service.recipeId);
+    const recipe = resolveEffectiveRecipe(service);
     const workspace = config.workspaces.find((w) => w.id === service.workspaceId);
     const partition = `persist:service_${service.id}`;
     const notifNonce = crypto.randomBytes(16).toString('hex');
@@ -979,7 +979,7 @@ export class ViewManager {
         preload: this.servicePreloadPath,
         additionalArguments: [
           `--onechat-service-id=${service.id}`,
-          `--onechat-recipe-id=${service.recipeId}`,
+          `--onechat-recipe-id=${recipe.id}`,
           `--onechat-notif-nonce=${notifNonce}`,
         ],
       },

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { DownloadItem, Session, WebContents, shell } from 'electron';
-import { DownloadRecord, isSafeHttpUrl } from '@onechat/shared';
+import { COMMON_SSO_AUTH_HOSTS, DownloadRecord, isSafeHttpUrl } from '@onechat/shared';
 
 /** Explicit allowlist of Chromium permissions permitted for HTTPS service origins. */
 export const ALLOWED_SERVICE_PERMISSIONS: ReadonlySet<string> = new Set([
@@ -12,6 +12,8 @@ export const ALLOWED_SERVICE_PERMISSIONS: ReadonlySet<string> = new Set([
   'clipboard-read',
   'clipboard-sanitized-write',
   'mediaKeySystem',
+  'storage-access',
+  'top-level-storage-access',
 ]);
 
 /** Options for configuring an isolated service Electron Session. */
@@ -150,10 +152,40 @@ export function isAllowedInternalNavigation(
       return true;
     }
 
-    return allowedAuthHosts.some((host) => {
+    const combinedHosts = [...allowedAuthHosts, ...COMMON_SSO_AUTH_HOSTS];
+    return combinedHosts.some((host) => {
       const trimmed = host.trim();
       return trimmed.length > 0 && hostMatches(target.hostname, trimmed);
     });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Heuristic check for OAuth / OIDC / SAML / Federated Enterprise SSO popup URLs so
+ * custom corporate identity providers (`sso.company.com/oauth2/authorize`, ADFS, etc.)
+ * remain inside the service's isolated session popup rather than opening an external browser.
+ *
+ * @param targetUrl - Candidate popup URL.
+ * @returns True if the URL path or query parameters match standard OAuth/SSO endpoints.
+ */
+export function isLikelyOAuthPopupUrl(targetUrl: string): boolean {
+  if (!isSafeHttpUrl(targetUrl)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(targetUrl);
+    if (parsed.protocol !== 'https:') {
+      return false;
+    }
+    const pathAndQuery = `${parsed.pathname}${parsed.search}`.toLowerCase();
+    return (
+      /\/(oauth2?|authorize|saml2?|adfs|signin|login|sso|auth)\b/.test(
+        parsed.pathname.toLowerCase(),
+      ) ||
+      /[?&](client_id|response_type|samlrequest|id_token_hint|redirect_uri)=/.test(pathAndQuery)
+    );
   } catch {
     return false;
   }
@@ -265,15 +297,27 @@ export function configureSessionSecurity(sess: Session, options: SessionSecurity
   }
 
   sess.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const requestingUrl = details?.requestingUrl || webContents.getURL();
-    const allowed = ALLOWED_SERVICE_PERMISSIONS.has(permission) && isHttpsOrigin(requestingUrl);
+    const extraDetails = details as
+      { requestingUrl?: string; embeddingOrigin?: string; securityOrigin?: string } | undefined;
+    const candidateOrigin =
+      extraDetails?.requestingUrl ||
+      extraDetails?.securityOrigin ||
+      extraDetails?.embeddingOrigin ||
+      webContents?.getURL();
+    const allowed = ALLOWED_SERVICE_PERMISSIONS.has(permission) && isHttpsOrigin(candidateOrigin);
     callback(allowed);
   });
 
   if (typeof sess.setPermissionCheckHandler === 'function') {
-    sess.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
-      const origin = requestingOrigin || webContents?.getURL();
-      return ALLOWED_SERVICE_PERMISSIONS.has(permission) && isHttpsOrigin(origin);
+    sess.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+      const extraDetails = details as
+        { embeddingOrigin?: string; securityOrigin?: string } | undefined;
+      const candidateOrigin =
+        requestingOrigin ||
+        extraDetails?.securityOrigin ||
+        extraDetails?.embeddingOrigin ||
+        webContents?.getURL();
+      return ALLOWED_SERVICE_PERMISSIONS.has(permission) && isHttpsOrigin(candidateOrigin);
     });
   }
 
@@ -338,12 +382,15 @@ export function attachWebContentsGuards(wc: WebContents, options: WebContentsGua
       return { action: 'deny' };
     }
 
-    if (isAllowedInternalNavigation(url, options.serviceUrl, options.allowedAuthHosts)) {
+    if (
+      isAllowedInternalNavigation(url, options.serviceUrl, options.allowedAuthHosts) ||
+      isLikelyOAuthPopupUrl(url)
+    ) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
-          width: 520,
-          height: 700,
+          width: 540,
+          height: 720,
           autoHideMenuBar: true,
           webPreferences: {
             partition: options.partition,
@@ -367,15 +414,12 @@ export function attachWebContentsGuards(wc: WebContents, options: WebContentsGua
     attachWebContentsGuards(childWindow.webContents, options);
   });
 
+  // Allow safe HTTP/HTTPS top-level redirects (including corporate SAML/ADFS/Entra ID SSO
+  // redirect chains) inside the isolated service partition while blocking custom/unsafe schemes
+  // such as `msteams://`, `javascript:`, or `file://`.
   wc.on('will-navigate', (event, url) => {
     if (!isSafeHttpUrl(url)) {
       event.preventDefault();
-      return;
-    }
-
-    if (!isAllowedInternalNavigation(url, options.serviceUrl, options.allowedAuthHosts)) {
-      event.preventDefault();
-      shell.openExternal(url).catch(() => {});
     }
   });
 }

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Moon, Pencil, Plus, VolumeX } from 'lucide-react';
-import { getRecipe } from '@onechat/shared';
+import { resolveEffectiveRecipe } from '@onechat/shared';
 import {
   getActiveMobileWorkspace,
   getMobileWorkspaceServices,
@@ -31,7 +31,7 @@ export function BottomServiceDock(): React.ReactElement {
     >
       <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-2.5 py-2">
         {wsServices.map((service) => {
-          const recipe = getRecipe(service.recipeId);
+          const recipe = resolveEffectiveRecipe(service);
           const isPrimary = service.id === activeWorkspace?.activeServiceId;
           const isSplit = service.id === activeWorkspace?.splitServiceId;
           const isSleeping = Boolean(hibernatedMap[service.id]);

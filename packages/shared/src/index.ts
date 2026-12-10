@@ -6,6 +6,7 @@ import {
   detectDiscordBadge,
   detectMessengerBadge,
   detectSlackBadge,
+  detectTeamsBadge,
   detectTelegramBadge,
   detectWhatsappBadge,
   detectZaloBadge,
@@ -20,6 +21,7 @@ export {
   detectDiscordBadge,
   detectMessengerBadge,
   detectSlackBadge,
+  detectTeamsBadge,
   detectTelegramBadge,
   detectWhatsappBadge,
   detectZaloBadge,
@@ -31,7 +33,7 @@ export {
  * Supported built-in messaging recipe identifiers plus generic custom web apps.
  */
 export type RecipeId =
-  'zalo' | 'telegram' | 'messenger' | 'whatsapp' | 'discord' | 'slack' | 'custom';
+  'zalo' | 'telegram' | 'messenger' | 'whatsapp' | 'discord' | 'slack' | 'teams' | 'custom';
 
 /**
  * Mobile WebView layout and User-Agent adaptation mode for phone/tablet screens.
@@ -438,6 +440,33 @@ export interface OneChatApi {
 }
 
 /**
+ * Common OAuth / OIDC / SAML / Enterprise SSO identity provider domains permitted
+ * inside isolated service sessions and auth popups across all recipes (including Custom apps).
+ */
+export const COMMON_SSO_AUTH_HOSTS: readonly string[] = [
+  'login.microsoftonline.com',
+  'login.live.com',
+  'login.microsoft.com',
+  'account.live.com',
+  'account.microsoft.com',
+  'mysignins.microsoft.com',
+  'autologon.microsoftazuread-sso.com',
+  'device.login.microsoftonline.com',
+  'login.windows.net',
+  'msauth.net',
+  'msftauth.net',
+  'accounts.google.com',
+  'appleid.apple.com',
+  'auth0.com',
+  'okta.com',
+  'oktapreview.com',
+  'duosecurity.com',
+  'onelogin.com',
+  'pingidentity.com',
+  'cloudflareaccess.com',
+];
+
+/**
  * Built-in messaging service recipes keyed by RecipeId.
  */
 export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
@@ -509,10 +538,37 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     shortCode: 'SL',
     defaultUrl: 'https://app.slack.com/client',
     accentColor: '#611F69',
-    allowedAuthHosts: ['app.slack.com', 'slack.com', 'accounts.google.com'],
+    allowedAuthHosts: ['app.slack.com', 'slack.com', ...COMMON_SSO_AUTH_HOSTS],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+  },
+  teams: {
+    id: 'teams',
+    name: 'Microsoft Teams',
+    shortCode: 'TM',
+    defaultUrl: 'https://teams.cloud.microsoft',
+    accentColor: '#5B5FC7',
+    allowedAuthHosts: [
+      'cloud.microsoft',
+      'teams.cloud.microsoft',
+      'teams.microsoft.com',
+      'teams.live.com',
+      'microsoft.com',
+      'microsoftonline.com',
+      'live.com',
+      'office.com',
+      'office365.com',
+      'microsoft365.com',
+      'sharepoint.com',
+      'skype.com',
+      'sfx.ms',
+      'msecnd.net',
+      ...COMMON_SSO_AUTH_HOSTS,
+    ],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'desktop-focus',
   },
   custom: {
     id: 'custom',
@@ -520,7 +576,7 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     shortCode: 'WB',
     defaultUrl: 'https://example.com',
     accentColor: '#64748B',
-    allowedAuthHosts: [],
+    allowedAuthHosts: [...COMMON_SSO_AUTH_HOSTS],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
@@ -535,6 +591,7 @@ export const SERVICE_CATALOG: readonly ServiceRecipe[] = [
   BUILT_IN_RECIPES.telegram,
   BUILT_IN_RECIPES.messenger,
   BUILT_IN_RECIPES.whatsapp,
+  BUILT_IN_RECIPES.teams,
   BUILT_IN_RECIPES.discord,
   BUILT_IN_RECIPES.slack,
   BUILT_IN_RECIPES.custom,
@@ -551,22 +608,6 @@ export function getRecipe(recipeId: RecipeId | string): ServiceRecipe {
     return BUILT_IN_RECIPES[recipeId as RecipeId];
   }
   return BUILT_IN_RECIPES.custom;
-}
-
-/**
- * Resolve the effective Android mobile display mode for a configured service instance.
- *
- * @param service - Service instance or recipe reference.
- * @returns Concrete `ResolvedMobileDisplayMode` (`'mobile-responsive'`, `'desktop-focus'`,
- *   or `'desktop-pan'`).
- */
-export function resolveMobileDisplayMode(
-  service: Pick<ServiceInstance, 'recipeId' | 'mobileDisplayMode'>,
-): ResolvedMobileDisplayMode {
-  if (service.mobileDisplayMode && service.mobileDisplayMode !== 'auto') {
-    return service.mobileDisplayMode;
-  }
-  return getRecipe(service.recipeId).defaultMobileMode;
 }
 
 /**
@@ -594,6 +635,56 @@ export function isSafeHttpUrl(url: string): boolean {
 }
 
 /**
+ * Infers the effective built-in recipe for a configured service instance, automatically
+ * upgrading `custom` services whose URL points to a known platform (such as
+ * `https://teams.cloud.microsoft` or `https://teams.microsoft.com`) so existing user configs
+ * immediately gain platform auth allowlists, badge detection, and mobile display defaults.
+ *
+ * @param service - Service instance with `recipeId` and optional `url`.
+ * @returns Effective `ServiceRecipe`.
+ */
+export function resolveEffectiveRecipe(
+  service: Pick<ServiceInstance, 'recipeId'> & { url?: string },
+): ServiceRecipe {
+  if (service.recipeId !== 'custom') {
+    return getRecipe(service.recipeId);
+  }
+  if (service.url && isSafeHttpUrl(service.url)) {
+    try {
+      const host = new URL(service.url).hostname.toLowerCase();
+      if (
+        host === 'teams.cloud.microsoft' ||
+        host.endsWith('.teams.cloud.microsoft') ||
+        host === 'teams.microsoft.com' ||
+        host.endsWith('.teams.microsoft.com') ||
+        host === 'teams.live.com'
+      ) {
+        return BUILT_IN_RECIPES.teams;
+      }
+    } catch {
+      // Fall back to custom recipe.
+    }
+  }
+  return BUILT_IN_RECIPES.custom;
+}
+
+/**
+ * Resolve the effective Android mobile display mode for a configured service instance.
+ *
+ * @param service - Service instance or recipe reference.
+ * @returns Concrete `ResolvedMobileDisplayMode` (`'mobile-responsive'`, `'desktop-focus'`,
+ *   or `'desktop-pan'`).
+ */
+export function resolveMobileDisplayMode(
+  service: Pick<ServiceInstance, 'recipeId' | 'mobileDisplayMode'> & { url?: string },
+): ResolvedMobileDisplayMode {
+  if (service.mobileDisplayMode && service.mobileDisplayMode !== 'auto') {
+    return service.mobileDisplayMode;
+  }
+  return resolveEffectiveRecipe(service).defaultMobileMode;
+}
+
+/**
  * Zod schema validating RecipeId literals.
  */
 export const RecipeIdSchema = z.enum([
@@ -603,6 +694,7 @@ export const RecipeIdSchema = z.enum([
   'whatsapp',
   'discord',
   'slack',
+  'teams',
   'custom',
 ]);
 
@@ -857,6 +949,20 @@ export function createDefaultConfig(): AppConfig {
         zoomFactor: 1,
         hibernationMinutes: BUILT_IN_RECIPES.telegram.defaultHibernationMinutes,
         order: 1,
+        createdAt: now,
+      },
+      {
+        id: 'svc-teams-work',
+        workspaceId: 'ws-work',
+        recipeId: 'teams',
+        name: 'Microsoft Teams',
+        url: BUILT_IN_RECIPES.teams.defaultUrl,
+        customCss: '',
+        isMuted: false,
+        audioMuted: false,
+        zoomFactor: 1,
+        hibernationMinutes: BUILT_IN_RECIPES.teams.defaultHibernationMinutes,
+        order: 2,
         createdAt: now,
       },
       {

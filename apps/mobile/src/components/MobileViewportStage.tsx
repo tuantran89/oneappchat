@@ -9,7 +9,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { getRecipe, resolveMobileDisplayMode, type ServiceInstance } from '@onechat/shared';
+import {
+  resolveEffectiveRecipe,
+  resolveMobileDisplayMode,
+  type ServiceInstance,
+} from '@onechat/shared';
 import { isNativeMobilePlatform } from '../lib/mobileBridge';
 import { getDisplayModeLabel } from '../lib/mobileUtils';
 import {
@@ -24,7 +28,7 @@ interface HibernationWakeCardProps {
 }
 
 function HibernationWakeCard({ service, onWake }: HibernationWakeCardProps): React.ReactElement {
-  const recipe = getRecipe(service.recipeId);
+  const recipe = resolveEffectiveRecipe(service);
   return (
     <div
       data-testid={`hibernation-card-${service.id}`}
@@ -68,7 +72,7 @@ function WebPreviewPane({
   showFocusChatList,
   multiProfileSupported,
 }: WebPreviewPaneProps): React.ReactElement {
-  const recipe = getRecipe(service.recipeId);
+  const recipe = resolveEffectiveRecipe(service);
   const resolvedMode = resolveMobileDisplayMode(service);
   const modeLabel = getDisplayModeLabel(resolvedMode);
 

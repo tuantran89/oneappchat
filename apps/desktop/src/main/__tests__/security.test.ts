@@ -4,11 +4,13 @@ import os from 'os';
 import path from 'path';
 import type { Session, WebContents } from 'electron';
 import {
+  ALLOWED_SERVICE_PERMISSIONS,
   attachWebContentsGuards,
   configureSessionSecurity,
   extractChromeClientHints,
   isAllowedInternalNavigation,
   isHttpsOrigin,
+  isLikelyOAuthPopupUrl,
   sanitizeFolderName,
   sanitizeUserAgent,
 } from '../security';
@@ -108,6 +110,21 @@ describe('security module', () => {
     expect(
       isAllowedInternalNavigation('data:text/html,<h1>x</h1>', 'https://chat.zalo.me', allowed),
     ).toBe(false);
+
+    // Microsoft Entra ID & common SSO hosts are allowed even for Custom Web Apps
+    expect(
+      isAllowedInternalNavigation(
+        'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+        'https://teams.cloud.microsoft',
+        [],
+      ),
+    ).toBe(true);
+    expect(
+      isLikelyOAuthPopupUrl('https://sso.corp-idp.example.com/adfs/oauth2/authorize?client_id=123'),
+    ).toBe(true);
+    expect(isLikelyOAuthPopupUrl('https://news.example.com/article/2026')).toBe(false);
+    expect(ALLOWED_SERVICE_PERMISSIONS.has('storage-access')).toBe(true);
+    expect(ALLOWED_SERVICE_PERMISSIONS.has('top-level-storage-access')).toBe(true);
   });
 
   it('checks HTTPS origins strictly', () => {
@@ -289,19 +306,30 @@ describe('security module', () => {
     expect(badResult.action).toBe('deny');
     expect(mockOpenExternal).not.toHaveBeenCalled();
 
-    // will-navigate blocks external and dangerous URLs, allows same-service URL
+    // will-navigate allows in-app HTTPS SSO redirects (e.g. corporate SAML/Entra ID)
+    // while blocking non-HTTP schemes like msteams:// or file:// without calling openExternal
+    mockOpenExternal.mockClear();
     const navEvent1 = { preventDefault: jest.fn() };
     wcEmitter.emit('will-navigate', navEvent1, 'https://chat.zalo.me/inbox');
     expect(navEvent1.preventDefault).not.toHaveBeenCalled();
 
     const navEvent2 = { preventDefault: jest.fn() };
-    wcEmitter.emit('will-navigate', navEvent2, 'https://external.example.org');
-    expect(navEvent2.preventDefault).toHaveBeenCalledTimes(1);
-    expect(mockOpenExternal).toHaveBeenCalledWith('https://external.example.org');
+    wcEmitter.emit(
+      'will-navigate',
+      navEvent2,
+      'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+    );
+    expect(navEvent2.preventDefault).not.toHaveBeenCalled();
+    expect(mockOpenExternal).not.toHaveBeenCalled();
 
     const navEvent3 = { preventDefault: jest.fn() };
-    wcEmitter.emit('will-navigate', navEvent3, 'file:///etc/passwd');
+    wcEmitter.emit('will-navigate', navEvent3, 'msteams://l/chat/0/0');
     expect(navEvent3.preventDefault).toHaveBeenCalledTimes(1);
+    expect(mockOpenExternal).not.toHaveBeenCalled();
+
+    const navEvent4 = { preventDefault: jest.fn() };
+    wcEmitter.emit('will-navigate', navEvent4, 'file:///etc/passwd');
+    expect(navEvent4.preventDefault).toHaveBeenCalledTimes(1);
 
     // did-create-window strips Electron UA on auth child window
     let childUa = 'Mozilla/5.0 Electron/33.0 Safari/537.36';

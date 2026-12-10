@@ -82,9 +82,10 @@ test.describe('OneChatApp Electron E2E', () => {
     await expect(page.getByTestId('workspace-btn-ws-work')).toBeVisible();
     await expect(page.getByTestId('workspace-btn-ws-personal')).toBeVisible();
 
-    // Default active workspace is Work with Zalo & Telegram preconfigured.
+    // Default active workspace is Work with Zalo, Telegram, & Microsoft Teams preconfigured.
     await expect(page.getByTestId('service-icon-svc-zalo-work')).toBeVisible();
     await expect(page.getByTestId('service-icon-svc-telegram-work')).toBeVisible();
+    await expect(page.getByTestId('service-icon-svc-teams-work')).toBeVisible();
     await expect(page.getByTestId('chat-viewport')).toBeVisible();
     await expect(page.getByTestId('context-toolbar')).toBeVisible();
     await expect(page.getByTestId('download-status-bar')).toBeVisible();

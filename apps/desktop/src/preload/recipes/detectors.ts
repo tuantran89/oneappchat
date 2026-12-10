@@ -4,6 +4,7 @@ export {
   detectDiscordBadge,
   detectMessengerBadge,
   detectSlackBadge,
+  detectTeamsBadge,
   detectTelegramBadge,
   detectWhatsappBadge,
   detectZaloBadge,

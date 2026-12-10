@@ -1,6 +1,6 @@
 # OneChatApp
 
-OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android `io.onechatapp.mobile`) messaging workspace built with TypeScript, React 18, Tailwind CSS, Zustand, Electron `WebContentsView`, and Capacitor 6 + Jetpack WebKit `ProfileStore`. It brings Zalo, Telegram, Messenger, WhatsApp, Discord, Slack, and custom HTTPS web apps into one focused shell with true multi-account session isolation, split view, smart hibernation, a cross-service Shared Media Shelf, and TLS-pinned PC ↔ Android Local Wi-Fi QR Sync.
+OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android `io.onechatapp.mobile`) messaging workspace built with TypeScript, React 18, Tailwind CSS, Zustand, Electron `WebContentsView`, and Capacitor 6 + Jetpack WebKit `ProfileStore`. It brings Zalo, Telegram, Microsoft Teams, Messenger, WhatsApp, Discord, Slack, and custom HTTPS web apps into one focused shell with true multi-account session isolation, split view, smart hibernation, a cross-service Shared Media Shelf, and TLS-pinned PC ↔ Android Local Wi-Fi QR Sync.
 
 ## Key Features
 

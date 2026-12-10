@@ -6,6 +6,7 @@ import {
   AppConfigSchema,
   BackupPayloadSchema,
   createDefaultConfig,
+  resolveEffectiveRecipe,
 } from '@onechat/shared';
 
 /** Number of random bytes generated for each scrypt PIN salt. */
@@ -128,7 +129,27 @@ export class ConfigStore {
       const parsedJson: unknown = JSON.parse(raw);
       const validated = AppConfigSchema.safeParse(parsedJson);
       if (validated.success) {
-        this.config = validated.data;
+        let migrated = false;
+        const normalizedServices = validated.data.services.map((svc) => {
+          if (svc.recipeId === 'custom') {
+            const effective = resolveEffectiveRecipe(svc);
+            if (effective.id !== 'custom') {
+              migrated = true;
+              return {
+                ...svc,
+                recipeId: effective.id,
+                name: svc.name === 'Custom Web App' ? effective.name : svc.name,
+              };
+            }
+          }
+          return svc;
+        });
+        this.config = migrated
+          ? { ...validated.data, services: normalizedServices }
+          : validated.data;
+        if (migrated) {
+          this.persist(this.config);
+        }
         return cloneConfig(this.config);
       }
     } catch {

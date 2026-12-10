@@ -14,7 +14,7 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { getRecipe } from '@onechat/shared';
+import { resolveEffectiveRecipe } from '@onechat/shared';
 import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
 import { getNextZoomFactor } from '../lib/utils';
 
@@ -79,7 +79,7 @@ export function ContextToolbar(): React.ReactElement {
             <>
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full"
-                style={{ backgroundColor: getRecipe(primaryService.recipeId).accentColor }}
+                style={{ backgroundColor: resolveEffectiveRecipe(primaryService).accentColor }}
               />
               <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
                 {primaryService.name}
@@ -89,7 +89,7 @@ export function ContextToolbar(): React.ReactElement {
                   <span className="text-slate-400">+</span>
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: getRecipe(splitService.recipeId).accentColor }}
+                    style={{ backgroundColor: resolveEffectiveRecipe(splitService).accentColor }}
                   />
                   <span className="truncate font-medium text-violet-600 dark:text-violet-300">
                     {splitService.name}

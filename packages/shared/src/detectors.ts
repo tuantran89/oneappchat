@@ -231,6 +231,29 @@ export function detectSlackBadge(doc: Document, title: string): BadgeCount {
 }
 
 /**
+ * Detect unread and mention counts for Microsoft Teams Web (`teams.cloud.microsoft`).
+ */
+export function detectTeamsBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const badgeNodes = safeQueryAll(
+    doc,
+    '[data-tid="app-bar-badge"], [data-tid*="unread-badge"], [class*="unread-badge"], [aria-label*="unread" i][role="status"]',
+  );
+  const unreadItems = safeQueryAll(
+    doc,
+    '[data-tid*="chat-list-item"][aria-label*="unread" i], [data-inp*="unread"]',
+  );
+
+  const domDirect = sumElementCounts(badgeNodes);
+  const domIndirect = unreadItems.length;
+
+  return {
+    direct: Math.max(titleDirect, domDirect),
+    indirect: domDirect === 0 ? sanitizeCount(domIndirect) : 0,
+  };
+}
+
+/**
  * Detect unread counts for custom web apps via title conventions or data attributes.
  */
 export function detectCustomBadge(doc: Document, title: string): BadgeCount {
@@ -276,6 +299,8 @@ export function detectBadgeCount(
         return detectDiscordBadge(doc, resolvedTitle);
       case 'slack':
         return detectSlackBadge(doc, resolvedTitle);
+      case 'teams':
+        return detectTeamsBadge(doc, resolvedTitle);
       case 'custom':
       default:
         return detectCustomBadge(doc, resolvedTitle);

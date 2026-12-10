@@ -18,6 +18,7 @@ import {
   isSafeHttpUrl,
   parsePositiveInt,
   parseTitleBadgeCount,
+  resolveEffectiveRecipe,
   resolveMobileDisplayMode,
 } from '../index';
 
@@ -45,14 +46,15 @@ describe('@onechat/shared contracts and schemas', () => {
   });
 
   describe('recipes and catalog', () => {
-    it('exposes all seven built-in recipes in SERVICE_CATALOG', () => {
-      expect(SERVICE_CATALOG).toHaveLength(7);
+    it('exposes all eight built-in recipes including Microsoft Teams in SERVICE_CATALOG', () => {
+      expect(SERVICE_CATALOG).toHaveLength(8);
       const ids = SERVICE_CATALOG.map((recipe) => recipe.id);
       expect(ids).toEqual([
         'zalo',
         'telegram',
         'messenger',
         'whatsapp',
+        'teams',
         'discord',
         'slack',
         'custom',
@@ -61,6 +63,20 @@ describe('@onechat/shared contracts and schemas', () => {
         expect(isSafeHttpUrl(recipe.defaultUrl)).toBe(true);
         expect(recipe.stripElectronFromUA).toBe(true);
       }
+
+      expect(
+        resolveEffectiveRecipe({
+          recipeId: 'custom',
+          url: 'https://teams.cloud.microsoft/v2/',
+        }),
+      ).toBe(BUILT_IN_RECIPES.teams);
+      expect(
+        resolveMobileDisplayMode({
+          recipeId: 'custom',
+          url: 'https://teams.cloud.microsoft',
+          mobileDisplayMode: 'auto',
+        }),
+      ).toBe('desktop-focus');
     });
 
     it('resolves known recipes and safely falls back to custom for unknown or prototype keys', () => {

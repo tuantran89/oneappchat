@@ -23,7 +23,10 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
@@ -143,7 +146,8 @@ class ServiceWebViewPool(
             if (!isSafeHttpUrl(url)) continue
 
             activeIds.add(id)
-            val recipeId = svc.optString("recipeId", "custom").ifBlank { "custom" }
+            val rawRecipeId = svc.optString("recipeId", "custom").ifBlank { "custom" }
+            val recipeId = inferEffectiveRecipeId(rawRecipeId, url)
             val rawMode = svc.optString("mobileDisplayMode", "auto")
             val resolvedMode = resolveDisplayMode(recipeId, rawMode)
 
@@ -233,7 +237,31 @@ class ServiceWebViewPool(
         applyStageVisibilityAndBounds()
     }
 
+    private var activeAuthPopupOverlay: FrameLayout? = null
+    private var activeAuthPopupWebView: WebView? = null
+
+    private fun closeActiveAuthPopup() {
+        val popupWv = activeAuthPopupWebView
+        val overlay = activeAuthPopupOverlay
+        activeAuthPopupWebView = null
+        activeAuthPopupOverlay = null
+        if (overlay != null) {
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+        }
+        if (popupWv != null) {
+            try {
+                popupWv.stopLoading()
+                popupWv.webChromeClient = null
+                (popupWv.parent as? ViewGroup)?.removeView(popupWv)
+                popupWv.destroy()
+            } catch (_: Exception) {
+                // Ignore WebView teardown race
+            }
+        }
+    }
+
     fun canHandleBackPress(): Boolean {
+        if (activeAuthPopupOverlay != null) return true
         if (overlayActive || lockHidden) return false
         val activeId = primaryServiceId ?: return false
         if (hibernated[activeId] == true) return false
@@ -242,6 +270,15 @@ class ServiceWebViewPool(
     }
 
     fun handleBackPress(): Boolean {
+        if (activeAuthPopupOverlay != null) {
+            val popupWv = activeAuthPopupWebView
+            if (popupWv != null && popupWv.canGoBack()) {
+                popupWv.goBack()
+            } else {
+                closeActiveAuthPopup()
+            }
+            return true
+        }
         if (!canHandleBackPress()) return false
         val activeId = primaryServiceId ?: return false
         val slot = slots[activeId] ?: return false
@@ -459,6 +496,7 @@ class ServiceWebViewPool(
     }
 
     fun destroyAll() {
+        closeActiveAuthPopup()
         val ids = slots.keys.toList()
         for (id in ids) {
             destroySlot(id)
@@ -594,28 +632,137 @@ class ServiceWebViewPool(
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean {
-                if (!isUserGesture || view == null || resultMsg == null) return false
+                if (view == null || resultMsg == null) return false
                 val hitExtra = view.hitTestResult.extra
-                if (!hitExtra.isNullOrBlank() && isSafeHttpUrl(hitExtra)) {
+                if (
+                    isUserGesture &&
+                    !hitExtra.isNullOrBlank() &&
+                    isSafeHttpUrl(hitExtra) &&
+                    !isAuthOrInternalPopupUrl(hitExtra, descriptor.url, descriptor.recipeId)
+                ) {
                     openExternalHttpsBrowser(hitExtra)
                     return false
                 }
-                val tempWebView = WebView(activity)
-                tempWebView.webViewClient = object : WebViewClient() {
+
+                closeActiveAuthPopup()
+                val popupWebView = WebView(activity)
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    try {
+                        WebViewCompat.setProfile(popupWebView, slot.profileName)
+                    } catch (_: Exception) {
+                        // Ignore fallback
+                    }
+                }
+                CookieManager.getInstance().setAcceptThirdPartyCookies(popupWebView, true)
+                popupWebView.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    setSupportMultipleWindows(true)
+                    javaScriptCanOpenWindowsAutomatically = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    userAgentString = view.settings.userAgentString
+                }
+
+                val density = activity.resources.displayMetrics.density.coerceAtLeast(1.0f)
+                val headerHeightPx = (44f * density).roundToInt()
+                val overlay = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    setBackgroundColor(Color.parseColor("#0F172A"))
+                    visibility = View.GONE
+                }
+                val headerBar = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundColor(Color.parseColor("#0F172A"))
+                    setPadding((12f * density).roundToInt(), 0, (8f * density).roundToInt(), 0)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        headerHeightPx,
+                    )
+                }
+                val titleView = TextView(activity).apply {
+                    text = "Sign In (${descriptor.name})"
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val closeBtn = Button(activity).apply {
+                    text = "Close ✕"
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.TRANSPARENT)
+                    textSize = 12f
+                    setOnClickListener { closeActiveAuthPopup() }
+                }
+                headerBar.addView(titleView)
+                headerBar.addView(closeBtn)
+                overlay.addView(headerBar)
+                overlay.addView(
+                    popupWebView,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ).apply { topMargin = headerHeightPx },
+                )
+
+                val rootContent = activity.findViewById<FrameLayout>(android.R.id.content)
+                rootContent?.addView(overlay)
+                activeAuthPopupOverlay = overlay
+                activeAuthPopupWebView = popupWebView
+
+                var firstLoadChecked = false
+                popupWebView.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         v: WebView?,
                         req: WebResourceRequest?,
                     ): Boolean {
-                        val urlStr = req?.url?.toString()
-                        if (!urlStr.isNullOrBlank() && isSafeHttpUrl(urlStr)) {
-                            openExternalHttpsBrowser(urlStr)
+                        val targetUri = req?.url ?: return true
+                        val scheme = targetUri.scheme?.lowercase() ?: return true
+                        if (scheme != "https" && scheme != "http") {
+                            return true
                         }
-                        v?.destroy()
-                        return true
+                        val urlStr = targetUri.toString()
+                        if (!firstLoadChecked) {
+                            firstLoadChecked = true
+                            if (!isAuthOrInternalPopupUrl(urlStr, descriptor.url, descriptor.recipeId)) {
+                                closeActiveAuthPopup()
+                                openExternalHttpsBrowser(urlStr)
+                                return true
+                            }
+                            overlay.visibility = View.VISIBLE
+                        }
+                        return false
+                    }
+
+                    override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                        super.onPageStarted(v, url, favicon)
+                        if (!url.isNullOrBlank() && url != "about:blank") {
+                            if (!firstLoadChecked) {
+                                firstLoadChecked = true
+                                if (!isAuthOrInternalPopupUrl(url, descriptor.url, descriptor.recipeId)) {
+                                    closeActiveAuthPopup()
+                                    openExternalHttpsBrowser(url)
+                                    return
+                                }
+                            }
+                            overlay.visibility = View.VISIBLE
+                        }
                     }
                 }
-                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-                transport.webView = tempWebView
+
+                popupWebView.webChromeClient = object : WebChromeClient() {
+                    override fun onCloseWindow(window: WebView?) {
+                        closeActiveAuthPopup()
+                    }
+                }
+
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: run {
+                    closeActiveAuthPopup()
+                    return false
+                }
+                transport.webView = popupWebView
                 resultMsg.sendToTarget()
                 return true
             }
@@ -987,7 +1134,7 @@ class ServiceWebViewPool(
             allowFileAccess = false
             allowContentAccess = true
             setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = false
+            javaScriptCanOpenWindowsAutomatically = true
             userAgentString = if (isDesktopUa) DESKTOP_CHROME_UA else defaultMobileUserAgent
             useWideViewPort = isPanMode
             loadWithOverviewMode = isPanMode
@@ -1226,6 +1373,12 @@ class ServiceWebViewPool(
                     var si = Math.max(/^\s*[*!•]/.test(title) ? 1 : 0, clamp(qAll('.p-channel_sidebar__channel--unread, [data-qa="channel_sidebar_name_unread"]').length));
                     return { direct: Math.max(tDirect, sd), indirect: si };
                   }
+                  if (RECIPE === 'teams') {
+                    var tmd = sumCounts(qAll('[data-tid="app-bar-badge"], [data-tid*="unread-badge"], [class*="unread-badge"]'), false);
+                    var tmi = clamp(qAll('[data-tid*="chat-list-item"][aria-label*="unread" i], [data-inp*="unread"]').length);
+                    var directVal = Math.max(tDirect, tmd);
+                    return { direct: directVal, indirect: directVal === 0 ? tmi : 0 };
+                  }
                   var customNodes = qAll('[data-onechat-unread]');
                   var cd = 0;
                   for (var k = 0; k < customNodes.length; k++) {
@@ -1370,6 +1523,26 @@ class ServiceWebViewPool(
                 """.trimIndent()
             }
 
+            "teams" -> if (showChatList) {
+                """
+                [data-tid="app-bar"] { width: 48px !important; min-width: 48px !important; }
+                [data-tid="left-rail"], nav[aria-label*="Chat" i] {
+                  width: calc(100vw - 48px) !important;
+                  max-width: calc(100vw - 48px) !important;
+                }
+                main, [role="main"] { display: none !important; }
+                """.trimIndent()
+            } else {
+                """
+                [data-tid="left-rail"] { display: none !important; }
+                main, [role="main"] {
+                  width: 100vw !important;
+                  max-width: 100vw !important;
+                  min-width: 0 !important;
+                }
+                """.trimIndent()
+            }
+
             else -> ""
         }
 
@@ -1496,6 +1669,86 @@ class ServiceWebViewPool(
         private const val DESKTOP_CHROME_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+        private val COMMON_AUTH_HOST_SUFFIXES = listOf(
+            "microsoftonline.com",
+            "microsoft.com",
+            "cloud.microsoft",
+            "live.com",
+            "office.com",
+            "office365.com",
+            "microsoft365.com",
+            "sharepoint.com",
+            "skype.com",
+            "msauth.net",
+            "msftauth.net",
+            "windows.net",
+            "accounts.google.com",
+            "facebook.com",
+            "messenger.com",
+            "zalo.me",
+            "telegram.org",
+            "whatsapp.com",
+            "discord.com",
+            "slack.com",
+            "appleid.apple.com",
+            "auth0.com",
+            "okta.com",
+            "oktapreview.com",
+            "duosecurity.com",
+            "onelogin.com",
+            "pingidentity.com",
+            "cloudflareaccess.com",
+        )
+
+        fun inferEffectiveRecipeId(recipeId: String, serviceUrl: String?): String {
+            if (recipeId != "custom" || serviceUrl.isNullOrBlank()) return recipeId
+            return try {
+                val host = Uri.parse(serviceUrl.trim()).host?.lowercase() ?: return recipeId
+                if (
+                    host == "teams.cloud.microsoft" ||
+                    host.endsWith(".teams.cloud.microsoft") ||
+                    host == "teams.microsoft.com" ||
+                    host.endsWith(".teams.microsoft.com") ||
+                    host == "teams.live.com"
+                ) {
+                    "teams"
+                } else {
+                    recipeId
+                }
+            } catch (_: Exception) {
+                recipeId
+            }
+        }
+
+        fun isAuthOrInternalPopupUrl(
+            candidateUrl: String,
+            serviceUrl: String,
+            recipeId: String,
+        ): Boolean {
+            if (!isSafeHttpUrl(candidateUrl)) return false
+            return try {
+                val targetUri = Uri.parse(candidateUrl.trim())
+                val host = targetUri.host?.lowercase() ?: return false
+                val svcHost = Uri.parse(serviceUrl.trim()).host?.lowercase() ?: ""
+                if (svcHost.isNotEmpty() && (host == svcHost || host.endsWith(".$svcHost"))) {
+                    return true
+                }
+                if (recipeId == "teams" && host.endsWith(".microsoft")) {
+                    return true
+                }
+                if (COMMON_AUTH_HOST_SUFFIXES.any { host == it || host.endsWith(".$it") }) {
+                    return true
+                }
+                val pathAndQuery = "${targetUri.path ?: ""}?${targetUri.query ?: ""}".lowercase()
+                Regex("/(oauth2?|authorize|saml2?|adfs|signin|login|sso|auth)\\b")
+                    .containsMatchIn(targetUri.path?.lowercase() ?: "") ||
+                    Regex("[?&](client_id|response_type|samlrequest|redirect_uri)=")
+                        .containsMatchIn(pathAndQuery)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun toProfileName(serviceId: String): String {
             val sanitized = serviceId.replace(Regex("[^A-Za-z0-9_]"), "_").take(64)
             return "service_$sanitized"
@@ -1510,7 +1763,7 @@ class ServiceWebViewPool(
                 return requestedMode
             }
             return when (recipeId) {
-                "zalo", "messenger", "whatsapp" -> "desktop-focus"
+                "zalo", "messenger", "whatsapp", "teams" -> "desktop-focus"
                 else -> "mobile-responsive"
             }
         }
