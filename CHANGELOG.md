@@ -2,6 +2,33 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.2.0] - 2026-12-11
+
+### Highlights
+
+Titlebar workspaces & 200px readable/draggable sidebar, full Vietnamese Desktop UI & canonical shortcuts, 16-recipe grouped catalog with friction-free Add/Edit forms, <700px compact panes & 4-shape layout popover, and 5-provider Unified Native Inbox (Telegram Bot/MTProto, Slack, Discord Bot, Microsoft Graph, Google).
+
+### What's Changed
+
+#### Features
+
+- **desktop-ui**: overhaul workspace bar, readable sidebar, Vietnamese catalog, overlays, and unified inbox (`3221e85`)
+- **desktop**: register all 5 native connectors in main process (`1d30021`)
+- **connectors**: add Slack, Discord Bot, Telegram MTProto, MS Graph, and Google connectors (`9270871`)
+- **desktop-main**: add 2-top-1-bottom layout, compact panes, zoom shortcuts, and Vietnamese menus (`dd0a557`)
+- **shared**: expand grouped catalog, badge detectors, shortcut table, and connector schemas (`c849938`)
+
+#### Bug Fixes
+
+- check out SHA-256 repositories in GitHub Actions (`954d49b`)
+
+#### Maintenance & Other Changes
+
+- **desktop**: expand renderer coverage and Playwright E2E for Vietnamese UX overhaul (`78d90ed`)
+- **desktop**: add telegram MTProto dependency and externalize in vite (`0ecdb5b`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.1.2...v1.2.0
+
 ## [v1.1.2] - 2026-12-11
 
 ### Highlights
@@ -29,3 +56,4 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
