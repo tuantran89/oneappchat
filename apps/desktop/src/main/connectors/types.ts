@@ -1,5 +1,6 @@
 import type {
   ActionResult,
+  ConnectorAuthStepInput,
   NativeChatMessage,
   NativeConnectorId,
   NativeConnectorStatus,
@@ -19,6 +20,7 @@ export interface NativeConnector {
   readonly id: NativeConnectorId;
   getStatus(): NativeConnectorStatus;
   connect(input: unknown): Promise<NativeConnectorStatus>;
+  submitAuthStep?(input: ConnectorAuthStepInput): Promise<NativeConnectorStatus>;
   reconnectFromVault(): Promise<NativeConnectorStatus>;
   disconnect(): Promise<NativeConnectorStatus>;
   sendMessage(chatId: string, text: string): Promise<ActionResult>;

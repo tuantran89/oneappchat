@@ -8,6 +8,11 @@ import { SqliteSearchStore } from '../../search/sqlite-store';
 import { CredentialVault, SecretProtector } from '../credential-vault';
 import { ConnectorRegistry } from '../registry';
 import { TelegramMtprotoTransport, TelegramNativeConnector } from '../telegram-connector';
+import {
+  GramJsClientAdapter,
+  GramJsMessageEvent,
+  GramJsMtprotoTransport,
+} from '../telegram-mtproto';
 
 jest.mock('electron', () => ({
   safeStorage: {
@@ -15,6 +20,66 @@ jest.mock('electron', () => ({
     encryptString: jest.fn(),
     decryptString: jest.fn(),
   },
+}));
+
+const mockTelegramInvoke = jest.fn(async () => ({}));
+const mockTelegramConnect = jest.fn(async () => {});
+const mockTelegramDisconnect = jest.fn(async () => {});
+const mockTelegramDestroy = jest.fn(async () => {});
+const mockTelegramIsAuthorized = jest.fn(async () => true);
+const mockTelegramGetMe = jest.fn(async () => ({
+  id: { toString: () => '101' },
+  firstName: 'Gram',
+  lastName: 'User',
+  username: 'gram_user',
+}));
+const mockTelegramSendCode = jest.fn(async () => ({
+  phoneCodeHash: 'gram-hash',
+  isCodeViaApp: true,
+}));
+const mockTelegramSignInWithPassword = jest.fn(async () => ({}));
+const mockTelegramGetDialogs = jest.fn(async () => [
+  {
+    id: { toString: () => '3001' },
+    title: 'Dev Chat',
+    message: { id: 88, message: 'Dialog sync test', date: 1765368000, out: false },
+    entity: { firstName: 'Dev', lastName: 'Friend' },
+  },
+]);
+const mockTelegramSendMessage = jest.fn(async () => ({ id: 89, date: 1765368010 }));
+const mockTelegramHandlers: Array<(event: unknown) => Promise<void>> = [];
+
+jest.mock('telegram', () => ({
+  Api: {
+    auth: {
+      SignIn: jest.fn((args: unknown) => ({ ...((args as object) ?? {}), _type: 'SignIn' })),
+    },
+  },
+  sessions: {
+    StringSession: jest.fn((session?: string) => ({
+      save: () => session || 'saved-gram-session',
+    })),
+  },
+  TelegramClient: jest.fn(() => ({
+    connect: mockTelegramConnect,
+    disconnect: mockTelegramDisconnect,
+    destroy: mockTelegramDestroy,
+    isUserAuthorized: mockTelegramIsAuthorized,
+    getMe: mockTelegramGetMe,
+    sendCode: mockTelegramSendCode,
+    invoke: mockTelegramInvoke,
+    signInWithPassword: mockTelegramSignInWithPassword,
+    getDialogs: mockTelegramGetDialogs,
+    sendMessage: mockTelegramSendMessage,
+    addEventHandler: jest.fn((cb: (event: unknown) => Promise<void>) => {
+      mockTelegramHandlers.push(cb);
+    }),
+    removeEventHandler: jest.fn(),
+  })),
+}));
+
+jest.mock('telegram/events', () => ({
+  NewMessage: jest.fn(() => ({})),
 }));
 
 /** Deterministic reversible SecretProtector for unit tests (never stores plaintext on disk). */
@@ -334,6 +399,256 @@ describe('CredentialVault, TelegramNativeConnector, and ConnectorRegistry', () =
     const disconnected = await connector.disconnect();
     expect(disconnected.state).toBe('disconnected');
     expect(mtprotoTransport.disconnect).toHaveBeenCalledTimes(1);
+
+    searchStore.close();
+  });
+
+  it('supports GramJsMtprotoTransport interactive phone + code + 2FA login, dialog sync, live events, and vault reconnect', async () => {
+    const searchStore = new SqliteSearchStore(':memory:');
+    const vault = new CredentialVault(tmpDir, createTestProtector(true));
+    const receivedMessages: NativeChatMessage[] = [];
+    const messageSink: { emit?: (event: GramJsMessageEvent) => void } = {};
+    let isAuthorized = false;
+    let savedSession = '';
+
+    const mockAdapter: GramJsClientAdapter = {
+      connect: jest.fn(async () => {}),
+      disconnect: jest.fn(async () => {}),
+      isUserAuthorized: jest.fn(async () => isAuthorized),
+      getMe: jest.fn(async () => ({
+        id: '777',
+        firstName: 'Minh',
+        lastName: 'Nguyen',
+        username: 'minh_user',
+      })),
+      sendCode: jest.fn(async () => ({ phoneCodeHash: 'hash-001', isCodeViaApp: true })),
+      signInWithCode: jest.fn(async ({ phoneCode }) => {
+        if (phoneCode === '11111') {
+          const err = new Error('SESSION_PASSWORD_NEEDED') as Error & { errorMessage: string };
+          err.errorMessage = 'SESSION_PASSWORD_NEEDED';
+          throw err;
+        }
+        isAuthorized = true;
+        savedSession = 'exported-mtproto-session-v1';
+        return {};
+      }),
+      signInWithPassword: jest.fn(async ({ password }) => {
+        if (password !== 'secret-2fa') {
+          throw new Error('PASSWORD_HASH_INVALID');
+        }
+        isAuthorized = true;
+        savedSession = 'exported-mtproto-session-2fa';
+        return {};
+      }),
+      getDialogs: jest.fn(async () => [
+        {
+          chatId: '9001',
+          chatTitle: 'Ban Than',
+          lastMessageId: 42,
+          lastMessageText: 'Tối nay đi cà phê không?',
+          lastMessageDate: 1765368000,
+          senderName: 'Ban Than',
+          outgoing: false,
+        },
+      ]),
+      sendMessage: jest.fn(async () => ({ id: 43, date: 1765368060 })),
+      saveSession: jest.fn(() => savedSession),
+      onNewMessage: jest.fn((handler) => {
+        messageSink.emit = handler;
+        return () => {
+          messageSink.emit = undefined;
+        };
+      }),
+    };
+
+    const transport = new GramJsMtprotoTransport({
+      createClient: jest.fn(({ sessionString }) => {
+        if (sessionString === 'exported-mtproto-session-2fa') {
+          isAuthorized = true;
+          savedSession = sessionString;
+        }
+        return mockAdapter;
+      }),
+    });
+
+    const connector = new TelegramNativeConnector({
+      vault,
+      searchStore,
+      mtprotoTransport: transport,
+      callbacks: {
+        onMessage: (msg) => receivedMessages.push(msg),
+      },
+    });
+    const registry = new ConnectorRegistry(searchStore);
+    registry.register(connector);
+
+    // Non-supporting connector returns clean error on submitAuthStep
+    const missingConnectorStep = await registry.submitAuthStep('slack', { code: '123' });
+    expect(missingConnectorStep.state).toBe('error');
+
+    // Step 1: start phoneNumber login -> awaits OTP code
+    const codeStep = await registry.connect('telegram', {
+      mode: 'mtproto',
+      apiId: 998877,
+      apiHash: 'api-hash-secret',
+      phoneNumber: '+84901234567',
+      linkedServiceId: 'svc-tg-personal',
+    });
+    expect(codeStep.state).toBe('connecting');
+    expect(codeStep.authStep).toBe('telegram-code');
+
+    // Step 2: submit code triggering SESSION_PASSWORD_NEEDED -> awaits 2FA password
+    const pwdStep = await registry.submitAuthStep('telegram', { code: '11111' });
+    expect(pwdStep.state).toBe('connecting');
+    expect(pwdStep.authStep).toBe('telegram-password');
+
+    // Step 3: wrong password fails cleanly and redacts password & apiHash
+    const badPwd = await registry.submitAuthStep('telegram', { password: 'wrong-pass-leak' });
+    expect(badPwd.state).toBe('error');
+    expect(badPwd.error).not.toContain('wrong-pass-leak');
+    expect(badPwd.error).not.toContain('api-hash-secret');
+
+    // Step 4: valid 2FA password completes login, saves sessionString, and syncs dialogs
+    const connected = await registry.submitAuthStep('telegram', { password: 'secret-2fa' });
+    expect(connected.state).toBe('connected');
+    expect(connected.authStep).toBe('none');
+    expect(connected.accountLabel).toBe('Minh Nguyen');
+    expect(connected.username).toBe('@minh_user');
+    expect(vault.hasSecret('telegram')).toBe(true);
+
+    expect(receivedMessages.some((m) => m.chatId === '9001')).toBe(true);
+    expect(searchStore.search('ca phe').some((h) => h.entityType === 'message')).toBe(true);
+
+    // Live incoming MTProto message flows into SQLite + callback
+    messageSink.emit?.({
+      chatId: '9001',
+      chatTitle: 'Ban Than',
+      senderName: 'Ban Than',
+      messageId: 44,
+      text: 'Ok 7h nhé!',
+      date: 1765368120,
+      outgoing: false,
+    });
+    expect(registry.listMessages('telegram', '9001', 10).map((m) => m.text)).toContain(
+      'Ok 7h nhé!',
+    );
+
+    // Outgoing reply via MTProto
+    const sendRes = await registry.sendMessage('telegram', '9001', 'Chốt đơn!');
+    expect(sendRes).toEqual({ ok: true });
+    expect(registry.listMessages('telegram', '9001', 10).some((m) => m.outgoing)).toBe(true);
+
+    await registry.disposeAll();
+
+    // Reconnect from vault using env vars for API credentials & stored sessionString
+    process.env.ONECHAT_TELEGRAM_API_ID = '998877';
+    process.env.ONECHAT_TELEGRAM_API_HASH = 'api-hash-secret';
+    try {
+      const reconnected = await connector.reconnectFromVault();
+      expect(reconnected.state).toBe('connected');
+      expect(reconnected.username).toBe('@minh_user');
+    } finally {
+      delete process.env.ONECHAT_TELEGRAM_API_ID;
+      delete process.env.ONECHAT_TELEGRAM_API_HASH;
+    }
+
+    await connector.disconnect();
+    expect(vault.hasSecret('telegram')).toBe(false);
+    searchStore.close();
+  });
+
+  it('exercises default GramJS client adapter, direct code login, and MTProto error guards', async () => {
+    const searchStore = new SqliteSearchStore(':memory:');
+    const vault = new CredentialVault(tmpDir, createTestProtector(true));
+    const received: NativeChatMessage[] = [];
+
+    const transport = new GramJsMtprotoTransport();
+    const connector = new TelegramNativeConnector({
+      vault,
+      searchStore,
+      mtprotoTransport: transport,
+      callbacks: { onMessage: (msg) => received.push(msg) },
+    });
+
+    // Missing apiId/apiHash fails cleanly
+    const missingApi = await connector.connect({ mode: 'mtproto', phoneNumber: '+84909999999' });
+    expect(missingApi.state).toBe('error');
+
+    // Authorized session connects via default GramJS adapter & syncs dialogs
+    const ok = await connector.connect({
+      mode: 'mtproto',
+      apiId: 123456,
+      apiHash: 'gram-hash-secret',
+      sessionString: 'existing-gram-session',
+    });
+    expect(ok.state).toBe('connected');
+    expect(ok.username).toBe('@gram_user');
+    expect(received.some((m) => m.text === 'Dialog sync test')).toBe(true);
+
+    // Emit live GramJS NewMessage event through default adapter callback
+    await mockTelegramHandlers[0]?.({
+      chatId: { toString: () => '3001' },
+      message: {
+        id: 90,
+        message: 'Live GramJS event',
+        date: 1765368020,
+        out: false,
+        getSender: async () => ({ username: 'alice_tg' }),
+      },
+      getChat: async () => ({ title: 'Dev Chat' }),
+    });
+    expect(received.some((m) => m.text === 'Live GramJS event')).toBe(true);
+
+    // Send message via default GramJS adapter
+    expect(await connector.sendMessage('3001', 'Reply via GramJS')).toEqual({ ok: true });
+    expect(await connector.sendMessage('', 'x')).toEqual({
+      ok: false,
+      error: 'chatId and non-empty text are required.',
+    });
+    await connector.disconnect();
+
+    // Test interactive code-only login (without 2FA) + missing phoneNumber guard
+    mockTelegramIsAuthorized.mockResolvedValueOnce(false);
+    await expect(transport.connect({ apiId: 123456, apiHash: 'gram-hash-secret' })).rejects.toThrow(
+      /sessionString or a phoneNumber/i,
+    );
+
+    mockTelegramIsAuthorized.mockResolvedValueOnce(false);
+    const step1 = await connector.connect({
+      mode: 'mtproto',
+      apiId: 123456,
+      apiHash: 'gram-hash-secret',
+      phoneNumber: '+84901112233',
+    });
+    expect(step1.state).toBe('connecting');
+    expect(step1.authStep).toBe('telegram-code');
+
+    // Whitespace-only code fails schema validation cleanly
+    const invalidStep = await connector.submitAuthStep({ code: '   ' });
+    expect(invalidStep.state).toBe('error');
+
+    // Empty object keeps step at telegram-code with prompt error
+    const emptyCode = await connector.submitAuthStep({});
+    expect(emptyCode.state).toBe('connecting');
+    expect(emptyCode.authStep).toBe('telegram-code');
+
+    const step2 = await connector.submitAuthStep({ code: '54321' });
+    expect(step2.state).toBe('connected');
+    expect(mockTelegramInvoke).toHaveBeenCalled();
+
+    // Send failure & empty-text failure on transport
+    mockTelegramSendMessage.mockRejectedValueOnce(new Error('PEER_ID_INVALID'));
+    expect((await connector.sendMessage('3001', 'fail test')).ok).toBe(false);
+    expect(await transport.sendMessage('', 'hi')).toEqual({
+      ok: false,
+      error: 'chatId and non-empty text are required.',
+    });
+
+    await connector.dispose();
+    // Unregistered connector submitAuthStep
+    const bareRegistry = new ConnectorRegistry(searchStore);
+    expect((await bareRegistry.submitAuthStep('telegram', { code: '123' })).state).toBe('error');
+    expect((await bareRegistry.connect('slack', {})).state).toBe('error');
 
     searchStore.close();
   });

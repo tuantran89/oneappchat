@@ -1,11 +1,20 @@
 import {
   ActionResult,
+  ConnectorAuthStepInput,
+  ConnectorAuthStepInputSchema,
   NativeChatMessage,
+  NativeConnectorAuthStep,
   NativeConnectorStatus,
   TelegramConnectorConfigInput,
   TelegramConnectorConfigInputSchema,
 } from '@onechat/shared';
 import type { SqliteSearchStore } from '../search/sqlite-store';
+import {
+  abortableDelay,
+  createInitialConnectorStatus,
+  redactSecrets,
+  toIsoTimestamp,
+} from './connector-utils';
 import type { CredentialVault } from './credential-vault';
 import type { NativeConnector, NativeConnectorCallbacks } from './types';
 
@@ -14,13 +23,25 @@ export const DEFAULT_TELEGRAM_API_BASE_URL = 'https://api.telegram.org';
 
 const VAULT_KEY = 'telegram';
 
-/** Optional pluggable MTProto transport interface for future Telegram user-session support. */
+/** Result returned by `TelegramMtprotoTransport.connect` and `submitAuthStep`. */
+export interface TelegramMtprotoConnectResult {
+  state?: 'connecting' | 'connected';
+  authStep?: NativeConnectorAuthStep;
+  accountLabel?: string;
+  username?: string | null;
+  sessionString?: string;
+  error?: string | null;
+}
+
+/** Optional pluggable MTProto transport interface for Telegram user-session support. */
 export interface TelegramMtprotoTransport {
-  connect: (
-    input: TelegramConnectorConfigInput,
-  ) => Promise<{ accountLabel: string; username: string | null }>;
+  connect: (input: TelegramConnectorConfigInput) => Promise<TelegramMtprotoConnectResult>;
+  submitAuthStep?: (input: ConnectorAuthStepInput) => Promise<TelegramMtprotoConnectResult>;
   disconnect: () => Promise<void>;
   sendMessage: (chatId: string, text: string) => Promise<ActionResult>;
+  setMessageListener?: (
+    listener: ((message: Omit<NativeChatMessage, 'connectorId'>) => void) | null,
+  ) => void;
 }
 
 /** Configuration and dependency injection options for `TelegramNativeConnector`. */
@@ -36,6 +57,7 @@ export interface TelegramConnectorOptions {
 }
 
 interface StoredTelegramCredentials {
+  mode?: 'bot' | 'mtproto';
   botToken?: string;
   apiBaseUrl: string;
   linkedServiceId: string | null;
@@ -82,47 +104,6 @@ interface TelegramUpdate {
 }
 
 /**
- * Waits for `delayMs` milliseconds, resolving immediately if `signal` aborts.
- *
- * @param delayMs - Backoff duration in milliseconds.
- * @param signal - AbortSignal cancelling the sleep.
- */
-function abortableDelay(delayMs: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted || delayMs <= 0) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    let timer: NodeJS.Timeout;
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      resolve();
-    };
-    timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, delayMs);
-    if (typeof timer.unref === 'function') {
-      timer.unref();
-    }
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-/**
- * Redacts any occurrence of a bot token from an error string before surfacing it.
- *
- * @param message - Raw error message.
- * @param botToken - Sensitive token to scrub.
- * @returns Redacted error string.
- */
-function redactToken(message: string, botToken?: string): string {
-  if (!botToken) {
-    return message;
-  }
-  return message.split(botToken).join('[REDACTED]');
-}
-
-/**
  * Resolves a human-readable display name for a Telegram chat object.
  *
  * @param chat - Telegram chat payload.
@@ -164,8 +145,9 @@ function resolveSenderName(from: TelegramUser | undefined, fallback: string): st
 }
 
 /**
- * Zero-bloat native Telegram connector supporting the official Telegram Bot HTTP Long-Poll API
- * (`getMe`, `getUpdates`, `sendMessage`) plus an optional pluggable `TelegramMtprotoTransport`.
+ * Native Telegram connector supporting both the official Telegram Bot HTTP Long-Poll API
+ * (`getMe`, `getUpdates`, `sendMessage`) and interactive MTProto user-account login via
+ * `TelegramMtprotoTransport` (`GramJsMtprotoTransport`).
  * Credentials are stored exclusively in OS-encrypted `CredentialVault`.
  */
 export class TelegramNativeConnector implements NativeConnector {
@@ -198,6 +180,13 @@ export class TelegramNativeConnector implements NativeConnector {
 
   private usingMtproto: boolean = false;
 
+  private pendingMtprotoContext: {
+    apiBaseUrl: string;
+    linkedServiceId: string | null;
+    apiId?: number;
+    apiHash?: string;
+  } | null = null;
+
   private pollAbortController: AbortController | null = null;
 
   private pollPromise: Promise<void> | null = null;
@@ -219,15 +208,19 @@ export class TelegramNativeConnector implements NativeConnector {
     this.pollErrorMaxDelayMs = options.pollErrorMaxDelayMs ?? 30_000;
     this.mtprotoTransport = options.mtprotoTransport;
 
-    this.status = {
-      connectorId: 'telegram',
-      state: 'disconnected',
-      accountLabel: null,
-      username: null,
-      linkedServiceId: null,
-      lastSyncAt: null,
-      error: null,
-    };
+    this.status = createInitialConnectorStatus('telegram');
+
+    if (this.mtprotoTransport?.setMessageListener) {
+      this.mtprotoTransport.setMessageListener((msg) => {
+        const normalized: NativeChatMessage = {
+          ...msg,
+          connectorId: 'telegram',
+        };
+        this.searchStore.upsertNativeMessage(normalized, this.status.linkedServiceId);
+        this.status = { ...this.status, lastSyncAt: new Date().toISOString() };
+        this.callbacks.onMessage?.({ ...normalized }, this.status.linkedServiceId);
+      });
+    }
   }
 
   /**
@@ -240,8 +233,8 @@ export class TelegramNativeConnector implements NativeConnector {
   }
 
   /**
-   * Validates Telegram credentials, persists them inside OS-encrypted `CredentialVault`,
-   * and starts background message ingestion.
+   * Validates Telegram credentials (Bot API or MTProto user session), persists encrypted
+   * secrets in `CredentialVault`, and starts background message ingestion.
    *
    * @param rawInput - Telegram connector configuration input.
    * @returns Resulting NativeConnectorStatus snapshot.
@@ -253,6 +246,7 @@ export class TelegramNativeConnector implements NativeConnector {
     } catch (error) {
       return this.setStatus({
         state: 'error',
+        authStep: 'none',
         error: error instanceof Error ? error.message : 'Invalid Telegram connector input.',
       });
     }
@@ -265,11 +259,42 @@ export class TelegramNativeConnector implements NativeConnector {
     this.setStatus({
       state: 'connecting',
       linkedServiceId,
+      authStep: 'none',
       error: null,
     });
 
-    if (!input.botToken && this.mtprotoTransport && input.apiId && input.apiHash) {
-      return this.connectWithMtproto(input, apiBaseUrl, linkedServiceId);
+    const envApiId = process.env.ONECHAT_TELEGRAM_API_ID
+      ? Number(process.env.ONECHAT_TELEGRAM_API_ID)
+      : undefined;
+    const resolvedApiId =
+      input.apiId ?? (envApiId && Number.isFinite(envApiId) && envApiId > 0 ? envApiId : undefined);
+    const resolvedApiHash =
+      input.apiHash?.trim() || process.env.ONECHAT_TELEGRAM_API_HASH?.trim() || undefined;
+
+    const wantsMtproto =
+      input.mode === 'mtproto' ||
+      (!input.botToken &&
+        Boolean(this.mtprotoTransport) &&
+        Boolean(input.phoneNumber || input.sessionString || (resolvedApiId && resolvedApiHash)));
+
+    if (wantsMtproto) {
+      if (!this.mtprotoTransport) {
+        return this.setStatus({
+          state: 'error',
+          authStep: 'none',
+          error: 'MTProto transport is not configured.',
+        });
+      }
+      return this.connectWithMtproto(
+        {
+          ...input,
+          mode: 'mtproto',
+          apiId: resolvedApiId,
+          apiHash: resolvedApiHash,
+        },
+        apiBaseUrl,
+        linkedServiceId,
+      );
     }
 
     const botToken = input.botToken?.trim();
@@ -278,6 +303,7 @@ export class TelegramNativeConnector implements NativeConnector {
         state: 'error',
         accountLabel: null,
         username: null,
+        authStep: 'none',
         error: 'Telegram botToken is required.',
       });
     }
@@ -286,6 +312,7 @@ export class TelegramNativeConnector implements NativeConnector {
         state: 'error',
         accountLabel: null,
         username: null,
+        authStep: 'none',
         error: 'Telegram botToken contains invalid path characters.',
       });
     }
@@ -310,6 +337,7 @@ export class TelegramNativeConnector implements NativeConnector {
       const username = user.username ? `@${user.username}` : null;
 
       const stored: StoredTelegramCredentials = {
+        mode: 'bot',
         botToken,
         apiBaseUrl,
         linkedServiceId,
@@ -319,6 +347,7 @@ export class TelegramNativeConnector implements NativeConnector {
       this.activeToken = botToken;
       this.activeApiBaseUrl = apiBaseUrl;
       this.usingMtproto = false;
+      this.pendingMtprotoContext = null;
 
       const connectedStatus = this.setStatus({
         state: 'connected',
@@ -326,6 +355,7 @@ export class TelegramNativeConnector implements NativeConnector {
         username,
         linkedServiceId,
         lastSyncAt: new Date().toISOString(),
+        authStep: 'none',
         error: null,
       });
 
@@ -338,7 +368,51 @@ export class TelegramNativeConnector implements NativeConnector {
         state: 'error',
         accountLabel: null,
         username: null,
-        error: redactToken(rawMessage, botToken),
+        authStep: 'none',
+        error: redactSecrets(rawMessage, [botToken]),
+      });
+    }
+  }
+
+  /**
+   * Submits an interactive authentication step (login code or 2FA password) for an in-progress
+   * Telegram MTProto user-session login.
+   *
+   * @param rawInput - Interactive step payload (`code` or `password`).
+   * @returns Updated NativeConnectorStatus snapshot.
+   */
+  public async submitAuthStep(rawInput: unknown): Promise<NativeConnectorStatus> {
+    let stepInput: ConnectorAuthStepInput;
+    try {
+      stepInput = ConnectorAuthStepInputSchema.parse(rawInput);
+    } catch (error) {
+      return this.setStatus({
+        state: 'error',
+        authStep: 'none',
+        error: error instanceof Error ? error.message : 'Invalid Telegram auth step payload.',
+      });
+    }
+
+    if (!this.mtprotoTransport?.submitAuthStep || !this.pendingMtprotoContext) {
+      return this.setStatus({
+        state: 'error',
+        authStep: 'none',
+        error: 'No active Telegram MTProto authentication step is awaiting input.',
+      });
+    }
+
+    const context = this.pendingMtprotoContext;
+    try {
+      const result = await this.mtprotoTransport.submitAuthStep(stepInput);
+      return this.applyMtprotoResult(result, context);
+    } catch (error) {
+      return this.setStatus({
+        state: 'error',
+        authStep: this.status.authStep ?? 'none',
+        error: redactSecrets(
+          error instanceof Error ? error.message : 'Telegram MTProto verification failed.',
+          [context.apiHash, stepInput.code, stepInput.password],
+        ),
       });
     }
   }
@@ -363,7 +437,7 @@ export class TelegramNativeConnector implements NativeConnector {
    */
   public async disconnect(): Promise<NativeConnectorStatus> {
     await this.stopPolling();
-    if (this.usingMtproto && this.mtprotoTransport) {
+    if ((this.usingMtproto || this.pendingMtprotoContext) && this.mtprotoTransport) {
       try {
         await this.mtprotoTransport.disconnect();
       } catch {
@@ -373,6 +447,7 @@ export class TelegramNativeConnector implements NativeConnector {
 
     this.activeToken = null;
     this.usingMtproto = false;
+    this.pendingMtprotoContext = null;
     this.updateOffset = 0;
     this.vault.deleteSecret(VAULT_KEY);
 
@@ -382,6 +457,7 @@ export class TelegramNativeConnector implements NativeConnector {
       username: null,
       linkedServiceId: null,
       lastSyncAt: null,
+      authStep: 'none',
       error: null,
     });
   }
@@ -445,7 +521,7 @@ export class TelegramNativeConnector implements NativeConnector {
         chatTitle,
         senderName: this.status.accountLabel ?? 'You',
         text: sent.text ?? cleanText,
-        timestamp: new Date((sent.date ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
+        timestamp: toIsoTimestamp(sent.date),
         outgoing: true,
       };
 
@@ -455,14 +531,22 @@ export class TelegramNativeConnector implements NativeConnector {
       return { ok: true };
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : 'Failed to send message.';
-      return { ok: false, error: redactToken(rawMessage, token) };
+      return { ok: false, error: redactSecrets(rawMessage, [token]) };
     }
   }
 
-  /** Stops active polling cleanly on app shutdown without erasing vault credentials. */
+  /** Stops active polling and MTProto connections cleanly on app shutdown without erasing vault. */
   public async dispose(): Promise<void> {
     await this.stopPolling();
+    if ((this.usingMtproto || this.pendingMtprotoContext) && this.mtprotoTransport) {
+      try {
+        await this.mtprotoTransport.disconnect();
+      } catch {
+        // Ignore teardown errors during shutdown.
+      }
+    }
     this.activeToken = null;
+    this.pendingMtprotoContext = null;
   }
 
   /** Connects via an injected MTProto transport when configured without a bot token. */
@@ -472,35 +556,83 @@ export class TelegramNativeConnector implements NativeConnector {
     linkedServiceId: string | null,
   ): Promise<NativeConnectorStatus> {
     if (!this.mtprotoTransport) {
-      return this.setStatus({ state: 'error', error: 'MTProto transport is not configured.' });
-    }
-    try {
-      const profile = await this.mtprotoTransport.connect(input);
-      this.vault.saveSecret(VAULT_KEY, {
-        apiBaseUrl,
-        linkedServiceId,
-        apiId: input.apiId,
-        apiHash: input.apiHash,
-        sessionString: input.sessionString,
-      });
-      this.usingMtproto = true;
-      this.activeToken = null;
       return this.setStatus({
-        state: 'connected',
-        accountLabel: profile.accountLabel,
-        username: profile.username,
-        linkedServiceId,
-        lastSyncAt: new Date().toISOString(),
-        error: null,
+        state: 'error',
+        authStep: 'none',
+        error: 'MTProto transport is not configured.',
       });
+    }
+
+    const context = {
+      apiBaseUrl,
+      linkedServiceId,
+      apiId: input.apiId,
+      apiHash: input.apiHash,
+    };
+
+    try {
+      const result = await this.mtprotoTransport.connect(input);
+      return this.applyMtprotoResult(result, context, input.sessionString);
     } catch (error) {
+      this.pendingMtprotoContext = null;
       return this.setStatus({
         state: 'error',
         accountLabel: null,
         username: null,
-        error: error instanceof Error ? error.message : 'MTProto connection failed.',
+        authStep: 'none',
+        error: redactSecrets(
+          error instanceof Error ? error.message : 'MTProto connection failed.',
+          [input.apiHash, input.sessionString, input.password],
+        ),
       });
     }
+  }
+
+  /** Transitions connector status and vault state based on an MTProto transport step result. */
+  private applyMtprotoResult(
+    result: TelegramMtprotoConnectResult,
+    context: {
+      apiBaseUrl: string;
+      linkedServiceId: string | null;
+      apiId?: number;
+      apiHash?: string;
+    },
+    fallbackSessionString?: string,
+  ): NativeConnectorStatus {
+    if (result.state === 'connecting') {
+      this.pendingMtprotoContext = context;
+      this.usingMtproto = false;
+      this.activeToken = null;
+      return this.setStatus({
+        state: 'connecting',
+        authStep: result.authStep ?? 'telegram-code',
+        linkedServiceId: context.linkedServiceId,
+        error: result.error ?? null,
+      });
+    }
+
+    this.pendingMtprotoContext = null;
+    const sessionString = result.sessionString ?? fallbackSessionString;
+    this.vault.saveSecret<StoredTelegramCredentials>(VAULT_KEY, {
+      mode: 'mtproto',
+      apiBaseUrl: context.apiBaseUrl,
+      linkedServiceId: context.linkedServiceId,
+      apiId: context.apiId,
+      apiHash: context.apiHash,
+      sessionString,
+    });
+    this.usingMtproto = true;
+    this.activeToken = null;
+
+    return this.setStatus({
+      state: 'connected',
+      accountLabel: result.accountLabel ?? 'Telegram User',
+      username: result.username ?? null,
+      linkedServiceId: context.linkedServiceId,
+      lastSyncAt: new Date().toISOString(),
+      authStep: 'none',
+      error: null,
+    });
   }
 
   /** Starts the background `getUpdates` long-polling loop. */
@@ -596,7 +728,7 @@ export class TelegramNativeConnector implements NativeConnector {
       chatTitle,
       senderName,
       text,
-      timestamp: new Date((msg.date ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
+      timestamp: toIsoTimestamp(msg.date),
       outgoing: false,
     };
 

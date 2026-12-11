@@ -1,5 +1,6 @@
 import type {
   ActionResult,
+  ConnectorAuthStepInput,
   NativeChatMessage,
   NativeChatThread,
   NativeConnectorId,
@@ -7,11 +8,26 @@ import type {
   TelegramConnectorConfigInput,
 } from '@onechat/shared';
 import type { SqliteSearchStore } from '../search/sqlite-store';
-import type { NativeConnector } from './types';
+import type { CredentialVault } from './credential-vault';
+import { DiscordNativeConnector } from './discord-connector';
+import { GoogleNativeConnector } from './google-connector';
+import { MicrosoftGraphConnector } from './microsoft-graph-connector';
+import { SlackNativeConnector } from './slack-connector';
+import { TelegramNativeConnector } from './telegram-connector';
+import { GramJsMtprotoTransport } from './telegram-mtproto';
+import type { NativeConnector, NativeConnectorCallbacks } from './types';
+
+/** Options for `createDefaultConnectorRegistry`. */
+export interface DefaultConnectorRegistryOptions {
+  vault: CredentialVault;
+  searchStore: SqliteSearchStore;
+  callbacks?: NativeConnectorCallbacks;
+  openExternalUrl?: (url: string) => Promise<void>;
+}
 
 /**
- * Central registry managing lifecycle, auto-reconnection, message lookup, and sending
- * across all registered native protocol connectors.
+ * Central registry managing lifecycle, auto-reconnection, interactive auth steps,
+ * message lookup, and sending across all registered native protocol connectors.
  */
 export class ConnectorRegistry {
   private readonly connectors = new Map<NativeConnectorId, NativeConnector>();
@@ -46,6 +62,68 @@ export class ConnectorRegistry {
   }
 
   /**
+   * Connects any registered native connector by its `NativeConnectorId`.
+   *
+   * @param connectorId - Target NativeConnectorId.
+   * @param input - Connector-specific configuration payload.
+   * @returns Updated NativeConnectorStatus snapshot.
+   */
+  public async connect(
+    connectorId: NativeConnectorId,
+    input: unknown,
+  ): Promise<NativeConnectorStatus> {
+    const connector = this.connectors.get(connectorId);
+    if (!connector) {
+      return {
+        connectorId,
+        state: 'error',
+        accountLabel: null,
+        username: null,
+        linkedServiceId: null,
+        lastSyncAt: null,
+        error: `Connector '${connectorId}' is not registered.`,
+        authStep: 'none',
+      };
+    }
+    return connector.connect(input);
+  }
+
+  /**
+   * Submits an interactive authentication step (e.g., Telegram OTP code or 2FA password)
+   * to a registered connector.
+   *
+   * @param connectorId - Target NativeConnectorId.
+   * @param input - Interactive step payload.
+   * @returns Updated NativeConnectorStatus snapshot.
+   */
+  public async submitAuthStep(
+    connectorId: NativeConnectorId,
+    input: ConnectorAuthStepInput,
+  ): Promise<NativeConnectorStatus> {
+    const connector = this.connectors.get(connectorId);
+    if (!connector) {
+      return {
+        connectorId,
+        state: 'error',
+        accountLabel: null,
+        username: null,
+        linkedServiceId: null,
+        lastSyncAt: null,
+        error: `Connector '${connectorId}' is not registered.`,
+        authStep: 'none',
+      };
+    }
+    if (!connector.submitAuthStep) {
+      return {
+        ...connector.getStatus(),
+        state: 'error',
+        error: `Connector '${connectorId}' does not support interactive auth steps.`,
+      };
+    }
+    return connector.submitAuthStep(input);
+  }
+
+  /**
    * Connects the registered Telegram native connector using the provided input.
    *
    * @param input - Telegram connector configuration payload.
@@ -54,19 +132,7 @@ export class ConnectorRegistry {
   public async connectTelegram(
     input: TelegramConnectorConfigInput,
   ): Promise<NativeConnectorStatus> {
-    const connector = this.connectors.get('telegram');
-    if (!connector) {
-      return {
-        connectorId: 'telegram',
-        state: 'error',
-        accountLabel: null,
-        username: null,
-        linkedServiceId: null,
-        lastSyncAt: null,
-        error: 'Telegram native connector is not registered.',
-      };
-    }
-    return connector.connect(input);
+    return this.connect('telegram', input);
   }
 
   /**
@@ -86,6 +152,7 @@ export class ConnectorRegistry {
         linkedServiceId: null,
         lastSyncAt: null,
         error: 'Connector is not registered.',
+        authStep: 'none',
       };
     }
     return connector.disconnect();
@@ -154,4 +221,59 @@ export class ConnectorRegistry {
     const tasks = Array.from(this.connectors.values()).map((connector) => connector.dispose());
     await Promise.all(tasks);
   }
+}
+
+/**
+ * Builds and registers the default 5-provider `ConnectorRegistry` (`telegram` with
+ * `GramJsMtprotoTransport`, `slack`, `discord`, `microsoft-graph`, and `google`).
+ *
+ * @param options - Vault, SQLite search store, event callbacks, and optional external URL opener.
+ * @returns Fully populated `ConnectorRegistry`.
+ */
+export function createDefaultConnectorRegistry(
+  options: DefaultConnectorRegistryOptions,
+): ConnectorRegistry {
+  const { vault, searchStore, callbacks, openExternalUrl } = options;
+  const registry = new ConnectorRegistry(searchStore);
+
+  registry.register(
+    new TelegramNativeConnector({
+      vault,
+      searchStore,
+      callbacks,
+      mtprotoTransport: new GramJsMtprotoTransport(),
+    }),
+  );
+  registry.register(
+    new SlackNativeConnector({
+      vault,
+      searchStore,
+      callbacks,
+    }),
+  );
+  registry.register(
+    new DiscordNativeConnector({
+      vault,
+      searchStore,
+      callbacks,
+    }),
+  );
+  registry.register(
+    new MicrosoftGraphConnector({
+      vault,
+      searchStore,
+      callbacks,
+      openExternalUrl,
+    }),
+  );
+  registry.register(
+    new GoogleNativeConnector({
+      vault,
+      searchStore,
+      callbacks,
+      openExternalUrl,
+    }),
+  );
+
+  return registry;
 }
