@@ -11,6 +11,18 @@ export interface ShortcutInputLike {
   key: string;
 }
 
+const SWITCH_SERVICE_BY_DIGIT: Record<string, ShortcutCommand> = {
+  '1': 'switch-service-1',
+  '2': 'switch-service-2',
+  '3': 'switch-service-3',
+  '4': 'switch-service-4',
+  '5': 'switch-service-5',
+  '6': 'switch-service-6',
+  '7': 'switch-service-7',
+  '8': 'switch-service-8',
+  '9': 'switch-service-9',
+};
+
 /**
  * Maps an Electron `before-input-event` key combination to a shared `ShortcutCommand`,
  * or returns `null` if the key press should pass through to the focused web app.
@@ -21,13 +33,19 @@ export interface ShortcutInputLike {
  * - `Ctrl/Cmd + \` -> `toggle-split-view`
  * - `Ctrl/Cmd + ,` -> `open-settings`
  * - `Ctrl/Cmd + R` -> `reload-service`
+ * - `Ctrl/Cmd + 1..9` -> `switch-service-1` .. `switch-service-9`
+ * - `Ctrl/Cmd + =` / `Ctrl/Cmd + +` -> `zoom-in`
+ * - `Ctrl/Cmd + -` -> `zoom-out`
+ * - `Ctrl/Cmd + 0` -> `zoom-reset`
  * - `Ctrl/Cmd + Tab` -> `next-service`
  * - `Ctrl/Cmd + Shift + Tab` -> `prev-service`
  * - `Ctrl/Cmd + Shift + M` -> `toggle-dnd`
+ * - `Ctrl/Cmd + Shift + B` -> `toggle-privacy-blur`
  * - `Ctrl/Cmd + Shift + L` -> `lock-app`
  * - `Ctrl/Cmd + Shift + S` -> `toggle-shelf`
  * - `Ctrl/Cmd + Shift + N` -> `toggle-notifications`
  * - `Ctrl/Cmd + Shift + P` -> `toggle-snippets`
+ * - `F1` / `Ctrl/Cmd + /` / `Ctrl/Cmd + Shift + ?` -> `open-help`
  *
  * @param input - Keyboard event descriptor.
  * @returns Matched ShortcutCommand or null.
@@ -52,11 +70,17 @@ export function mapInputToShortcutCommand(input: ShortcutInputLike): ShortcutCom
     if (key === '?' || key === '/') {
       return 'open-help';
     }
+    if (key === '=' || key === '+') {
+      return 'zoom-in';
+    }
     if (key === 'tab') {
       return 'prev-service';
     }
     if (key === 'm') {
       return 'toggle-dnd';
+    }
+    if (key === 'b') {
+      return 'toggle-privacy-blur';
     }
     if (key === 'l') {
       return 'lock-app';
@@ -73,6 +97,19 @@ export function mapInputToShortcutCommand(input: ShortcutInputLike): ShortcutCom
     return null;
   }
 
+  if (key === '=' || key === '+') {
+    return 'zoom-in';
+  }
+  if (key === '-') {
+    return 'zoom-out';
+  }
+  if (key === '0') {
+    return 'zoom-reset';
+  }
+  const digitCommand = SWITCH_SERVICE_BY_DIGIT[key];
+  if (digitCommand) {
+    return digitCommand;
+  }
   if (key === 'k') {
     return 'quick-switcher';
   }

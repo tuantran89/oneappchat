@@ -19,6 +19,7 @@ import {
   resolveServicePartition,
 } from '@onechat/shared';
 import { ClipboardBridge } from './clipboard-bridge';
+import { buildCompactPaneAdaptationScript, shouldUseCompactPane } from './compact-css';
 import { attachContextMenu } from './context-menu';
 import type { PermissionStore } from './permission-store';
 import type { ProxyManager } from './proxy-manager';
@@ -76,6 +77,8 @@ interface ManagedView {
   view: WebContentsView;
   notifNonce: string;
   customCssKey: string | null;
+  appliedCompact?: boolean;
+  lastPaneWidth?: number;
   lastActiveAt: number;
   detachContextMenu: () => void;
   detachShortcuts: () => void;
@@ -99,7 +102,7 @@ function clamp(value: number, min: number, max: number): number {
  *
  * @param viewport - Renderer `#chat-viewport` bounds in window coordinates.
  * @param layout - Active tile layout preset (`single`, `2-col`, `2-row`, `3-col`,
- *   `main-left-2`, or `main-right-2`).
+ *   `main-left-2`, `main-right-2`, or `2-top-1-bottom`).
  * @param primaryRatio - Primary split ratio in `[0.2, 0.8]`.
  * @param secondaryRatio - Secondary split ratio in `[0.2, 0.8]` (defaults to `0.5`).
  * @returns Non-overlapping integer bounds for primary, secondary, and tertiary panes.
@@ -227,6 +230,31 @@ export function calculateTileBounds(
         x: sideX,
         y: y + topH + SPLIT_DIVIDER_PX,
         width: sideW,
+        height: bottomH,
+      },
+    };
+  }
+
+  if (layout === '2-top-1-bottom') {
+    const leftW = Math.round(usableW * r1);
+    const rightW = Math.max(0, usableW - leftW);
+    return {
+      primary: {
+        x,
+        y,
+        width: leftW,
+        height: topH,
+      },
+      secondary: {
+        x: x + leftW + SPLIT_DIVIDER_PX,
+        y,
+        width: rightW,
+        height: topH,
+      },
+      tertiary: {
+        x,
+        y: y + topH + SPLIT_DIVIDER_PX,
+        width,
         height: bottomH,
       },
     };
@@ -1193,6 +1221,50 @@ export class ViewManager {
   }
 
   /**
+   * Captures PNG data-URL preview snapshots of all currently active, visible,
+   * non-sleeping service views for floating overlay frozen-frame backdrops.
+   *
+   * @returns Map of active service IDs to base64 PNG data URLs (`{}` on mock/error or lock).
+   */
+  public async captureActivePreviews(): Promise<Record<string, string>> {
+    if (this.forceHidden) {
+      return {};
+    }
+
+    const activeIds = [this.activePrimaryId, this.activeSecondaryId, this.activeTertiaryId].filter(
+      (id, index, arr): id is string =>
+        Boolean(id) && arr.indexOf(id) === index && !this.sleepingIds.has(id as string),
+    );
+
+    const previews: Record<string, string> = {};
+    await Promise.all(
+      activeIds.map(async (serviceId) => {
+        const managed = this.views.get(serviceId);
+        if (!managed) {
+          return;
+        }
+        const wc = managed.view.webContents;
+        if (!wc || wc.isDestroyed() || typeof wc.capturePage !== 'function') {
+          return;
+        }
+        try {
+          const image = await wc.capturePage();
+          if (image && typeof image.isEmpty === 'function' && !image.isEmpty()) {
+            const pngBase64 = image.toPNG().toString('base64');
+            if (pngBase64.length > 0) {
+              previews[serviceId] = `data:image/png;base64,${pngBase64}`;
+            }
+          }
+        } catch {
+          // Defensively ignore preview capture errors on unready/mock views.
+        }
+      }),
+    );
+
+    return previews;
+  }
+
+  /**
    * Synchronizes loaded views with an updated AppConfig (audio mute coupling, zoom,
    * tile layout/split ratios, custom CSS, partition migrations, proxy settings, and
    * removal of deleted services).
@@ -1239,6 +1311,11 @@ export class ViewManager {
       managed.view.webContents.setAudioMuted(effectiveMuted);
       managed.view.webContents.setZoomFactor(clamp(service.zoomFactor, 0.5, 2.5));
       this.setCustomCss(service.id, service.customCss).catch(() => {});
+
+      const paneWidth = managed.lastPaneWidth ?? this.viewport.width;
+      if (paneWidth > 0 || service.desktopPaneMode === 'compact' || managed.appliedCompact) {
+        this.applyCompactPaneAdaptation(service.id, paneWidth);
+      }
 
       const effectiveProxy = resolveEffectiveProxy(service, config.profiles);
       if (this.proxyManager) {
@@ -1670,6 +1747,8 @@ export class ViewManager {
           this.setCustomCss(service.id, latest.customCss).catch(() => {});
         }
       }
+      const paneWidth = managed.lastPaneWidth ?? this.viewport.width;
+      this.applyCompactPaneAdaptation(service.id, paneWidth, true);
     });
 
     this.views.set(service.id, managed);
@@ -1777,7 +1856,8 @@ export class ViewManager {
         effectiveLayout =
           preferredLayout === '3-col' ||
           preferredLayout === 'main-left-2' ||
-          preferredLayout === 'main-right-2'
+          preferredLayout === 'main-right-2' ||
+          preferredLayout === '2-top-1-bottom'
             ? preferredLayout
             : '3-col';
       } else if (hasSecondary) {
@@ -1815,6 +1895,7 @@ export class ViewManager {
         }
         managed.view.setBounds(targetBounds);
         managed.view.setVisible(true);
+        this.applyCompactPaneAdaptation(serviceId, targetBounds.width);
       } else {
         managed.view.setVisible(false);
         managed.view.setBounds({
@@ -1851,6 +1932,32 @@ export class ViewManager {
     if (!wc.isDestroyed()) {
       wc.close();
     }
+  }
+
+  /** Evaluates and applies or clears `<700px` compact pane adaptation in-place. */
+  private applyCompactPaneAdaptation(serviceId: string, paneWidth: number, force = false): void {
+    const managed = this.views.get(serviceId);
+    if (!managed) {
+      return;
+    }
+    managed.lastPaneWidth = paneWidth;
+    const wc = managed.view.webContents;
+    if (wc.isDestroyed()) {
+      return;
+    }
+    const service = this.findService(serviceId);
+    if (!service) {
+      return;
+    }
+    const recipe = resolveEffectiveRecipe(service);
+    const shouldCompact = shouldUseCompactPane(paneWidth, service.desktopPaneMode);
+    if (!force && managed.appliedCompact === shouldCompact) {
+      return;
+    }
+    managed.appliedCompact = shouldCompact;
+    wc.executeJavaScript(buildCompactPaneAdaptationScript(recipe.id, shouldCompact)).catch(
+      () => {},
+    );
   }
 
   /** Looks up a ServiceInstance by ID from the live AppConfig. */

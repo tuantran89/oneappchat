@@ -47,9 +47,9 @@ describe('buildApplicationMenu', () => {
     });
 
     const labels = capturedTemplate.map((item) => item.label);
-    expect(labels).toEqual(['File', 'Edit', 'View', 'Window', 'Help']);
+    expect(labels).toEqual(['Tệp', 'Chỉnh sửa', 'Hiển thị', 'Cửa sổ', 'Trợ giúp']);
 
-    const helpMenu = capturedTemplate.find((item) => item.label === 'Help');
+    const helpMenu = capturedTemplate.find((item) => item.label === 'Trợ giúp');
     const helpSubmenu = (helpMenu?.submenu ?? []) as MenuItemConstructorOptions[];
     const actionableHelp = helpSubmenu.filter((item) => typeof item.click === 'function');
     expect(actionableHelp.length).toBeGreaterThanOrEqual(6);
@@ -70,13 +70,36 @@ describe('buildApplicationMenu', () => {
     expect(mockWin.restore).toHaveBeenCalled();
     expect(mockWin.focus).toHaveBeenCalled();
 
-    // Trigger File -> Add Chat Service & Quit
-    const fileSubmenu = (capturedTemplate[0]?.submenu ?? []) as MenuItemConstructorOptions[];
-    fileSubmenu[0]?.click?.({} as never, undefined as never, {} as never);
-    expect(emitCommand).toHaveBeenCalledWith('add-service');
+    // Trigger all remaining actionable items across Tệp, Chỉnh sửa, Hiển thị, and Cửa sổ
+    const triggerMenuClicks = (menuLabel: string) => {
+      const menu = capturedTemplate.find((item) => item.label === menuLabel);
+      const submenu = (menu?.submenu ?? []) as MenuItemConstructorOptions[];
+      for (const item of submenu) {
+        if (typeof item.click === 'function') {
+          item.click({} as never, undefined as never, {} as never);
+        }
+      }
+    };
 
-    const quitItem = fileSubmenu.find((item) => item.label === 'Quit OneChatApp');
-    quitItem?.click?.({} as never, undefined as never, {} as never);
+    triggerMenuClicks('Tệp');
+    triggerMenuClicks('Chỉnh sửa');
+    triggerMenuClicks('Hiển thị');
+    triggerMenuClicks('Cửa sổ');
+
+    expect(emitCommand).toHaveBeenCalledWith('add-service');
+    expect(emitCommand).toHaveBeenCalledWith('open-settings');
+    expect(emitCommand).toHaveBeenCalledWith('lock-app');
+    expect(emitCommand).toHaveBeenCalledWith('find-in-page');
+    expect(emitCommand).toHaveBeenCalledWith('quick-switcher');
+    expect(emitCommand).toHaveBeenCalledWith('toggle-split-view');
+    expect(emitCommand).toHaveBeenCalledWith('zoom-in');
+    expect(emitCommand).toHaveBeenCalledWith('zoom-out');
+    expect(emitCommand).toHaveBeenCalledWith('zoom-reset');
+    expect(emitCommand).toHaveBeenCalledWith('reload-service');
+    expect(emitCommand).toHaveBeenCalledWith('reset-active-session');
+    expect(emitCommand).toHaveBeenCalledWith('toggle-dnd');
+    expect(emitCommand).toHaveBeenCalledWith('toggle-notifications');
+    expect(emitCommand).toHaveBeenCalledWith('toggle-snippets');
     expect(onQuit).toHaveBeenCalledTimes(1);
   });
 });

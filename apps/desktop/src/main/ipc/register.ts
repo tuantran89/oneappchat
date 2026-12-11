@@ -5,16 +5,24 @@ import {
   ActionResult,
   AppConfigSchema,
   BroadcastShelfResult,
+  ConnectorAuthStepInput,
+  ConnectorAuthStepInputSchema,
+  DiscordConnectorConfigInputSchema,
   DownloadRecord,
   ExportBackupResult,
+  GoogleConnectorConfigInputSchema,
   IPC_CHANNELS,
   ImportBackupResult,
   LanSyncStatus,
+  MicrosoftGraphConnectorConfigInputSchema,
+  NativeConnectorId,
   NativeConnectorIdSchema,
   NativeConnectorStatus,
   ProxyConfigSchema,
   ProxyTestResult,
   SensitivePermissionTypeSchema,
+  SlackConnectorConfigInputSchema,
+  TelegramConnectorConfigInput,
   TelegramConnectorConfigInputSchema,
   UpdaterStatus,
   ViewportBoundsSchema,
@@ -102,7 +110,39 @@ export interface RegisterIpcDeps {
     | 'listThreads'
     | 'listMessages'
     | 'sendMessage'
-  >;
+  > & {
+    connect?: (connectorId: NativeConnectorId, input: unknown) => Promise<NativeConnectorStatus>;
+    submitAuthStep?: (
+      connectorId: NativeConnectorId,
+      input: ConnectorAuthStepInput,
+    ) => Promise<NativeConnectorStatus>;
+  };
+}
+
+/**
+ * Validates raw connector connection input using the connector-specific Zod schema.
+ *
+ * @param connectorId - Validated native connector identifier.
+ * @param rawInput - Unvalidated IPC payload.
+ * @returns Schema-validated connector configuration payload.
+ */
+function parseConnectorConfigInput(connectorId: NativeConnectorId, rawInput: unknown): unknown {
+  switch (connectorId) {
+    case 'telegram':
+      return TelegramConnectorConfigInputSchema.parse(rawInput);
+    case 'slack':
+      return SlackConnectorConfigInputSchema.parse(rawInput);
+    case 'discord':
+      return DiscordConnectorConfigInputSchema.parse(rawInput);
+    case 'microsoft-graph':
+      return MicrosoftGraphConnectorConfigInputSchema.parse(rawInput);
+    case 'google':
+      return GoogleConnectorConfigInputSchema.parse(rawInput);
+    default: {
+      const exhaustiveCheck: never = connectorId;
+      return exhaustiveCheck;
+    }
+  }
 }
 
 /**
@@ -294,6 +334,8 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     return viewManager.insertText(serviceId, text);
   });
 
+  handle(IPC_CHANNELS.VIEWS_CAPTURE_PREVIEW, () => viewManager.captureActivePreviews());
+
   // --- Shared Shelf domain ---
   handle(IPC_CHANNELS.SHELF_LIST, () => clipboardBridge.list());
 
@@ -384,6 +426,71 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
         };
       }
       return connectorRegistry.connectTelegram(input);
+    },
+  );
+
+  handle(
+    IPC_CHANNELS.CONNECTORS_CONNECT,
+    async (_event, rawConnectorId, rawInput): Promise<NativeConnectorStatus> => {
+      const connectorId = NativeConnectorIdSchema.parse(rawConnectorId);
+      const validatedInput = parseConnectorConfigInput(connectorId, rawInput);
+      if (!connectorRegistry) {
+        return {
+          connectorId,
+          state: 'error',
+          accountLabel: null,
+          username: null,
+          linkedServiceId: null,
+          lastSyncAt: null,
+          error: 'Connector registry is not initialized.',
+        };
+      }
+      if (typeof connectorRegistry.connect === 'function') {
+        return connectorRegistry.connect(connectorId, validatedInput);
+      }
+      if (connectorId === 'telegram') {
+        return connectorRegistry.connectTelegram(validatedInput as TelegramConnectorConfigInput);
+      }
+      return {
+        connectorId,
+        state: 'error',
+        accountLabel: null,
+        username: null,
+        linkedServiceId: null,
+        lastSyncAt: null,
+        error: `Connector ${connectorId} is not supported in this build.`,
+      };
+    },
+  );
+
+  handle(
+    IPC_CHANNELS.CONNECTORS_AUTH_STEP,
+    async (_event, rawConnectorId, rawStepInput): Promise<NativeConnectorStatus> => {
+      const connectorId = NativeConnectorIdSchema.parse(rawConnectorId);
+      const stepInput = ConnectorAuthStepInputSchema.parse(rawStepInput);
+      if (!connectorRegistry) {
+        return {
+          connectorId,
+          state: 'error',
+          accountLabel: null,
+          username: null,
+          linkedServiceId: null,
+          lastSyncAt: null,
+          error: 'Connector registry is not initialized.',
+        };
+      }
+      if (typeof connectorRegistry.submitAuthStep === 'function') {
+        return connectorRegistry.submitAuthStep(connectorId, stepInput);
+      }
+      return {
+        connectorId,
+        state: 'error',
+        accountLabel: null,
+        username: null,
+        linkedServiceId: null,
+        lastSyncAt: null,
+        error: `Interactive auth step is not supported for ${connectorId}.`,
+      };
     },
   );
 

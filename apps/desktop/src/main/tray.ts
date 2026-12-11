@@ -72,21 +72,21 @@ export class TrayManager {
 
     const menu = Menu.buildFromTemplate([
       {
-        label: 'Show OneChatApp',
+        label: 'Mở OneChatApp',
         click: restoreWindow,
       },
       { type: 'separator' },
       {
-        label: 'Toggle Do Not Disturb',
+        label: 'Không làm phiền',
         click: () => this.onToggleDnd(),
       },
       {
-        label: 'Lock App',
+        label: 'Khóa OneChatApp',
         click: () => this.onLockApp(),
       },
       { type: 'separator' },
       {
-        label: 'Quit OneChatApp',
+        label: 'Thoát OneChatApp',
         click: () => this.onQuit(),
       },
     ]);
@@ -107,7 +107,8 @@ export class TrayManager {
       return;
     }
 
-    const tooltip = this.unreadCount > 0 ? `OneChatApp (${this.unreadCount} unread)` : 'OneChatApp';
+    const tooltip =
+      this.unreadCount > 0 ? `OneChatApp (${this.unreadCount} tin chưa đọc)` : 'OneChatApp';
     this.tray.setToolTip(tooltip);
 
     const dataUrl = this.unreadCount > 0 ? TRAY_ICON_UNREAD_DATA_URL : TRAY_ICON_NORMAL_DATA_URL;

@@ -75,6 +75,8 @@ describe('preload createShellApi bridge', () => {
     await api.views.findInPage('svc-1', 'hello');
     await api.views.stopFindInPage('svc-1');
     await api.views.insertText('svc-1', 'world');
+    await api.views.capturePreviews?.();
+    expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.VIEWS_CAPTURE_PREVIEW);
 
     await api.shelf.list();
     await api.shelf.addLocalFiles(['/tmp/a.png']);
@@ -99,6 +101,8 @@ describe('preload createShellApi bridge', () => {
 
     await api.connectors?.getStatuses();
     await api.connectors?.connectTelegram({ botToken: '123:abc' });
+    await api.connectors?.connect?.('slack', { token: 'xoxb-123' });
+    await api.connectors?.submitAuthStep?.('telegram', { code: '12345' });
     await api.connectors?.disconnect('telegram');
     await api.connectors?.listThreads('telegram');
     await api.connectors?.listMessages('telegram', '-1001', 30);
@@ -106,6 +110,12 @@ describe('preload createShellApi bridge', () => {
     expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.CONNECTORS_STATUS);
     expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.CONNECTORS_CONNECT_TELEGRAM, {
       botToken: '123:abc',
+    });
+    expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.CONNECTORS_CONNECT, 'slack', {
+      token: 'xoxb-123',
+    });
+    expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.CONNECTORS_AUTH_STEP, 'telegram', {
+      code: '12345',
     });
     expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.CONNECTORS_DISCONNECT, 'telegram');
     expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.CONNECTORS_THREADS, 'telegram');

@@ -35,17 +35,17 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
 
   const template: MenuItemConstructorOptions[] = [
     {
-      label: 'File',
+      label: 'Tệp',
       submenu: [
         {
-          label: 'Add Chat Service...',
+          label: 'Thêm ứng dụng...',
           click: () => {
             focusMain();
             options.emitCommand('add-service');
           },
         },
         {
-          label: 'Shared Media Shelf & Android LAN Sync',
+          label: 'Kệ tệp & Đồng bộ Android',
           accelerator: 'CmdOrCtrl+Shift+S',
           click: () => {
             focusMain();
@@ -54,7 +54,7 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
         },
         { type: 'separator' },
         {
-          label: 'Settings...',
+          label: 'Cài đặt...',
           accelerator: 'CmdOrCtrl+,',
           click: () => {
             focusMain();
@@ -62,7 +62,7 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         {
-          label: 'Lock OneChatApp',
+          label: 'Khóa OneChatApp',
           accelerator: 'CmdOrCtrl+Shift+L',
           click: () => {
             focusMain();
@@ -71,25 +71,25 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
         },
         { type: 'separator' },
         {
-          label: 'Quit OneChatApp',
+          label: 'Thoát OneChatApp',
           accelerator: process.platform === 'darwin' ? 'Cmd+Q' : 'Alt+F4',
           click: () => options.onQuit(),
         },
       ],
     },
     {
-      label: 'Edit',
+      label: 'Chỉnh sửa',
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        { role: 'undo', label: 'Hoàn tác' },
+        { role: 'redo', label: 'Làm lại' },
         { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
+        { role: 'cut', label: 'Cắt' },
+        { role: 'copy', label: 'Sao chép' },
+        { role: 'paste', label: 'Dán' },
+        { role: 'selectAll', label: 'Chọn tất cả' },
         { type: 'separator' },
         {
-          label: 'Find in Active Chat...',
+          label: 'Tìm trong cuộc trò chuyện...',
           accelerator: 'CmdOrCtrl+F',
           click: () => {
             focusMain();
@@ -99,10 +99,10 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
       ],
     },
     {
-      label: 'View',
+      label: 'Hiển thị',
       submenu: [
         {
-          label: 'Quick Switcher...',
+          label: 'Chuyển nhanh ứng dụng...',
           accelerator: 'CmdOrCtrl+K',
           click: () => {
             focusMain();
@@ -110,7 +110,7 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         {
-          label: 'Toggle 2-Pane Split View',
+          label: 'Bật/tắt chia đôi khung chat',
           accelerator: 'CmdOrCtrl+\\',
           click: () => {
             focusMain();
@@ -119,7 +119,32 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
         },
         { type: 'separator' },
         {
-          label: 'Reload Active Chat',
+          label: 'Phóng to',
+          accelerator: 'CmdOrCtrl+=',
+          click: () => {
+            focusMain();
+            options.emitCommand('zoom-in');
+          },
+        },
+        {
+          label: 'Thu nhỏ',
+          accelerator: 'CmdOrCtrl+-',
+          click: () => {
+            focusMain();
+            options.emitCommand('zoom-out');
+          },
+        },
+        {
+          label: 'Kích thước gốc (100%)',
+          accelerator: 'CmdOrCtrl+0',
+          click: () => {
+            focusMain();
+            options.emitCommand('zoom-reset');
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Tải lại ứng dụng đang mở',
           accelerator: 'CmdOrCtrl+R',
           click: () => {
             focusMain();
@@ -127,29 +152,29 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         {
-          label: 'Repair Active Chat Cache & Service Workers',
+          label: 'Sửa lỗi bộ nhớ đệm ứng dụng',
           click: () => {
             focusMain();
             options.onRepairActiveServiceCache().catch(() => {});
           },
         },
         {
-          label: 'Reset Active Chat Session (Sign Out)',
+          label: 'Đặt lại phiên đăng nhập (Đăng xuất)',
           click: () => {
             focusMain();
             options.emitCommand('reset-active-session');
           },
         },
         { type: 'separator' },
-        { role: 'togglefullscreen' },
+        { role: 'togglefullscreen', label: 'Toàn màn hình' },
       ],
     },
     {
-      label: 'Window',
+      label: 'Cửa sổ',
       submenu: [
-        { role: 'minimize' },
+        { role: 'minimize', label: 'Thu nhỏ xuống thanh tác vụ' },
         {
-          label: 'Toggle Global Do Not Disturb',
+          label: 'Không làm phiền',
           accelerator: 'CmdOrCtrl+Shift+M',
           click: () => {
             focusMain();
@@ -157,7 +182,7 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         {
-          label: 'Notification History',
+          label: 'Lịch sử thông báo',
           accelerator: 'CmdOrCtrl+Shift+N',
           click: () => {
             focusMain();
@@ -165,7 +190,7 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         {
-          label: 'Quick Snippets',
+          label: 'Mẫu câu trả lời nhanh',
           accelerator: 'CmdOrCtrl+Shift+P',
           click: () => {
             focusMain();
@@ -173,14 +198,14 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         { type: 'separator' },
-        { role: 'close' },
+        { role: 'close', label: 'Đóng cửa sổ' },
       ],
     },
     {
-      label: 'Help',
+      label: 'Trợ giúp',
       submenu: [
         {
-          label: 'Keyboard Shortcuts & Quick Guide',
+          label: 'Phím tắt & Hướng dẫn nhanh',
           accelerator: 'F1',
           click: () => {
             focusMain();
@@ -188,14 +213,14 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         {
-          label: 'Pair Android Device (LAN QR Sync)...',
+          label: 'Ghép nối thiết bị Android (Đồng bộ QR LAN)...',
           click: () => {
             focusMain();
             options.emitCommand('toggle-shelf');
           },
         },
         {
-          label: 'Repair WhatsApp / Active Service Cache',
+          label: 'Sửa lỗi WhatsApp / Bộ nhớ đệm ứng dụng',
           click: () => {
             focusMain();
             options.onRepairActiveServiceCache().catch(() => {});
@@ -203,19 +228,19 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
         },
         { type: 'separator' },
         {
-          label: 'OneChatApp Documentation (GitHub)',
+          label: 'Tài liệu OneChatApp (GitHub)',
           click: () => {
             shell.openExternal(REPO_URL).catch(() => {});
           },
         },
         {
-          label: 'Report an Issue...',
+          label: 'Báo lỗi / Góp ý...',
           click: () => {
             shell.openExternal(ISSUES_URL).catch(() => {});
           },
         },
         {
-          label: 'Check for Updates...',
+          label: 'Kiểm tra cập nhật...',
           click: () => {
             focusMain();
             options.onCheckForUpdates?.().catch(() => {});
@@ -223,7 +248,7 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
         },
         { type: 'separator' },
         {
-          label: `About OneChatApp v${app.getVersion() || '1.0.0'}`,
+          label: `Giới thiệu OneChatApp v${app.getVersion() || '1.0.0'}`,
           click: () => {
             focusMain();
             options.emitCommand('open-help');

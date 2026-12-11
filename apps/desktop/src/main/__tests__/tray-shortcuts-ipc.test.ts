@@ -141,7 +141,7 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     const [tray] = createdTrays;
 
     trayMgr.updateUnreadCount(5);
-    expect(tray.setToolTip).toHaveBeenLastCalledWith('OneChatApp (5 unread)');
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('OneChatApp (5 tin chưa đọc)');
     expect(tray.setImage).toHaveBeenCalled();
 
     trayMgr.updateUnreadCount(0);
@@ -152,9 +152,9 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     expect(mainWindow.show).toHaveBeenCalled();
     expect(mainWindow.focus).toHaveBeenCalled();
 
-    lastTrayMenuTemplate.find((m) => m.label === 'Toggle Do Not Disturb')?.click?.();
-    lastTrayMenuTemplate.find((m) => m.label === 'Lock App')?.click?.();
-    lastTrayMenuTemplate.find((m) => m.label === 'Quit OneChatApp')?.click?.();
+    lastTrayMenuTemplate.find((m) => m.label === 'Không làm phiền')?.click?.();
+    lastTrayMenuTemplate.find((m) => m.label === 'Khóa OneChatApp')?.click?.();
+    lastTrayMenuTemplate.find((m) => m.label === 'Thoát OneChatApp')?.click?.();
     expect(onToggleDnd).toHaveBeenCalled();
     expect(onLockApp).toHaveBeenCalled();
     expect(onQuit).toHaveBeenCalled();
@@ -189,6 +189,24 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       'toggle-notifications',
     );
     expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'P' })).toBe('toggle-snippets');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'B' })).toBe(
+      'toggle-privacy-blur',
+    );
+    expect(mapInputToShortcutCommand({ ...base, key: '=' })).toBe('zoom-in');
+    expect(mapInputToShortcutCommand({ ...base, key: '+' })).toBe('zoom-in');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: '=' })).toBe('zoom-in');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: '+' })).toBe('zoom-in');
+    expect(mapInputToShortcutCommand({ ...base, key: '-' })).toBe('zoom-out');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: '-' })).toBeNull();
+    expect(mapInputToShortcutCommand({ ...base, key: '0' })).toBe('zoom-reset');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: '0' })).toBeNull();
+    expect(mapInputToShortcutCommand({ ...base, key: '1' })).toBe('switch-service-1');
+    expect(mapInputToShortcutCommand({ ...base, key: '5' })).toBe('switch-service-5');
+    expect(mapInputToShortcutCommand({ ...base, key: '9' })).toBe('switch-service-9');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: '1' })).toBeNull();
+    expect(mapInputToShortcutCommand({ ...base, control: false, key: 'F1' })).toBe('open-help');
+    expect(mapInputToShortcutCommand({ ...base, key: '/' })).toBe('open-help');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: '?' })).toBe('open-help');
     expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'Z' })).toBeNull();
     expect(mapInputToShortcutCommand({ ...base, key: 'z' })).toBeNull();
     expect(mapInputToShortcutCommand({ ...base, type: 'keyUp', key: 'k' })).toBeNull();
@@ -714,6 +732,9 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     const mockViewManager = {
       syncWithConfig: jest.fn(),
       getWebContents: jest.fn((id: string) => (id === 'svc-zalo-work' ? mockTargetWc : null)),
+      captureActivePreviews: jest.fn(() =>
+        Promise.resolve({ 'svc-zalo-work': 'data:image/png;base64,AA==' }),
+      ),
     } as unknown as ViewManager;
 
     const invoke = async (channel: string, ...args: unknown[]) => {
@@ -751,6 +772,12 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       ok: false,
       error: 'Connector registry is not initialized.',
     });
+    expect(
+      await invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'slack', { token: 'xoxb-123' }),
+    ).toMatchObject({ connectorId: 'slack', state: 'error' });
+    expect(
+      await invoke(IPC_CHANNELS.CONNECTORS_AUTH_STEP, 'telegram', { code: '12345' }),
+    ).toMatchObject({ connectorId: 'telegram', state: 'error' });
     cleanupFallback();
 
     // Wired Phase 3A deps
@@ -860,6 +887,79 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       state: 'disconnected',
     });
 
+    // Legacy registry without connect/submitAuthStep falls back for telegram and errors otherwise
+    expect(
+      await invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'telegram', { botToken: '123:abc' }),
+    ).toMatchObject({ connectorId: 'telegram', state: 'connected' });
+    expect(
+      await invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'slack', { token: 'xoxb-123' }),
+    ).toMatchObject({ connectorId: 'slack', state: 'error' });
+    expect(
+      await invoke(IPC_CHANNELS.CONNECTORS_AUTH_STEP, 'telegram', { code: '12345' }),
+    ).toMatchObject({ connectorId: 'telegram', state: 'error' });
+    expect(await invoke(IPC_CHANNELS.VIEWS_CAPTURE_PREVIEW)).toEqual({
+      'svc-zalo-work': 'data:image/png;base64,AA==',
+    });
+
     cleanupWired();
+
+    // Registry with full Wave 2 connect + submitAuthStep support
+    const fullConnectorRegistry = {
+      ...mockConnectorRegistry,
+      connect: jest.fn(async (connectorId: string) => ({
+        connectorId: connectorId as 'slack',
+        state: 'connected' as const,
+        accountLabel: 'Connected',
+        username: null,
+        linkedServiceId: null,
+        lastSyncAt: '2026-12-11T00:00:00.000Z',
+        error: null,
+      })),
+      submitAuthStep: jest.fn(async (connectorId: string) => ({
+        connectorId: connectorId as 'telegram',
+        state: 'connected' as const,
+        accountLabel: 'Telegram User',
+        username: '@user',
+        linkedServiceId: null,
+        lastSyncAt: '2026-12-11T00:00:00.000Z',
+        error: null,
+        authStep: 'none' as const,
+      })),
+    };
+    const cleanupFull = registerIpcHandlers({
+      mainWindow: mockMainWindow,
+      configStore,
+      viewManager: mockViewManager,
+      clipboardBridge,
+      notificationManager,
+      lockController: { isLocked: () => false, setLocked: jest.fn() },
+      getDownloads: () => [],
+      connectorRegistry: fullConnectorRegistry,
+    });
+
+    await invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'slack', { token: 'xoxb-123' });
+    await invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'discord', { botToken: 'bot-tok' });
+    await invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'microsoft-graph', { clientId: 'ms-client' });
+    await invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'google', { clientId: 'goog-client' });
+    await invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'telegram', {
+      mode: 'mtproto',
+      phoneNumber: '+84901234567',
+    });
+    expect(fullConnectorRegistry.connect).toHaveBeenCalledTimes(5);
+    await expect(invoke(IPC_CHANNELS.CONNECTORS_CONNECT, 'slack', {})).rejects.toThrow();
+
+    const authRes = await invoke(IPC_CHANNELS.CONNECTORS_AUTH_STEP, 'telegram', {
+      code: '99999',
+    });
+    expect(authRes).toMatchObject({
+      connectorId: 'telegram',
+      state: 'connected',
+      authStep: 'none',
+    });
+    expect(fullConnectorRegistry.submitAuthStep).toHaveBeenCalledWith('telegram', {
+      code: '99999',
+    });
+
+    cleanupFull();
   });
 });

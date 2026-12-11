@@ -4,6 +4,7 @@ import { IPC_CHANNELS } from '@onechat/shared/channels';
 import type {
   AppConfig,
   BadgeMap,
+  ConnectorAuthStepInput,
   DownloadRecord,
   FindInPageOptions,
   HibernationMap,
@@ -100,6 +101,7 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
         ipc.invoke(IPC_CHANNELS.VIEWS_STOP_FIND_IN_PAGE, serviceId),
       insertText: (serviceId: string, text: string) =>
         ipc.invoke(IPC_CHANNELS.VIEWS_INSERT_TEXT, serviceId, text),
+      capturePreviews: () => ipc.invoke(IPC_CHANNELS.VIEWS_CAPTURE_PREVIEW),
     },
     shelf: {
       list: () => ipc.invoke(IPC_CHANNELS.SHELF_LIST),
@@ -134,6 +136,10 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
       getStatuses: () => ipc.invoke(IPC_CHANNELS.CONNECTORS_STATUS),
       connectTelegram: (input: TelegramConnectorConfigInput) =>
         ipc.invoke(IPC_CHANNELS.CONNECTORS_CONNECT_TELEGRAM, input),
+      connect: (connectorId: NativeConnectorId, input: unknown) =>
+        ipc.invoke(IPC_CHANNELS.CONNECTORS_CONNECT, connectorId, input),
+      submitAuthStep: (connectorId: NativeConnectorId, input: ConnectorAuthStepInput) =>
+        ipc.invoke(IPC_CHANNELS.CONNECTORS_AUTH_STEP, connectorId, input),
       disconnect: (connectorId: NativeConnectorId) =>
         ipc.invoke(IPC_CHANNELS.CONNECTORS_DISCONNECT, connectorId),
       listThreads: (connectorId?: NativeConnectorId) =>

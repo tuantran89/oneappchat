@@ -6,6 +6,7 @@ import vm from 'vm';
 import type { BrowserWindow } from 'electron';
 import { DesktopLoginQrSnapshotSchema, createDefaultConfig } from '@onechat/shared';
 import { ClipboardBridge } from '../clipboard-bridge';
+import { buildCompactPaneAdaptationScript, shouldUseCompactPane } from '../compact-css';
 import {
   SPLIT_DIVIDER_PX,
   ViewManager,
@@ -678,6 +679,26 @@ describe('view-manager module', () => {
       width: 602,
       height: 604,
     });
+
+    const twoTopOneBottom = calculateTileBounds(vp, '2-top-1-bottom', 0.4, 0.5);
+    expect(twoTopOneBottom.primary).toEqual({
+      x: 10,
+      y: 20,
+      width: 402,
+      height: 300,
+    });
+    expect(twoTopOneBottom.secondary).toEqual({
+      x: 10 + 402 + SPLIT_DIVIDER_PX,
+      y: 20,
+      width: 602,
+      height: 300,
+    });
+    expect(twoTopOneBottom.tertiary).toEqual({
+      x: 10,
+      y: 20 + 300 + SPLIT_DIVIDER_PX,
+      width: 1008,
+      height: 300,
+    });
   });
 
   it('supports 3-pane tiling, shared partition lifecycle, proxy sync, and internal URL routing', () => {
@@ -807,6 +828,166 @@ describe('view-manager module', () => {
     config.services = config.services.filter((s) => s.id !== 'svc-zalo-work');
     vmgr.syncWithConfig(config);
     expect(mockSessionClearStorage).toHaveBeenCalledTimes(1);
+
+    vmgr.destroyAll();
+  });
+
+  it('evaluates <700px compact panes, injects/clears responsive CSS, and supports 2-top-1-bottom + previews', async () => {
+    expect(shouldUseCompactPane(699)).toBe(true);
+    expect(shouldUseCompactPane(700)).toBe(false);
+    expect(shouldUseCompactPane(0)).toBe(false);
+    expect(shouldUseCompactPane(1200, 'compact')).toBe(true);
+    expect(shouldUseCompactPane(400, 'desktop')).toBe(false);
+
+    // Verify compact script behavior in a lightweight VM DOM
+    const attrs = new Map<string, string>();
+    const elementsById = new Map<string, Record<string, unknown>>();
+    const docListeners = new Map<string, (ev: unknown) => void>();
+    const makeNode = () => ({
+      id: '',
+      type: '',
+      textContent: '',
+      parentNode: {
+        removeChild: (child: { id?: string }) => {
+          if (child.id) {
+            elementsById.delete(child.id);
+          }
+        },
+      },
+      listeners: new Map<string, (ev: unknown) => void>(),
+      appendChild: (child: { id?: string }) => {
+        if (child.id) {
+          elementsById.set(child.id, child);
+        }
+      },
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        this.listeners.set(type, fn);
+      },
+    });
+    const fakeDocument = {
+      documentElement: {
+        setAttribute: (k: string, v: string) => attrs.set(k, v),
+        getAttribute: (k: string) => attrs.get(k) ?? null,
+        removeAttribute: (k: string) => attrs.delete(k),
+        appendChild: (child: { id?: string }) => {
+          if (child.id) {
+            elementsById.set(child.id, child);
+          }
+        },
+      },
+      head: makeNode(),
+      body: makeNode(),
+      createElement: () => makeNode(),
+      getElementById: (id: string) => elementsById.get(id) ?? null,
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        docListeners.set(type, fn);
+      },
+    };
+    const sandbox: Record<string, unknown> = {
+      document: fakeDocument,
+      window: {},
+    };
+
+    vm.runInNewContext(buildCompactPaneAdaptationScript('zalo', true), sandbox);
+    expect(attrs.get('data-onechat-compact-active')).toBe('true');
+    expect(attrs.get('data-onechat-compact-view')).toBe('list');
+    const styleNode = elementsById.get('__onechat_compact_css');
+    expect(String(styleNode?.textContent)).toContain('min-width: 0 !important');
+
+    // Clicking a conversation item switches to chat view and mounts #__onechat_back_to_list
+    const clickListener = docListeners.get('click');
+    clickListener?.({
+      target: {
+        closest: (selector: string) => (selector.includes('.conv-item') ? {} : null),
+      },
+    });
+    expect(attrs.get('data-onechat-compact-view')).toBe('chat');
+    const backBtn = elementsById.get('__onechat_back_to_list') as
+      { textContent: string; listeners: Map<string, (ev: unknown) => void> } | undefined;
+    expect(backBtn?.textContent).toBe('← Danh sách');
+
+    // Clicking the back pill returns to list view and removes the pill
+    backBtn?.listeners.get('click')?.({ stopPropagation: jest.fn() });
+    expect(attrs.get('data-onechat-compact-view')).toBe('list');
+    expect(elementsById.has('__onechat_back_to_list')).toBe(false);
+
+    // Non-multi-column recipe clears view attribute; disabling removes style & attributes cleanly
+    vm.runInNewContext(buildCompactPaneAdaptationScript('gmail', true), sandbox);
+    expect(attrs.has('data-onechat-compact-view')).toBe(false);
+    vm.runInNewContext(buildCompactPaneAdaptationScript('zalo', false), sandbox);
+    expect(elementsById.has('__onechat_compact_css')).toBe(false);
+    expect(attrs.has('data-onechat-compact-active')).toBe(false);
+
+    // ViewManager 2-top-1-bottom layout + compact CSS injection + captureActivePreviews
+    const config = createDefaultConfig();
+    config.workspaces[0].tileLayout = '2-top-1-bottom';
+    config.workspaces[0].splitRatio = 0.5;
+    config.workspaces[0].secondarySplitRatio = 0.5;
+
+    const contentView = {
+      addChildView: jest.fn(),
+      removeChildView: jest.fn(),
+    };
+    const mainWindow = {
+      isDestroyed: () => false,
+      contentView,
+    } as unknown as BrowserWindow;
+
+    const vmgr = new ViewManager({
+      mainWindow,
+      servicePreloadPath: '/preload/service.js',
+      getConfig: () => config,
+      clipboardBridge: new ClipboardBridge(tmpDir),
+      downloadsDir: tmpDir,
+    });
+
+    vmgr.setBounds({ x: 0, y: 0, width: 1004, height: 604 });
+    vmgr.activate('svc-zalo-work', 'svc-telegram-work', 'svc-teams-work');
+
+    const [zaloView, tgView, teamsView] = createdViews;
+    expect(zaloView.bounds).toEqual({ x: 0, y: 0, width: 500, height: 300 });
+    expect(tgView.bounds).toEqual({ x: 504, y: 0, width: 500, height: 300 });
+    expect(teamsView.bounds).toEqual({ x: 0, y: 304, width: 1004, height: 300 });
+
+    // Top panes (500px < 700px) get compact CSS enabled; bottom pane (1004px >= 700px) gets cleared
+    expect(zaloView.webContents.executeJavaScript).toHaveBeenCalledWith(
+      expect.stringContaining('__onechat_compact_css'),
+    );
+    expect(zaloView.webContents.executeJavaScript).toHaveBeenCalledWith(
+      expect.stringContaining('← Danh sách'),
+    );
+    const teamsFirstScript = String(
+      teamsView.webContents.executeJavaScript.mock.calls[0]?.[0] ?? '',
+    );
+    expect(teamsFirstScript).not.toContain('← Danh sách');
+
+    // dom-ready re-applies compact adaptation
+    zaloView.webContents.executeJavaScript.mockClear();
+    zaloView.webContents.emit('dom-ready');
+    expect(zaloView.webContents.executeJavaScript).toHaveBeenCalledWith(
+      expect.stringContaining('← Danh sách'),
+    );
+
+    // syncWithConfig with desktopPaneMode='desktop' disables compact mode without reload
+    zaloView.webContents.executeJavaScript.mockClear();
+    config.services[0].desktopPaneMode = 'desktop';
+    vmgr.syncWithConfig(config);
+    expect(zaloView.webContents.reload).not.toHaveBeenCalled();
+    expect(zaloView.webContents.executeJavaScript).toHaveBeenCalledWith(
+      expect.stringContaining("removeAttribute('data-onechat-compact-active')"),
+    );
+
+    // captureActivePreviews returns base64 PNGs for visible non-sleeping active views
+    tgView.webContents.capturePage.mockRejectedValueOnce(new Error('capture failed'));
+    vmgr.hibernate('svc-teams-work');
+    const previews = await vmgr.captureActivePreviews();
+    expect(previews['svc-zalo-work']).toMatch(/^data:image\/png;base64,/);
+    expect(previews['svc-telegram-work']).toBeUndefined();
+    expect(previews['svc-teams-work']).toBeUndefined();
+
+    // Locked/forceHidden returns empty preview map
+    vmgr.setForceHidden(true);
+    expect(await vmgr.captureActivePreviews()).toEqual({});
 
     vmgr.destroyAll();
   });
