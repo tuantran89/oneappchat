@@ -40,6 +40,11 @@ on:
 permissions:
   contents: read
 
+# This repository uses Git SHA-256. checkout@v4 runs `git init` as SHA-1 and then
+# fails with "couldn't find remote ref <64-char sha>".
+env:
+  GIT_DEFAULT_HASH: sha256
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -59,7 +64,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Resolve and validate release versions
         id: meta
@@ -165,7 +170,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -197,7 +202,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -282,7 +287,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -415,7 +420,7 @@ jobs:
 
     steps:
       - name: Checkout repository with full history for release notes
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
