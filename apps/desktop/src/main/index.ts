@@ -11,8 +11,7 @@ import { buildApplicationMenu } from './app-menu';
 import { ClipboardBridge } from './clipboard-bridge';
 import { ConfigStore } from './config-store';
 import { CredentialVault } from './connectors/credential-vault';
-import { ConnectorRegistry } from './connectors/registry';
-import { TelegramNativeConnector } from './connectors/telegram-connector';
+import { ConnectorRegistry, createDefaultConnectorRegistry } from './connectors/registry';
 import { GlobalCaptureManager } from './global-capture';
 import { HibernationManager } from './hibernation';
 import { registerIpcHandlers } from './ipc/register';
@@ -178,10 +177,28 @@ function createMainWindow(): void {
   searchStore.syncNotifications(notificationManager.list());
 
   const credentialVault = new CredentialVault(userDataDir);
-  const connectorRegistry = new ConnectorRegistry(searchStore);
-  const telegramConnector = new TelegramNativeConnector({
+  const connectorLabels: Record<string, string> = {
+    telegram: 'Telegram',
+    slack: 'Slack',
+    discord: 'Discord',
+    'microsoft-graph': 'Microsoft 365',
+    google: 'Google',
+  };
+  const connectorRecipeMatch: Record<string, readonly string[]> = {
+    telegram: ['telegram'],
+    slack: ['slack'],
+    discord: ['discord'],
+    'microsoft-graph': ['teams', 'outlook'],
+    google: ['gmail'],
+  };
+  const connectorRegistry = createDefaultConnectorRegistry({
     vault: credentialVault,
     searchStore,
+    openExternalUrl: async (targetUrl: string) => {
+      if (isSafeHttpUrl(targetUrl)) {
+        await shell.openExternal(targetUrl);
+      }
+    },
     callbacks: {
       onStatusChanged: (status) => {
         sendToRenderer(IPC_CHANNELS.EVENT_CONNECTOR_STATUS, status);
@@ -192,8 +209,11 @@ function createMainWindow(): void {
           return;
         }
         const cfg = configStore.get();
+        const candidateRecipes = connectorRecipeMatch[message.connectorId] ?? [];
         const targetServiceId =
-          linkedServiceId ?? cfg.services.find((svc) => svc.recipeId === 'telegram')?.id ?? null;
+          linkedServiceId ??
+          cfg.services.find((svc) => candidateRecipes.includes(svc.recipeId))?.id ??
+          null;
         if (targetServiceId) {
           notificationManager.recordNotification(
             {
@@ -204,8 +224,9 @@ function createMainWindow(): void {
             cfg,
           );
         } else if (!cfg.settings.globalDnd && Notification.isSupported()) {
+          const providerLabel = connectorLabels[message.connectorId] ?? message.connectorId;
           const toast = new Notification({
-            title: `Telegram — ${message.chatTitle}`,
+            title: `${providerLabel} — ${message.chatTitle}`,
             body: `${message.senderName}: ${message.text}`,
           });
           toast.on('click', () => {
@@ -216,7 +237,6 @@ function createMainWindow(): void {
       },
     },
   });
-  connectorRegistry.register(telegramConnector);
   activeConnectorRegistry = connectorRegistry;
   connectorRegistry.reconnectAllFromVault().catch(() => {});
 
