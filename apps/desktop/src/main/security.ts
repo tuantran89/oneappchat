@@ -1,20 +1,94 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { DownloadItem, Session, WebContents, shell } from 'electron';
-import { COMMON_SSO_AUTH_HOSTS, DownloadRecord, isSafeHttpUrl } from '@onechat/shared';
+import { BrowserWindow, DownloadItem, Session, WebContents, dialog, shell } from 'electron';
+import {
+  COMMON_SSO_AUTH_HOSTS,
+  DownloadRecord,
+  SensitivePermissionType,
+  isSafeHttpUrl,
+} from '@onechat/shared';
+import {
+  PermissionStore,
+  SENSITIVE_PERMISSIONS,
+  isSensitivePermission,
+  normalizePermissionOrigin,
+} from './permission-store';
 
-/** Explicit allowlist of Chromium permissions permitted for HTTPS service origins. */
-export const ALLOWED_SERVICE_PERMISSIONS: ReadonlySet<string> = new Set([
-  'media',
+/** Baseline non-sensitive Chromium permissions auto-allowed for HTTPS service origins. */
+export const BASELINE_SERVICE_PERMISSIONS: ReadonlySet<string> = new Set([
   'notifications',
   'fullscreen',
-  'clipboard-read',
   'clipboard-sanitized-write',
   'mediaKeySystem',
   'storage-access',
   'top-level-storage-access',
 ]);
+
+/** Full allowlist of Chromium permissions recognized for HTTPS origins (baseline + gated). */
+export const ALLOWED_SERVICE_PERMISSIONS: ReadonlySet<string> = new Set([
+  ...Array.from(BASELINE_SERVICE_PERMISSIONS),
+  ...Array.from(SENSITIVE_PERMISSIONS),
+]);
+
+/** User decision returned from a sensitive permission confirmation prompt. */
+export type PermissionPromptChoice = 'allow-remember' | 'allow-once' | 'deny-remember';
+
+/** Context passed to the interactive sensitive permission prompt handler. */
+export interface PermissionPromptRequest {
+  origin: string;
+  permission: SensitivePermissionType;
+  serviceName: string;
+}
+
+/** Injectable handler prompting the user when a sensitive permission has no saved decision. */
+export type PermissionPromptHandler = (
+  info: PermissionPromptRequest,
+) => Promise<PermissionPromptChoice>;
+
+const PERMISSION_LABELS: Record<SensitivePermissionType, string> = {
+  media: 'Camera & Microphone',
+  'clipboard-read': 'Clipboard Read Access',
+  'display-capture': 'Screen Sharing / Display Capture',
+};
+
+/**
+ * Builds the default Electron `dialog.showMessageBox` prompt for sensitive permissions.
+ *
+ * @param getParentWindow - Optional callback returning the parent BrowserWindow.
+ * @returns Async PermissionPromptHandler resolving to the user's choice.
+ */
+export function createDefaultPermissionPrompt(
+  getParentWindow?: () => BrowserWindow | null,
+): PermissionPromptHandler {
+  return async (info: PermissionPromptRequest): Promise<PermissionPromptChoice> => {
+    const parent = getParentWindow?.();
+    const label = PERMISSION_LABELS[info.permission] ?? info.permission;
+    const messageOptions = {
+      type: 'question' as const,
+      title: 'Permission Request',
+      message: `${info.serviceName} (${info.origin}) is requesting ${label}.`,
+      detail: 'Choose whether to allow or deny this permission for this site.',
+      buttons: ['Allow & Remember', 'Allow Once', 'Deny & Remember'],
+      defaultId: 2,
+      cancelId: 2,
+      noLink: true,
+    };
+
+    const result =
+      parent && !parent.isDestroyed()
+        ? await dialog.showMessageBox(parent, messageOptions)
+        : await dialog.showMessageBox(messageOptions);
+
+    if (result.response === 0) {
+      return 'allow-remember';
+    }
+    if (result.response === 1) {
+      return 'allow-once';
+    }
+    return 'deny-remember';
+  };
+}
 
 /** Options for configuring an isolated service Electron Session. */
 export interface SessionSecurityOptions {
@@ -25,6 +99,8 @@ export interface SessionSecurityOptions {
   getAutoSubfolderDownloads: () => boolean;
   onDownloadUpdated?: (record: DownloadRecord) => void;
   onDownloadCompleted?: (record: DownloadRecord, serviceName: string) => void;
+  permissionStore?: PermissionStore;
+  promptPermission?: PermissionPromptHandler;
 }
 
 /** Options for attaching navigation and popup guards to a service WebContents. */
@@ -33,6 +109,7 @@ export interface WebContentsGuardOptions {
   allowedAuthHosts: string[];
   partition: string;
   stripElectronFromUA?: boolean;
+  onRouteExternalUrl?: (url: string) => boolean;
 }
 
 /**
@@ -296,6 +373,8 @@ export function configureSessionSecurity(sess: Session, options: SessionSecurity
     }
   }
 
+  const pendingPrompts = new Map<string, Promise<boolean>>();
+
   sess.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const extraDetails = details as
       { requestingUrl?: string; embeddingOrigin?: string; securityOrigin?: string } | undefined;
@@ -304,8 +383,65 @@ export function configureSessionSecurity(sess: Session, options: SessionSecurity
       extraDetails?.securityOrigin ||
       extraDetails?.embeddingOrigin ||
       webContents?.getURL();
-    const allowed = ALLOWED_SERVICE_PERMISSIONS.has(permission) && isHttpsOrigin(candidateOrigin);
-    callback(allowed);
+    const origin = normalizePermissionOrigin(candidateOrigin);
+    if (!origin) {
+      callback(false);
+      return;
+    }
+
+    if (BASELINE_SERVICE_PERMISSIONS.has(permission)) {
+      callback(true);
+      return;
+    }
+
+    if (!isSensitivePermission(permission)) {
+      callback(false);
+      return;
+    }
+
+    const savedDecision = options.permissionStore?.getDecision(origin, permission);
+    if (savedDecision === 'allow') {
+      callback(true);
+      return;
+    }
+    if (savedDecision === 'deny') {
+      callback(false);
+      return;
+    }
+
+    if (!options.promptPermission) {
+      callback(false);
+      return;
+    }
+
+    const promptKey = `${origin}|${permission}`;
+    let promptPromise = pendingPrompts.get(promptKey);
+    if (!promptPromise) {
+      promptPromise = options
+        .promptPermission({
+          origin,
+          permission,
+          serviceName: options.serviceName,
+        })
+        .then((choice) => {
+          if (choice === 'allow-remember') {
+            options.permissionStore?.setDecision(origin, permission, 'allow');
+            return true;
+          }
+          if (choice === 'allow-once') {
+            return true;
+          }
+          options.permissionStore?.setDecision(origin, permission, 'deny');
+          return false;
+        })
+        .catch(() => false)
+        .finally(() => {
+          pendingPrompts.delete(promptKey);
+        });
+      pendingPrompts.set(promptKey, promptPromise);
+    }
+
+    promptPromise.then((allowed) => callback(allowed)).catch(() => callback(false));
   });
 
   if (typeof sess.setPermissionCheckHandler === 'function') {
@@ -317,7 +453,17 @@ export function configureSessionSecurity(sess: Session, options: SessionSecurity
         extraDetails?.securityOrigin ||
         extraDetails?.embeddingOrigin ||
         webContents?.getURL();
-      return ALLOWED_SERVICE_PERMISSIONS.has(permission) && isHttpsOrigin(candidateOrigin);
+      const origin = normalizePermissionOrigin(candidateOrigin);
+      if (!origin) {
+        return false;
+      }
+      if (BASELINE_SERVICE_PERMISSIONS.has(permission)) {
+        return true;
+      }
+      if (isSensitivePermission(permission)) {
+        return options.permissionStore?.getDecision(origin, permission) === 'allow';
+      }
+      return false;
     });
   }
 
@@ -402,6 +548,10 @@ export function attachWebContentsGuards(wc: WebContents, options: WebContentsGua
       };
     }
 
+    if (options.onRouteExternalUrl?.(url)) {
+      return { action: 'deny' };
+    }
+
     shell.openExternal(url).catch(() => {});
     return { action: 'deny' };
   });
@@ -416,9 +566,20 @@ export function attachWebContentsGuards(wc: WebContents, options: WebContentsGua
 
   // Allow safe HTTP/HTTPS top-level redirects (including corporate SAML/ADFS/Entra ID SSO
   // redirect chains) inside the isolated service partition while blocking custom/unsafe schemes
-  // such as `msteams://`, `javascript:`, or `file://`.
+  // such as `msteams://`, `javascript:`, or `file://`. Cross-service links matching another
+  // configured OneChat service are internally routed instead of navigating the source view.
   wc.on('will-navigate', (event, url) => {
     if (!isSafeHttpUrl(url)) {
+      event.preventDefault();
+      return;
+    }
+
+    if (
+      options.onRouteExternalUrl &&
+      !isAllowedInternalNavigation(url, options.serviceUrl, options.allowedAuthHosts) &&
+      !isLikelyOAuthPopupUrl(url) &&
+      options.onRouteExternalUrl(url)
+    ) {
       event.preventDefault();
     }
   });

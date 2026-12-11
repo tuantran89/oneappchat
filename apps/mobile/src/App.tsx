@@ -13,6 +13,7 @@ import {
 } from './components/MobileOverlays';
 import { MobileShelfSheet } from './components/MobileShelfSheet';
 import { MobileViewportStage } from './components/MobileViewportStage';
+import { PhoneLinkSheet } from './components/PhoneLinkSheet';
 import { isNativeMobilePlatform } from './lib/mobileBridge';
 import { useMobileStore } from './stores/useMobileStore';
 
@@ -100,6 +101,7 @@ export function App(): React.ReactElement {
       {/* Bottom Sheets & Modals */}
       {activeSheet === 'shelf' && <MobileShelfSheet />}
       {activeSheet === 'lansync' && <MobileLanSyncSheet />}
+      {activeSheet === 'phonelink' && <PhoneLinkSheet />}
       {activeSheet === 'catalog' && <MobileCatalogModal />}
       {activeSheet === 'workspaces' && <WorkspaceSheet />}
       {activeSheet === 'snippets' && <SnippetsSheet />}

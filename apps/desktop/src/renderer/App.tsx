@@ -7,10 +7,13 @@ import { DownloadStatusBar } from './components/DownloadStatusBar';
 import { SharedShelfDrawer } from './components/SharedShelfDrawer';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { SnippetsDrawer } from './components/SnippetsDrawer';
+import { UnifiedInboxDrawer } from './components/UnifiedInboxDrawer';
 import { QuickSwitcher } from './components/QuickSwitcher';
 import { ServiceCatalogModal } from './components/ServiceCatalogModal';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
+import { PhoneLinkModal } from './components/PhoneLinkModal';
+import { BroadcastMediaModal } from './components/BroadcastMediaModal';
 import { AppLockScreen, PrivacyBlurCover } from './components/PrivacyOverlays';
 import { useAppStore } from './stores/useAppStore';
 
@@ -167,6 +170,7 @@ export function App(): React.ReactElement {
             {activeDrawer === 'shelf' && <SharedShelfDrawer />}
             {activeDrawer === 'notifications' && <NotificationDrawer />}
             {activeDrawer === 'snippets' && <SnippetsDrawer />}
+            {activeDrawer === 'nativeInbox' && <UnifiedInboxDrawer />}
           </div>
 
           <DownloadStatusBar />
@@ -191,6 +195,8 @@ export function App(): React.ReactElement {
       {activeModal === 'serviceCatalog' && <ServiceCatalogModal />}
       {activeModal === 'settings' && <SettingsModal />}
       {activeModal === 'help' && <HelpModal />}
+      {activeModal === 'phoneLink' && <PhoneLinkModal />}
+      {activeModal === 'broadcastMedia' && <BroadcastMediaModal />}
       {isPrivacyBlurred && !isLocked && <PrivacyBlurCover />}
       {isLocked && <AppLockScreen />}
     </div>

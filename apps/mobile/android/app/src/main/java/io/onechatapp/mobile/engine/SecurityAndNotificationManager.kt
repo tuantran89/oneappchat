@@ -97,6 +97,36 @@ class SecurityAndNotificationManager(private val context: Context) {
             sanitizeConfigForClient(cloneJson(copy))
         }
 
+    fun updateServiceUrlInConfig(serviceId: String, newUrl: String): JSONObject =
+        synchronized(configLock) {
+            val copy = cloneJson(cachedConfig)
+            val trimmed = newUrl.trim()
+            if (ServiceWebViewPool.isSafeHttpUrl(trimmed)) {
+                val services = copy.optJSONArray("services") ?: JSONArray()
+                for (i in 0 until services.length()) {
+                    val svc = services.optJSONObject(i) ?: continue
+                    if (svc.optString("id") == serviceId) {
+                        svc.put("url", trimmed)
+                    }
+                }
+                persistJsonAtomically(configFile, copy)
+                cachedConfig = copy
+            }
+            sanitizeConfigForClient(cloneJson(copy))
+        }
+
+    fun getServiceName(serviceId: String): String = synchronized(configLock) {
+        val services = cachedConfig.optJSONArray("services") ?: return@synchronized "Account"
+        for (i in 0 until services.length()) {
+            val svc = services.optJSONObject(i) ?: continue
+            if (svc.optString("id") == serviceId) {
+                val name = svc.optString("name", "").trim()
+                if (name.isNotEmpty()) return@synchronized name
+            }
+        }
+        "Account"
+    }
+
     fun exportBackupJson(): String = synchronized(configLock) {
         val safeConfig = sanitizeConfigForClient(cloneJson(cachedConfig))
         safeConfig.optJSONObject("settings")?.put("appLockEnabled", false)

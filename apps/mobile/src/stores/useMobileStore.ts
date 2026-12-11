@@ -2,16 +2,20 @@ import { create } from 'zustand';
 import {
   createDefaultConfig,
   getRecipe,
+  isAllowedNativeAuthDeepLink,
   LanPairingPayloadSchema,
+  resolveEffectiveRecipe,
   resolveMobileDisplayMode,
   type AppConfig,
   type AppSettings,
   type BadgeMap,
   type HibernationMap,
+  type InstalledNativeAppInfo,
   type LanPairingPayload,
   type LanRemoteShelfItem,
   type MobileDisplayMode,
   type NotificationRecord,
+  type PhoneLinkActionOutcome,
   type RecipeId,
   type ResolvedMobileDisplayMode,
   type ServiceInstance,
@@ -21,11 +25,17 @@ import {
   type ViewportBounds,
   type Workspace,
 } from '@onechat/shared';
-import { getMobileEngine, type MobileRuntimeInfo } from '../lib/mobileBridge';
+import {
+  getMobileEngine,
+  isNativeMobilePlatform,
+  type MobileRuntimeInfo,
+} from '../lib/mobileBridge';
 import {
   createMobileId,
   cycleMobileDisplayMode,
+  decodeQrDataUrl,
   getDisplayModeLabel,
+  hasQrDecoderOverride,
   parseLanPairingInput,
 } from '../lib/mobileUtils';
 
@@ -36,6 +46,7 @@ export type MobileSheetType =
   | 'none'
   | 'shelf'
   | 'lansync'
+  | 'phonelink'
   | 'snippets'
   | 'notifications'
   | 'catalog'
@@ -70,6 +81,19 @@ export interface LanSessionState {
 }
 
 /**
+ * Live login QR preview snapshot captured inside `PhoneLinkSheet` before leaving OneChatApp.
+ */
+export interface PhoneLinkQrPreview {
+  serviceId: string;
+  qrImageDataUrl: string | null;
+  decodedQr: string | null;
+  decodedValidDeepLink: boolean;
+  authenticated: boolean;
+  loading: boolean;
+  error: string | null;
+}
+
+/**
  * Root mobile Zustand state and action contract.
  */
 export interface MobileStoreState {
@@ -94,6 +118,12 @@ export interface MobileStoreState {
   lastPrimaryBounds: ViewportBounds | null;
   lastSecondaryBounds: ViewportBounds | null;
   lanSession: LanSessionState;
+  installedApps: InstalledNativeAppInfo[];
+  authenticatedMap: Record<string, boolean>;
+  phoneLinkPreview: PhoneLinkQrPreview | null;
+  phoneLinkBusy: boolean;
+  lastPhoneLinkOutcome: PhoneLinkActionOutcome | null;
+  lanRemoteServices: ServiceInstance[];
   toastMessage: string | null;
 
   init: () => Promise<Unsubscribe>;
@@ -148,9 +178,22 @@ export interface MobileStoreState {
   connectLanPairing: (rawOrPayload: string | LanPairingPayload) => Promise<boolean>;
   disconnectLan: () => void;
   refreshLanRemoteShelf: () => Promise<void>;
+  refreshLanRemoteServices: () => Promise<void>;
   syncConfigFromPc: () => Promise<boolean>;
   pullShelfItemFromPc: (remoteItemId: string) => Promise<boolean>;
   pushShelfItemToPc: (localItemId: string) => Promise<boolean>;
+
+  // Same-Phone & Desktop-to-Phone Native Account Linking
+  previewActiveServiceLoginQr: () => Promise<void>;
+  submitWhatsAppPairingPhone: (phoneNumber: string) => Promise<PhoneLinkActionOutcome | null>;
+  linkActiveServiceWithPhoneApp: (
+    strategy?: 'auto' | 'qr-gallery' | 'phone-code' | 'split-screen',
+  ) => Promise<PhoneLinkActionOutcome | null>;
+  switchActiveServiceLoginMethod: (method: 'phone' | 'qr' | 'teams-com') => Promise<void>;
+  openNativePhoneApp: (recipeId?: RecipeId, launchAdjacent?: boolean) => Promise<boolean>;
+  approveDesktopLoginFromPhone: (
+    remoteService: Pick<ServiceInstance, 'id' | 'recipeId' | 'name' | 'url'>,
+  ) => Promise<PhoneLinkActionOutcome | null>;
 
   // Quick Snippets
   addSnippet: (title: string, content: string) => Promise<void>;
@@ -292,6 +335,12 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     lastPrimaryBounds: null,
     lastSecondaryBounds: null,
     lanSession: { ...INITIAL_LAN_SESSION },
+    installedApps: [],
+    authenticatedMap: {},
+    phoneLinkPreview: null,
+    phoneLinkBusy: false,
+    lastPhoneLinkOutcome: null,
+    lanRemoteServices: [],
     toastMessage: null,
 
     showToast(message) {
@@ -300,13 +349,15 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
     async init() {
       const engine = getMobileEngine();
-      const [runtimeInfo, configRes, shelfRes, notifRes, lockStatus] = await Promise.all([
-        engine.getRuntimeInfo(),
-        engine.getConfig(),
-        engine.listShelf(),
-        engine.listNotifications(),
-        engine.getLockStatus(),
-      ]);
+      const [runtimeInfo, configRes, shelfRes, notifRes, lockStatus, installedRes] =
+        await Promise.all([
+          engine.getRuntimeInfo(),
+          engine.getConfig(),
+          engine.listShelf(),
+          engine.listNotifications(),
+          engine.getLockStatus(),
+          engine.detectInstalledApps().catch(() => ({ apps: [] as InstalledNativeAppInfo[] })),
+        ]);
 
       set({
         runtimeInfo,
@@ -317,6 +368,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         isLocked: lockStatus.locked,
         hasPin: lockStatus.hasPin,
         privacyShield: lockStatus.privacyShield,
+        installedApps: installedRes.apps ?? [],
         initialized: true,
       });
 
@@ -393,6 +445,44 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           const obj = payload as Record<string, unknown>;
           const raw = Number(obj.bottom ?? obj.bottomInset ?? obj.imeBottom ?? 0);
           set({ imeBottomInset: Number.isFinite(raw) && raw > 0 ? raw : 0 });
+        }),
+        engine.addListener('serviceAuthChanged', (payload) => {
+          if (!payload || typeof payload !== 'object') {
+            return;
+          }
+          const obj = payload as Record<string, unknown>;
+          if (typeof obj.serviceId !== 'string' || typeof obj.authenticated !== 'boolean') {
+            return;
+          }
+          const { serviceId, authenticated } = obj;
+          const state = get();
+          const activeWs = getActiveMobileWorkspace(state.config);
+          const shouldAutoCloseSheet =
+            authenticated &&
+            state.activeSheet === 'phonelink' &&
+            activeWs?.activeServiceId === serviceId;
+
+          set((prev) => ({
+            authenticatedMap: {
+              ...prev.authenticatedMap,
+              [serviceId]: authenticated,
+            },
+            phoneLinkPreview:
+              prev.phoneLinkPreview?.serviceId === serviceId
+                ? { ...prev.phoneLinkPreview, authenticated }
+                : prev.phoneLinkPreview,
+            ...(shouldAutoCloseSheet
+              ? {
+                  activeSheet: 'none' as MobileSheetType,
+                  editingServiceId: null,
+                  overflowMenuOpen: false,
+                  toastMessage: '✓ Account linked and active inside OneChatApp!',
+                }
+              : {}),
+          }));
+          if (shouldAutoCloseSheet) {
+            pushOverlayFlag().catch(() => {});
+          }
         }),
       ]);
 
@@ -727,7 +817,10 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
     async resetServiceSession(serviceId) {
       await getMobileEngine().resetServiceSession({ serviceId });
-      set({ toastMessage: 'Service session cleared' });
+      set((prev) => ({
+        authenticatedMap: { ...prev.authenticatedMap, [serviceId]: false },
+        toastMessage: 'Service session cleared',
+      }));
     },
 
     async toggleServiceHibernation(serviceId) {
@@ -915,7 +1008,14 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         return false;
       }
 
-      const shelfRes = await engine.lanListRemoteShelf({ pairing });
+      const [shelfRes, remoteCfgRes] = await Promise.all([
+        engine.lanListRemoteShelf({ pairing }),
+        engine.lanPullConfig({ pairing }).catch(() => ({ ok: false as const })),
+      ]);
+      const remoteServices =
+        remoteCfgRes.ok && 'config' in remoteCfgRes && remoteCfgRes.config
+          ? remoteCfgRes.config.services
+          : [];
       set({
         lanSession: {
           pairing,
@@ -927,6 +1027,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           remoteShelfItems: shelfRes.ok && shelfRes.items ? shelfRes.items : [],
           error: null,
         },
+        lanRemoteServices: remoteServices,
         toastMessage: `Connected to ${pingRes.deviceName ?? pairing.deviceName}`,
       });
       return true;
@@ -935,8 +1036,37 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     disconnectLan() {
       set({
         lanSession: { ...INITIAL_LAN_SESSION },
+        lanRemoteServices: [],
         toastMessage: 'Disconnected from PC LAN Sync',
       });
+    },
+
+    async refreshLanRemoteServices() {
+      const { pairing } = get().lanSession;
+      if (!pairing) {
+        return;
+      }
+      set((prev) => ({ lanSession: { ...prev.lanSession, busy: true, error: null } }));
+      const res = await getMobileEngine().lanPullConfig({ pairing });
+      if (!res.ok || !res.config) {
+        set((prev) => ({
+          lanSession: {
+            ...prev.lanSession,
+            busy: false,
+            error: res.error || 'Failed to load PC services.',
+          },
+        }));
+        return;
+      }
+      set((prev) => ({
+        lanRemoteServices: res.config?.services ?? [],
+        lanSession: {
+          ...prev.lanSession,
+          busy: false,
+          workspacesCount: res.config?.workspaces.length ?? prev.lanSession.workspacesCount,
+          error: null,
+        },
+      }));
     },
 
     async refreshLanRemoteShelf() {
@@ -986,6 +1116,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       }
       await persistConfig(res.config, true);
       set((prev) => ({
+        lanRemoteServices: res.config?.services ?? prev.lanRemoteServices,
         lanSession: {
           ...prev.lanSession,
           busy: false,
@@ -1057,6 +1188,528 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         toastMessage: 'Sent item to PC Shared Shelf',
       }));
       return true;
+    },
+
+    async previewActiveServiceLoginQr() {
+      const { config, authenticatedMap } = get();
+      const activeWs = getActiveMobileWorkspace(config);
+      const activeSvc = activeWs?.activeServiceId
+        ? config.services.find((svc) => svc.id === activeWs.activeServiceId)
+        : undefined;
+      if (!activeSvc) {
+        set({ phoneLinkPreview: null });
+        return;
+      }
+
+      set({
+        phoneLinkPreview: {
+          serviceId: activeSvc.id,
+          qrImageDataUrl: null,
+          decodedQr: null,
+          decodedValidDeepLink: false,
+          authenticated: Boolean(authenticatedMap[activeSvc.id]),
+          loading: true,
+          error: null,
+        },
+      });
+
+      try {
+        const engine = getMobileEngine();
+        const capture = await engine.captureServiceLoginQr({
+          serviceId: activeSvc.id,
+          modeHint: 'qr',
+        });
+
+        if (capture.authenticated) {
+          set((prev) => ({
+            authenticatedMap: { ...prev.authenticatedMap, [activeSvc.id]: true },
+            phoneLinkPreview: {
+              serviceId: activeSvc.id,
+              qrImageDataUrl: null,
+              decodedQr: null,
+              decodedValidDeepLink: false,
+              authenticated: true,
+              loading: false,
+              error: null,
+            },
+          }));
+          return;
+        }
+
+        const primaryQrUrl = capture.qrImageDataUrl ?? capture.fallbackQrImageDataUrl;
+        if (!capture.ok || !primaryQrUrl) {
+          set({
+            phoneLinkPreview: {
+              serviceId: activeSvc.id,
+              qrImageDataUrl: null,
+              decodedQr: null,
+              decodedValidDeepLink: false,
+              authenticated: false,
+              loading: false,
+              error: capture.error || 'Waiting for login QR code to load in WebView.',
+            },
+          });
+          return;
+        }
+
+        let decodedQr = capture.qrImageDataUrl
+          ? await decodeQrDataUrl(capture.qrImageDataUrl)
+          : null;
+        if (!decodedQr && capture.fallbackQrImageDataUrl) {
+          decodedQr = await decodeQrDataUrl(capture.fallbackQrImageDataUrl);
+        }
+        const decodedValidDeepLink = Boolean(decodedQr && isAllowedNativeAuthDeepLink(decodedQr));
+
+        set({
+          phoneLinkPreview: {
+            serviceId: activeSvc.id,
+            qrImageDataUrl: primaryQrUrl,
+            decodedQr,
+            decodedValidDeepLink,
+            authenticated: false,
+            loading: false,
+            error: null,
+          },
+        });
+      } catch {
+        set({
+          phoneLinkPreview: {
+            serviceId: activeSvc.id,
+            qrImageDataUrl: null,
+            decodedQr: null,
+            decodedValidDeepLink: false,
+            authenticated: false,
+            loading: false,
+            error: 'Could not capture login QR from WebView.',
+          },
+        });
+      }
+    },
+
+    async submitWhatsAppPairingPhone(phoneNumber) {
+      const { config } = get();
+      const activeWs = getActiveMobileWorkspace(config);
+      const activeSvc = activeWs?.activeServiceId
+        ? config.services.find((svc) => svc.id === activeWs.activeServiceId)
+        : undefined;
+      if (!activeSvc) {
+        set({ toastMessage: 'Select a chat service first.' });
+        return null;
+      }
+
+      const trimmed = phoneNumber.trim();
+      const digits = trimmed.replace(/\D/g, '');
+      if (digits.length < 7) {
+        const invalidOutcome: PhoneLinkActionOutcome = {
+          ok: false,
+          actionTaken: 'failed',
+          message: 'Enter a valid phone number with country code (e.g. +84 912 345 678).',
+        };
+        set({
+          lastPhoneLinkOutcome: invalidOutcome,
+          toastMessage: invalidOutcome.message,
+        });
+        return invalidOutcome;
+      }
+
+      set({ phoneLinkBusy: true });
+      try {
+        const engine = getMobileEngine();
+        const res = await engine.submitPhonePairingNumber({
+          serviceId: activeSvc.id,
+          phoneNumber: trimmed,
+        });
+
+        if (res.ok && res.pairingCode) {
+          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(res.pairingCode).catch(() => {});
+          }
+          const outcome: PhoneLinkActionOutcome = {
+            ok: true,
+            actionTaken: 'code-copied',
+            pairingCode: res.pairingCode,
+            message:
+              'Pairing code copied! Tap the WhatsApp notification or tap Open WhatsApp below to paste it.',
+          };
+          set({
+            lastPhoneLinkOutcome: outcome,
+            toastMessage: outcome.message,
+            phoneLinkBusy: false,
+          });
+          return outcome;
+        }
+
+        const failedOutcome: PhoneLinkActionOutcome = {
+          ok: false,
+          actionTaken: 'failed',
+          message: res.error || 'Could not generate WhatsApp 8-character pairing code.',
+        };
+        set({
+          lastPhoneLinkOutcome: failedOutcome,
+          toastMessage: failedOutcome.message,
+          phoneLinkBusy: false,
+        });
+        return failedOutcome;
+      } catch {
+        const fallback: PhoneLinkActionOutcome = {
+          ok: false,
+          actionTaken: 'failed',
+          message: 'Failed to request WhatsApp phone pairing code.',
+        };
+        set({
+          lastPhoneLinkOutcome: fallback,
+          toastMessage: fallback.message,
+          phoneLinkBusy: false,
+        });
+        return fallback;
+      }
+    },
+
+    async linkActiveServiceWithPhoneApp(strategy = 'auto') {
+      const { config } = get();
+      const activeWs = getActiveMobileWorkspace(config);
+      const activeSvc = activeWs?.activeServiceId
+        ? config.services.find((svc) => svc.id === activeWs.activeServiceId)
+        : undefined;
+      if (!activeSvc) {
+        set({ toastMessage: 'Select a chat service first.' });
+        return null;
+      }
+
+      const recipe = resolveEffectiveRecipe(activeSvc);
+      let modeHint: 'auto' | 'qr' | 'phone-code' = 'auto';
+      if (strategy === 'phone-code') {
+        modeHint = 'phone-code';
+      } else if (strategy === 'qr-gallery' || strategy === 'split-screen') {
+        modeHint = 'qr';
+      } else if (
+        recipe.id === 'telegram' ||
+        recipe.id === 'discord' ||
+        recipe.id === 'zalo' ||
+        recipe.id === 'whatsapp'
+      ) {
+        modeHint = 'qr';
+      }
+
+      set({ phoneLinkBusy: true });
+      try {
+        const engine = getMobileEngine();
+        const capture = await engine.captureServiceLoginQr({
+          serviceId: activeSvc.id,
+          modeHint,
+        });
+
+        if (capture.authenticated) {
+          const alreadySignedIn: PhoneLinkActionOutcome = {
+            ok: true,
+            actionTaken: 'captured-only',
+            message: '✓ Account linked and active inside OneChatApp!',
+          };
+          set((prev) => ({
+            authenticatedMap: { ...prev.authenticatedMap, [activeSvc.id]: true },
+            phoneLinkPreview: {
+              serviceId: activeSvc.id,
+              qrImageDataUrl: null,
+              decodedQr: null,
+              decodedValidDeepLink: false,
+              authenticated: true,
+              loading: false,
+              error: null,
+            },
+            lastPhoneLinkOutcome: alreadySignedIn,
+            toastMessage: alreadySignedIn.message,
+            phoneLinkBusy: false,
+          }));
+          return alreadySignedIn;
+        }
+
+        if (
+          !capture.ok &&
+          strategy !== 'split-screen' &&
+          recipe.id !== 'teams' &&
+          recipe.id !== 'messenger' &&
+          recipe.id !== 'slack'
+        ) {
+          const failedOutcome: PhoneLinkActionOutcome = {
+            ok: false,
+            actionTaken: 'failed',
+            message: capture.error || 'Could not capture login QR from the active service.',
+          };
+          set({
+            lastPhoneLinkOutcome: failedOutcome,
+            toastMessage: failedOutcome.message,
+            phoneLinkBusy: false,
+          });
+          return failedOutcome;
+        }
+
+        const effectiveQrImageUrl = capture.qrImageDataUrl ?? capture.fallbackQrImageDataUrl;
+        let decodedQr = capture.qrImageDataUrl
+          ? await decodeQrDataUrl(capture.qrImageDataUrl)
+          : null;
+        if (!decodedQr && capture.fallbackQrImageDataUrl) {
+          decodedQr = await decodeQrDataUrl(capture.fallbackQrImageDataUrl);
+        }
+        const validQrText =
+          decodedQr && isAllowedNativeAuthDeepLink(decodedQr) ? decodedQr : undefined;
+
+        if (
+          (recipe.id === 'telegram' ||
+            recipe.id === 'discord' ||
+            (recipe.id === 'whatsapp' && strategy === 'auto')) &&
+          strategy !== 'split-screen'
+        ) {
+          if (!validQrText) {
+            const waitingMsg =
+              recipe.id === 'whatsapp'
+                ? 'Waiting for WhatsApp login QR code to load in WebView — tap Refresh QR or use 8-Char Phone Code below.'
+                : 'Waiting for login QR code to load in WebView — tap Refresh QR and try again.';
+            const blockedOutcome: PhoneLinkActionOutcome = {
+              ok: false,
+              actionTaken: 'failed',
+              qrImageDataUrl: effectiveQrImageUrl,
+              message: decodedQr
+                ? 'Blocked untrusted QR link — refresh the login QR code inside OneChatApp and try again.'
+                : waitingMsg,
+            };
+            set({
+              phoneLinkPreview: {
+                serviceId: activeSvc.id,
+                qrImageDataUrl: effectiveQrImageUrl ?? null,
+                decodedQr,
+                decodedValidDeepLink: false,
+                authenticated: false,
+                loading: false,
+                error: blockedOutcome.message,
+              },
+              lastPhoneLinkOutcome: blockedOutcome,
+              toastMessage: blockedOutcome.message,
+              phoneLinkBusy: false,
+            });
+            return blockedOutcome;
+          }
+        }
+
+        if (recipe.id === 'zalo') {
+          const mustVerifyQr = isNativeMobilePlatform() || hasQrDecoderOverride();
+          if (!effectiveQrImageUrl || (mustVerifyQr && !decodedQr)) {
+            const waitingOutcome: PhoneLinkActionOutcome = {
+              ok: false,
+              actionTaken: 'failed',
+              qrImageDataUrl: effectiveQrImageUrl,
+              message:
+                'Waiting for login QR code to load in WebView — tap Refresh QR and try again.',
+            };
+            set({
+              phoneLinkPreview: {
+                serviceId: activeSvc.id,
+                qrImageDataUrl: effectiveQrImageUrl ?? null,
+                decodedQr: null,
+                decodedValidDeepLink: false,
+                authenticated: false,
+                loading: false,
+                error: waitingOutcome.message,
+              },
+              lastPhoneLinkOutcome: waitingOutcome,
+              toastMessage: waitingOutcome.message,
+              phoneLinkBusy: false,
+            });
+            return waitingOutcome;
+          }
+        }
+
+        if (effectiveQrImageUrl) {
+          set({
+            phoneLinkPreview: {
+              serviceId: activeSvc.id,
+              qrImageDataUrl: effectiveQrImageUrl,
+              decodedQr,
+              decodedValidDeepLink: Boolean(validQrText),
+              authenticated: false,
+              loading: false,
+              error: null,
+            },
+          });
+        }
+
+        const outcome = await engine.triggerNativeAppLink({
+          recipeId: recipe.id,
+          qrText: validQrText,
+          qrImageDataUrl: effectiveQrImageUrl,
+          pairingCode: capture.pairingCode,
+          launchAdjacent: strategy === 'split-screen',
+          autoCleanupMs: 120_000,
+        });
+
+        set({
+          lastPhoneLinkOutcome: outcome,
+          toastMessage: outcome.message,
+          phoneLinkBusy: false,
+        });
+        return outcome;
+      } catch {
+        const fallback: PhoneLinkActionOutcome = {
+          ok: false,
+          actionTaken: 'failed',
+          message: 'Failed to link with installed phone app.',
+        };
+        set({
+          lastPhoneLinkOutcome: fallback,
+          toastMessage: fallback.message,
+          phoneLinkBusy: false,
+        });
+        return fallback;
+      }
+    },
+
+    async switchActiveServiceLoginMethod(method) {
+      const { config } = get();
+      const activeWs = getActiveMobileWorkspace(config);
+      const activeSvc = activeWs?.activeServiceId
+        ? config.services.find((svc) => svc.id === activeWs.activeServiceId)
+        : undefined;
+      if (!activeSvc) {
+        set({ toastMessage: 'Select a chat service first.' });
+        return;
+      }
+
+      set({ phoneLinkBusy: true });
+      try {
+        const engine = getMobileEngine();
+        if (method === 'teams-com') {
+          const teamsComUrl = 'https://teams.microsoft.com/v2/';
+          if (activeSvc.url !== teamsComUrl) {
+            const nextConfig: AppConfig = {
+              ...config,
+              services: config.services.map((svc) =>
+                svc.id === activeSvc.id ? { ...svc, url: teamsComUrl } : svc,
+              ),
+            };
+            await persistConfig(nextConfig, false);
+          }
+        }
+
+        const res = await engine.switchServiceLoginMethod({
+          serviceId: activeSvc.id,
+          method,
+        });
+
+        await get().closeSheet();
+
+        let toastMessage = 'Switched login method.';
+        if (!res.ok) {
+          toastMessage = 'Could not switch login method — try reloading the chat.';
+        } else if (method === 'phone') {
+          toastMessage =
+            'Switched Telegram to Phone Number login (5-digit code will arrive in your Telegram app notification)';
+        } else if (method === 'teams-com') {
+          toastMessage = 'Switched Microsoft Teams to teams.microsoft.com/v2/';
+        } else {
+          toastMessage = 'Switched to QR code login.';
+        }
+
+        set({
+          phoneLinkBusy: false,
+          toastMessage,
+        });
+      } catch {
+        set({
+          phoneLinkBusy: false,
+          toastMessage: 'Could not switch login method — try reloading the chat.',
+        });
+      }
+    },
+
+    async openNativePhoneApp(recipeId, launchAdjacent = false) {
+      const { config } = get();
+      let targetRecipeId = recipeId;
+      if (!targetRecipeId) {
+        const activeWs = getActiveMobileWorkspace(config);
+        const activeSvc = activeWs?.activeServiceId
+          ? config.services.find((svc) => svc.id === activeWs.activeServiceId)
+          : undefined;
+        if (activeSvc) {
+          targetRecipeId = resolveEffectiveRecipe(activeSvc).id;
+        }
+      }
+      if (!targetRecipeId) {
+        set({ toastMessage: 'Select a chat service first.' });
+        return false;
+      }
+
+      const res = await getMobileEngine().openInstalledNativeApp({
+        recipeId: targetRecipeId,
+        launchAdjacent,
+      });
+      let message = res.error || 'Native app is not installed on this phone.';
+      if (res.ok) {
+        message = launchAdjacent
+          ? 'Opened installed app in split-screen'
+          : 'Opened installed native app';
+      }
+      set({ toastMessage: message });
+      return res.ok;
+    },
+
+    async approveDesktopLoginFromPhone(remoteService) {
+      const { pairing } = get().lanSession;
+      if (!pairing) {
+        set({ toastMessage: 'Connect to Desktop LAN Sync first.' });
+        return null;
+      }
+
+      set({ phoneLinkBusy: true });
+      try {
+        const engine = getMobileEngine();
+        const snap = await engine.lanFetchLoginQr({
+          pairing,
+          serviceId: remoteService.id,
+        });
+        if (!snap.ok) {
+          const failedOutcome: PhoneLinkActionOutcome = {
+            ok: false,
+            actionTaken: 'failed',
+            message: snap.error || 'Could not capture Desktop login QR.',
+          };
+          set({
+            lastPhoneLinkOutcome: failedOutcome,
+            toastMessage: failedOutcome.message,
+            phoneLinkBusy: false,
+          });
+          return failedOutcome;
+        }
+
+        const decodedQr = snap.qrImageDataUrl ? await decodeQrDataUrl(snap.qrImageDataUrl) : null;
+        const validQrText =
+          decodedQr && isAllowedNativeAuthDeepLink(decodedQr) ? decodedQr : undefined;
+
+        const outcome = await engine.triggerNativeAppLink({
+          recipeId: resolveEffectiveRecipe(remoteService).id,
+          qrText: validQrText,
+          qrImageDataUrl: snap.qrImageDataUrl,
+          pairingCode: snap.pairingCode,
+          autoCleanupMs: 120_000,
+        });
+
+        set({
+          lastPhoneLinkOutcome: outcome,
+          toastMessage: outcome.message,
+          phoneLinkBusy: false,
+        });
+        return outcome;
+      } catch {
+        const fallback: PhoneLinkActionOutcome = {
+          ok: false,
+          actionTaken: 'failed',
+          message: 'Failed to relay Desktop login to phone app.',
+        };
+        set({
+          lastPhoneLinkOutcome: fallback,
+          toastMessage: fallback.message,
+          phoneLinkBusy: false,
+        });
+        return fallback;
+      }
     },
 
     async addSnippet(title, content) {

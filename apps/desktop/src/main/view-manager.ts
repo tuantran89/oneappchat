@@ -2,21 +2,34 @@ import crypto from 'crypto';
 import { BrowserWindow, WebContents, WebContentsView, session } from 'electron';
 import {
   AppConfig,
+  DesktopLoginQrSnapshot,
   DownloadRecord,
   FindInPageOptions,
   FindInPageResult,
   HibernationMap,
+  InternalUrlRoutedPayload,
   MediaStateMap,
   ServiceInstance,
   ShortcutCommand,
+  TileLayoutPreset,
   ViewportBounds,
   isSafeHttpUrl,
+  resolveEffectiveProxy,
   resolveEffectiveRecipe,
+  resolveServicePartition,
 } from '@onechat/shared';
 import { ClipboardBridge } from './clipboard-bridge';
 import { attachContextMenu } from './context-menu';
-import { attachWebContentsGuards, configureSessionSecurity, sanitizeUserAgent } from './security';
+import type { PermissionStore } from './permission-store';
+import type { ProxyManager } from './proxy-manager';
+import {
+  PermissionPromptHandler,
+  attachWebContentsGuards,
+  configureSessionSecurity,
+  sanitizeUserAgent,
+} from './security';
 import { attachShortcutListener } from './shortcuts';
+import { matchInternalServiceForUrl } from './url-router';
 
 /** Pixel width of the draggable divider between left and right split panes. */
 export const SPLIT_DIVIDER_PX = 4;
@@ -33,6 +46,13 @@ export interface PaneBoundsResult {
   secondary: ViewportBounds | null;
 }
 
+/** Calculated bounds for up to 3 tiled panes inside the viewport. */
+export interface TileBoundsResult {
+  primary: ViewportBounds;
+  secondary: ViewportBounds | null;
+  tertiary: ViewportBounds | null;
+}
+
 /** Configuration options for creating a ViewManager instance. */
 export interface ViewManagerOptions {
   mainWindow: BrowserWindow;
@@ -44,10 +64,15 @@ export interface ViewManagerOptions {
   onMediaStateChanged?: (media: MediaStateMap) => void;
   onDownloadUpdated?: (record: DownloadRecord) => void;
   onShortcutCommand?: (command: ShortcutCommand) => void;
+  onInternalUrlRouted?: (payload: InternalUrlRoutedPayload) => void;
+  permissionStore?: PermissionStore;
+  promptPermission?: PermissionPromptHandler;
+  proxyManager?: ProxyManager;
 }
 
 interface ManagedView {
   serviceId: string;
+  partition: string;
   view: WebContentsView;
   notifNonce: string;
   customCssKey: string | null;
@@ -69,6 +94,170 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
+ * Computes exact integer pixel bounds for 1-to-3 tiled panes across all supported
+ * `TileLayoutPreset` modes, reserving `SPLIT_DIVIDER_PX` (4px) between adjacent panes.
+ *
+ * @param viewport - Renderer `#chat-viewport` bounds in window coordinates.
+ * @param layout - Active tile layout preset (`single`, `2-col`, `2-row`, `3-col`,
+ *   `main-left-2`, or `main-right-2`).
+ * @param primaryRatio - Primary split ratio in `[0.2, 0.8]`.
+ * @param secondaryRatio - Secondary split ratio in `[0.2, 0.8]` (defaults to `0.5`).
+ * @returns Non-overlapping integer bounds for primary, secondary, and tertiary panes.
+ */
+export function calculateTileBounds(
+  viewport: ViewportBounds,
+  layout: TileLayoutPreset,
+  primaryRatio: number,
+  secondaryRatio = 0.5,
+): TileBoundsResult {
+  const x = Math.max(0, Math.round(viewport.x));
+  const y = Math.max(0, Math.round(viewport.y));
+  const width = Math.max(0, Math.round(viewport.width));
+  const height = Math.max(0, Math.round(viewport.height));
+
+  if (layout === 'single') {
+    return {
+      primary: {
+        x,
+        y,
+        width,
+        height,
+      },
+      secondary: null,
+      tertiary: null,
+    };
+  }
+
+  const r1 = clamp(primaryRatio, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+  const r2 = clamp(secondaryRatio, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+
+  if (layout === '2-col') {
+    const usableW = Math.max(0, width - SPLIT_DIVIDER_PX);
+    const leftW = Math.round(usableW * r1);
+    const rightW = Math.max(0, usableW - leftW);
+    return {
+      primary: {
+        x,
+        y,
+        width: leftW,
+        height,
+      },
+      secondary: {
+        x: x + leftW + SPLIT_DIVIDER_PX,
+        y,
+        width: rightW,
+        height,
+      },
+      tertiary: null,
+    };
+  }
+
+  if (layout === '2-row') {
+    const usableH = Math.max(0, height - SPLIT_DIVIDER_PX);
+    const topH = Math.round(usableH * r1);
+    const bottomH = Math.max(0, usableH - topH);
+    return {
+      primary: {
+        x,
+        y,
+        width,
+        height: topH,
+      },
+      secondary: {
+        x,
+        y: y + topH + SPLIT_DIVIDER_PX,
+        width,
+        height: bottomH,
+      },
+      tertiary: null,
+    };
+  }
+
+  if (layout === '3-col') {
+    const usableW = Math.max(0, width - SPLIT_DIVIDER_PX * 2);
+    const w1 = Math.round(usableW * r1);
+    const remainingW = Math.max(0, usableW - w1);
+    const w2 = Math.round(remainingW * r2);
+    const w3 = Math.max(0, remainingW - w2);
+    return {
+      primary: {
+        x,
+        y,
+        width: w1,
+        height,
+      },
+      secondary: {
+        x: x + w1 + SPLIT_DIVIDER_PX,
+        y,
+        width: w2,
+        height,
+      },
+      tertiary: {
+        x: x + w1 + SPLIT_DIVIDER_PX + w2 + SPLIT_DIVIDER_PX,
+        y,
+        width: w3,
+        height,
+      },
+    };
+  }
+
+  const usableW = Math.max(0, width - SPLIT_DIVIDER_PX);
+  const usableH = Math.max(0, height - SPLIT_DIVIDER_PX);
+  const topH = Math.round(usableH * r2);
+  const bottomH = Math.max(0, usableH - topH);
+
+  if (layout === 'main-left-2') {
+    const mainW = Math.round(usableW * r1);
+    const sideW = Math.max(0, usableW - mainW);
+    const sideX = x + mainW + SPLIT_DIVIDER_PX;
+    return {
+      primary: {
+        x,
+        y,
+        width: mainW,
+        height,
+      },
+      secondary: {
+        x: sideX,
+        y,
+        width: sideW,
+        height: topH,
+      },
+      tertiary: {
+        x: sideX,
+        y: y + topH + SPLIT_DIVIDER_PX,
+        width: sideW,
+        height: bottomH,
+      },
+    };
+  }
+
+  // 'main-right-2': stacked secondary/tertiary on left, primary full-height on right.
+  const mainW = Math.round(usableW * r1);
+  const sideW = Math.max(0, usableW - mainW);
+  return {
+    primary: {
+      x: x + sideW + SPLIT_DIVIDER_PX,
+      y,
+      width: mainW,
+      height,
+    },
+    secondary: {
+      x,
+      y,
+      width: sideW,
+      height: topH,
+    },
+    tertiary: {
+      x,
+      y: y + topH + SPLIT_DIVIDER_PX,
+      width: sideW,
+      height: bottomH,
+    },
+  };
+}
+
+/**
  * Computes exact integer pixel bounds for primary and optional secondary split panes
  * inside the renderer's `#chat-viewport`, reserving a 4px divider gap when split is active.
  *
@@ -82,41 +271,10 @@ export function calculatePaneBounds(
   splitRatio: number,
   hasSplit: boolean,
 ): PaneBoundsResult {
-  const x = Math.max(0, Math.round(viewport.x));
-  const y = Math.max(0, Math.round(viewport.y));
-  const width = Math.max(0, Math.round(viewport.width));
-  const height = Math.max(0, Math.round(viewport.height));
-
-  if (!hasSplit) {
-    return {
-      primary: {
-        x,
-        y,
-        width,
-        height,
-      },
-      secondary: null,
-    };
-  }
-
-  const ratio = clamp(splitRatio, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-  const usableWidth = Math.max(0, width - SPLIT_DIVIDER_PX);
-  const leftWidth = Math.round(usableWidth * ratio);
-  const rightWidth = Math.max(0, usableWidth - leftWidth);
-
+  const result = calculateTileBounds(viewport, hasSplit ? '2-col' : 'single', splitRatio);
   return {
-    primary: {
-      x,
-      y,
-      width: leftWidth,
-      height,
-    },
-    secondary: {
-      x: x + leftWidth + SPLIT_DIVIDER_PX,
-      y,
-      width: rightWidth,
-      height,
-    },
+    primary: result.primary,
+    secondary: result.secondary,
   };
 }
 
@@ -258,6 +416,148 @@ export function buildWhatsAppGateHealerScript(): string {
 })();`;
 }
 
+interface LoginQrInspectionResult {
+  rect?: { x: number; y: number; width: number; height: number };
+  directDataUrl?: string;
+  pairingCode?: string;
+  pageUrl?: string;
+}
+
+/**
+ * Builds a defensive main-world script that locates any visible square-ish login QR element
+ * (`canvas`, `img`, `svg`, `[data-ref]`, `[class*="qr" i]`) and any WhatsApp 8-character
+ * phone-linking pairing code inside a service view.
+ *
+ * @returns JavaScript expression resolving to a `LoginQrInspectionResult`.
+ */
+export function buildLoginQrInspectionScript(): string {
+  return `(function() {
+  try {
+    var result = { pageUrl: typeof location !== 'undefined' ? location.href : undefined };
+    var selectors = [
+      'canvas',
+      'img[src^="data:image"]',
+      'img[class*="qr" i]',
+      '[data-ref] canvas',
+      '[data-ref]',
+      '[data-testid*="qr" i]',
+      '[class*="qr" i]',
+      'svg'
+    ];
+    var seen = [];
+    var candidates = [];
+
+    for (var s = 0; s < selectors.length; s += 1) {
+      var list = document.querySelectorAll(selectors[s]);
+      for (var i = 0; i < list.length; i += 1) {
+        var el = list[i];
+        if (seen.indexOf(el) !== -1) { continue; }
+        seen.push(el);
+        var tag = (el.tagName || '').toLowerCase();
+        var cls = typeof el.className === 'string' ? el.className : '';
+        var testId = el.getAttribute ? (el.getAttribute('data-testid') || '') : '';
+        var hasQrHint = /qr/i.test(cls) || /qr/i.test(testId) ||
+          Boolean(el.getAttribute && el.getAttribute('data-ref')) ||
+          Boolean(el.closest && el.closest('[data-ref], [class*="qr" i], [data-testid*="qr" i]'));
+
+        var rect = typeof el.getBoundingClientRect === 'function'
+          ? el.getBoundingClientRect()
+          : { left: 0, top: 0, width: 0, height: 0 };
+        var style = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        var hidden = style && (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          style.opacity === '0'
+        );
+
+        var w = rect.width;
+        var h = rect.height;
+        var isVisibleRect = !hidden && w >= 80 && h >= 80 && w <= 900 && h <= 900;
+        var ratio = isVisibleRect ? Math.min(w, h) / Math.max(w, h) : 0;
+
+        var directDataUrl = undefined;
+        if (tag === 'canvas' && el.width >= 80 && el.height >= 80) {
+          var cRatio = Math.min(el.width, el.height) / Math.max(el.width, el.height);
+          if (cRatio >= 0.72) {
+            try {
+              var png = el.toDataURL('image/png');
+              if (typeof png === 'string' && png.indexOf('data:image/') === 0 && png.length > 100) {
+                directDataUrl = png;
+              }
+            } catch (_) {}
+          }
+        } else if (tag === 'img' && typeof el.src === 'string' && el.src.indexOf('data:image/') === 0) {
+          var nw = el.naturalWidth || w;
+          var nh = el.naturalHeight || h;
+          if (nw >= 80 && nh >= 80) {
+            var iRatio = Math.min(nw, nh) / Math.max(nw, nh);
+            if (iRatio >= 0.72) {
+              directDataUrl = el.src;
+            }
+          }
+        }
+
+        if ((isVisibleRect && ratio >= 0.72) || directDataUrl) {
+          var score = 0;
+          if (hasQrHint) { score += 40; }
+          if (tag === 'canvas') { score += 30; }
+          else if (tag === 'img') { score += 28; }
+          else if (tag === 'svg') { score += 15; }
+          if (directDataUrl) { score += 25; }
+          if (isVisibleRect) { score += 10; }
+          if (w >= 140 && w <= 420) { score += 10; }
+          candidates.push({
+            score: score,
+            rect: isVisibleRect
+              ? {
+                  x: Math.max(0, Math.floor(rect.left - 12)),
+                  y: Math.max(0, Math.floor(rect.top - 12)),
+                  width: Math.ceil(w + 24),
+                  height: Math.ceil(h + 24)
+                }
+              : undefined,
+            directDataUrl: directDataUrl
+          });
+        }
+      }
+    }
+
+    candidates.sort(function(a, b) { return b.score - a.score; });
+    if (candidates.length > 0) {
+      if (candidates[0].rect) {
+        result.rect = candidates[0].rect;
+      }
+      if (candidates[0].directDataUrl) {
+        result.directDataUrl = candidates[0].directDataUrl;
+      }
+    }
+
+    var linkCodeEl = document.querySelector('[data-link-code], [data-testid*="link-code" i]');
+    if (linkCodeEl) {
+      var attrCode = linkCodeEl.getAttribute('data-link-code') || linkCodeEl.textContent || '';
+      var cleanedAttr = attrCode.replace(/[^A-Za-z0-9-]/g, '').trim();
+      if (cleanedAttr.length >= 8 && cleanedAttr.length <= 16) {
+        result.pairingCode = cleanedAttr;
+      }
+    }
+
+    if (!result.pairingCode && document.body && document.body.innerText) {
+      var bodyText = document.body.innerText;
+      if (/(?:link with phone|enter code|linking code|pairing code|whatsapp)/i.test(bodyText)) {
+        var codeMatch = bodyText.match(/\\b([A-Z0-9]{4}-[A-Z0-9]{4})\\b/);
+        if (codeMatch && codeMatch[1]) {
+          result.pairingCode = codeMatch[1];
+        }
+      }
+    }
+
+    return result;
+  } catch (_) {
+    return {};
+  }
+})();`;
+}
+
 /**
  * Manages the lifecycle, session isolation, split-view layout, modal z-order suspension,
  * hibernation, audio mute, zoom, custom CSS, and find-in-page state of all service
@@ -282,6 +582,14 @@ export class ViewManager {
 
   private readonly onShortcutCommand?: (command: ShortcutCommand) => void;
 
+  private readonly onInternalUrlRouted?: (payload: InternalUrlRoutedPayload) => void;
+
+  private readonly permissionStore?: PermissionStore;
+
+  private readonly promptPermission?: PermissionPromptHandler;
+
+  private readonly proxyManager?: ProxyManager;
+
   private readonly views = new Map<string, ManagedView>();
 
   private readonly attachedIds = new Set<string>();
@@ -296,7 +604,13 @@ export class ViewManager {
 
   private activeSecondaryId: string | null = null;
 
+  private activeTertiaryId: string | null = null;
+
+  private tileLayout: TileLayoutPreset = 'single';
+
   private splitRatio = 0.5;
+
+  private secondarySplitRatio = 0.5;
 
   private viewport: ViewportBounds = {
     x: 68,
@@ -306,6 +620,8 @@ export class ViewManager {
   };
 
   private explicitSecondaryBounds: ViewportBounds | null = null;
+
+  private explicitTertiaryBounds: ViewportBounds | null = null;
 
   private overlayActive = false;
 
@@ -326,17 +642,26 @@ export class ViewManager {
     this.onMediaStateChanged = options.onMediaStateChanged;
     this.onDownloadUpdated = options.onDownloadUpdated;
     this.onShortcutCommand = options.onShortcutCommand;
+    this.onInternalUrlRouted = options.onInternalUrlRouted;
+    this.permissionStore = options.permissionStore;
+    this.promptPermission = options.promptPermission;
+    this.proxyManager = options.proxyManager;
   }
 
   /**
    * Updates viewport bounds reported by the renderer's `ResizeObserver`.
    * Accepts either a single `#chat-viewport` rectangle (automatically split via
-   * `calculatePaneBounds` when Split View is active) or explicit primary + secondary rects.
+   * `calculateTileBounds` when tiling is active) or explicit primary/secondary/tertiary rects.
    *
    * @param primary - Primary pane or combined viewport bounds (or null to hide).
    * @param secondary - Optional explicit secondary split-pane bounds.
+   * @param tertiary - Optional explicit tertiary tile-pane bounds.
    */
-  public setBounds(primary: ViewportBounds | null, secondary: ViewportBounds | null = null): void {
+  public setBounds(
+    primary: ViewportBounds | null,
+    secondary: ViewportBounds | null = null,
+    tertiary: ViewportBounds | null = null,
+  ): void {
     if (!primary) {
       this.viewport = {
         x: 0,
@@ -345,6 +670,7 @@ export class ViewManager {
         height: 0,
       };
       this.explicitSecondaryBounds = null;
+      this.explicitTertiaryBounds = null;
       this.layoutViews();
       return;
     }
@@ -361,6 +687,14 @@ export class ViewManager {
           y: secondary.y,
           width: secondary.width,
           height: secondary.height,
+        }
+      : null;
+    this.explicitTertiaryBounds = tertiary
+      ? {
+          x: tertiary.x,
+          y: tertiary.y,
+          width: tertiary.width,
+          height: tertiary.height,
         }
       : null;
     this.layoutViews();
@@ -388,35 +722,55 @@ export class ViewManager {
   }
 
   /**
-   * Activates primary and optional secondary split-pane services and updates layout.
+   * Activates primary and optional secondary/tertiary tiled services and updates layout.
    * Services currently in `sleepingIds` remain hibernated so the renderer can display
    * its "Service is Hibernating — Wake Now" card until `wake()` is invoked.
    *
-   * @param primaryId - Service ID for the primary (left/full) pane.
-   * @param secondaryId - Optional service ID for the right split pane.
-   * @param splitRatio - Optional left-pane split ratio.
+   * @param primaryId - Service ID for the primary pane.
+   * @param secondaryId - Optional service ID for the secondary pane.
+   * @param tertiaryIdOrSplitRatio - Optional tertiary pane ID (or legacy numeric splitRatio).
+   * @param splitRatio - Optional primary split ratio override.
    */
   public activate(
     primaryId: string | null,
     secondaryId: string | null = null,
+    tertiaryIdOrSplitRatio?: string | number | null,
     splitRatio?: number,
   ): void {
+    const resolvedTertiary =
+      typeof tertiaryIdOrSplitRatio === 'string' ? tertiaryIdOrSplitRatio : null;
+    const explicitRatio =
+      typeof tertiaryIdOrSplitRatio === 'number' ? tertiaryIdOrSplitRatio : splitRatio;
+
     this.activePrimaryId = primaryId;
     this.activeSecondaryId = secondaryId && secondaryId !== primaryId ? secondaryId : null;
+    this.activeTertiaryId =
+      resolvedTertiary &&
+      resolvedTertiary !== primaryId &&
+      resolvedTertiary !== this.activeSecondaryId
+        ? resolvedTertiary
+        : null;
 
-    if (typeof splitRatio === 'number' && Number.isFinite(splitRatio)) {
-      this.splitRatio = clamp(splitRatio, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-    } else {
-      const config = this.getConfig();
-      const activeWs = config.workspaces.find((w) => w.id === config.activeWorkspaceId);
-      if (activeWs) {
-        this.splitRatio = clamp(activeWs.splitRatio, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-      }
+    const config = this.getConfig();
+    const activeWs = config.workspaces.find((w) => w.id === config.activeWorkspaceId);
+    if (typeof explicitRatio === 'number' && Number.isFinite(explicitRatio)) {
+      this.splitRatio = clamp(explicitRatio, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+    } else if (activeWs) {
+      this.splitRatio = clamp(activeWs.splitRatio, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+    }
+
+    if (activeWs) {
+      this.secondarySplitRatio = clamp(
+        activeWs.secondarySplitRatio ?? 0.5,
+        MIN_SPLIT_RATIO,
+        MAX_SPLIT_RATIO,
+      );
+      this.tileLayout = activeWs.tileLayout ?? 'single';
     }
 
     const now = Date.now();
-    const visibleIds = [this.activePrimaryId, this.activeSecondaryId].filter((id): id is string =>
-      Boolean(id),
+    const visibleIds = [this.activePrimaryId, this.activeSecondaryId, this.activeTertiaryId].filter(
+      (id): id is string => Boolean(id),
     );
 
     visibleIds.forEach((serviceId) => {
@@ -454,18 +808,23 @@ export class ViewManager {
   }
 
   /**
-   * Clears all isolated session storage (`persist:service_<id>`) for a service and reloads it.
+   * Clears all isolated session storage for a service's resolved partition and reloads it.
    *
    * @param serviceId - Target service ID.
    * @returns Promise resolving to true when storage was cleared.
    */
   public async resetSession(serviceId: string): Promise<boolean> {
-    const partition = `persist:service_${serviceId}`;
+    const managed = this.views.get(serviceId);
+    const service = this.findService(serviceId);
+    let partition = `persist:service_${serviceId}`;
+    if (managed) {
+      partition = managed.partition;
+    } else if (service) {
+      partition = resolveServicePartition(service);
+    }
     const serviceSession = session.fromPartition(partition);
     await serviceSession.clearStorageData();
 
-    const managed = this.views.get(serviceId);
-    const service = this.findService(serviceId);
     if (managed && !managed.view.webContents.isDestroyed() && service) {
       if (isSafeHttpUrl(service.url)) {
         await managed.view.webContents.loadURL(service.url);
@@ -683,8 +1042,160 @@ export class ViewManager {
   }
 
   /**
+   * Captures a live login QR code image and/or phone-linking pairing code from a service's
+   * `WebContentsView`, waking or creating the view if needed so Android LAN Relay or the
+   * Desktop `PhoneLinkModal` can approve login cleanly.
+   *
+   * @param serviceId - Target service ID.
+   * @returns Schema-valid `DesktopLoginQrSnapshot`.
+   */
+  public async captureServiceLoginQr(serviceId: string): Promise<DesktopLoginQrSnapshot> {
+    const capturedAt = new Date().toISOString();
+    const service = this.findService(serviceId);
+    if (!service) {
+      return {
+        ok: false,
+        serviceId,
+        recipeId: 'custom',
+        serviceName: 'Unknown',
+        capturedAt,
+        error: 'Service not found.',
+      };
+    }
+
+    const recipe = resolveEffectiveRecipe(service);
+    const serviceName = (service.name.trim() || recipe.name).slice(0, 100);
+
+    if (this.sleepingIds.has(serviceId)) {
+      this.wake(serviceId);
+    }
+
+    const managed = this.ensureViewForServiceId(serviceId);
+    if (!managed || managed.view.webContents.isDestroyed()) {
+      return {
+        ok: false,
+        serviceId: service.id,
+        recipeId: recipe.id,
+        serviceName,
+        capturedAt,
+        error: 'Service view is unavailable.',
+      };
+    }
+
+    const wc = managed.view.webContents;
+    let inspected: LoginQrInspectionResult = {};
+    try {
+      const raw = await wc.executeJavaScript(buildLoginQrInspectionScript());
+      if (raw && typeof raw === 'object') {
+        inspected = raw as LoginQrInspectionResult;
+      }
+    } catch {
+      // Proceed to capturePage fallback when script execution is unavailable.
+    }
+
+    const rawDirectUrl =
+      typeof inspected.directDataUrl === 'string' ? inspected.directDataUrl.trim() : '';
+    const isRasterDataUrl =
+      rawDirectUrl.startsWith('data:image/') &&
+      !rawDirectUrl.startsWith('data:image/svg') &&
+      rawDirectUrl.length <= 12_000_000;
+
+    let qrImageDataUrl: string | undefined = isRasterDataUrl ? rawDirectUrl : undefined;
+
+    if (!qrImageDataUrl && typeof wc.capturePage === 'function') {
+      const candidateRect = inspected.rect;
+      if (
+        candidateRect &&
+        Number.isFinite(candidateRect.x) &&
+        Number.isFinite(candidateRect.y) &&
+        Number.isFinite(candidateRect.width) &&
+        Number.isFinite(candidateRect.height) &&
+        candidateRect.width > 0 &&
+        candidateRect.height > 0
+      ) {
+        const clampedRect = {
+          x: Math.max(0, Math.round(candidateRect.x)),
+          y: Math.max(0, Math.round(candidateRect.y)),
+          width: Math.max(1, Math.round(candidateRect.width)),
+          height: Math.max(1, Math.round(candidateRect.height)),
+        };
+        try {
+          const cropped = await wc.capturePage(clampedRect);
+          if (cropped && !cropped.isEmpty()) {
+            const pngBase64 = cropped.toPNG().toString('base64');
+            if (pngBase64.length > 0) {
+              qrImageDataUrl = `data:image/png;base64,${pngBase64}`;
+            }
+          }
+        } catch {
+          // Fall back to full viewport capture below.
+        }
+      }
+
+      if (!qrImageDataUrl) {
+        try {
+          const fullCapture = await wc.capturePage();
+          if (fullCapture && !fullCapture.isEmpty()) {
+            const pngBase64 = fullCapture.toPNG().toString('base64');
+            if (pngBase64.length > 0) {
+              qrImageDataUrl = `data:image/png;base64,${pngBase64}`;
+            }
+          }
+        } catch {
+          // Non-fatal if native surface is not yet painted.
+        }
+      }
+    }
+
+    if (
+      !qrImageDataUrl &&
+      rawDirectUrl.startsWith('data:image/') &&
+      rawDirectUrl.length <= 12_000_000
+    ) {
+      qrImageDataUrl = rawDirectUrl;
+    }
+
+    const rawPairingCode =
+      typeof inspected.pairingCode === 'string' ? inspected.pairingCode.trim() : '';
+    const pairingCode =
+      rawPairingCode.length > 0 && rawPairingCode.length <= 32 ? rawPairingCode : undefined;
+
+    let rawPageUrl: string = service.url;
+    if (typeof inspected.pageUrl === 'string' && inspected.pageUrl.trim().length > 0) {
+      rawPageUrl = inspected.pageUrl.trim();
+    } else if (typeof wc.getURL === 'function') {
+      rawPageUrl = wc.getURL();
+    }
+    const pageUrl = isSafeHttpUrl(rawPageUrl) ? rawPageUrl : undefined;
+
+    if (!qrImageDataUrl && !pairingCode) {
+      return {
+        ok: false,
+        serviceId: service.id,
+        recipeId: recipe.id,
+        serviceName,
+        ...(pageUrl ? { pageUrl } : {}),
+        capturedAt,
+        error: 'No visible login QR code or pairing code found yet. Refresh once the page loads.',
+      };
+    }
+
+    return {
+      ok: true,
+      serviceId: service.id,
+      recipeId: recipe.id,
+      serviceName,
+      ...(qrImageDataUrl ? { qrImageDataUrl } : {}),
+      ...(pairingCode ? { pairingCode } : {}),
+      ...(pageUrl ? { pageUrl } : {}),
+      capturedAt,
+    };
+  }
+
+  /**
    * Synchronizes loaded views with an updated AppConfig (audio mute coupling, zoom,
-   * split ratio, custom CSS, and removal of deleted services).
+   * tile layout/split ratios, custom CSS, partition migrations, proxy settings, and
+   * removal of deleted services).
    *
    * @param config - Latest AppConfig.
    */
@@ -701,6 +1212,12 @@ export class ViewManager {
     const activeWs = config.workspaces.find((w) => w.id === config.activeWorkspaceId);
     if (activeWs) {
       this.splitRatio = clamp(activeWs.splitRatio, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+      this.secondarySplitRatio = clamp(
+        activeWs.secondarySplitRatio ?? 0.5,
+        MIN_SPLIT_RATIO,
+        MAX_SPLIT_RATIO,
+      );
+      this.tileLayout = activeWs.tileLayout ?? 'single';
     }
 
     config.services.forEach((service) => {
@@ -709,11 +1226,25 @@ export class ViewManager {
         return;
       }
 
+      const nextPartition = resolveServicePartition(service);
+      if (managed.partition !== nextPartition) {
+        // Recreate the view on the new session partition without wiping old partition storage.
+        this.destroyView(service.id);
+        this.ensureViewForServiceId(service.id);
+        return;
+      }
+
       const workspaceMuted = workspaceMuteMap.get(service.workspaceId) ?? false;
       const effectiveMuted = Boolean(service.isMuted || service.audioMuted || workspaceMuted);
       managed.view.webContents.setAudioMuted(effectiveMuted);
       managed.view.webContents.setZoomFactor(clamp(service.zoomFactor, 0.5, 2.5));
       this.setCustomCss(service.id, service.customCss).catch(() => {});
+
+      const effectiveProxy = resolveEffectiveProxy(service, config.profiles);
+      if (this.proxyManager) {
+        const serviceSession = session.fromPartition(managed.partition);
+        this.proxyManager.applyToSession(serviceSession, effectiveProxy).catch(() => {});
+      }
     });
 
     this.emitMediaState();
@@ -722,23 +1253,38 @@ export class ViewManager {
 
   /**
    * Destroys and removes a deleted service from all internal maps and purges its
-   * isolated `persist:service_<id>` session storage on disk.
+   * session storage on disk only if no other configured service shares that partition.
    *
    * @param serviceId - Service ID to remove.
    */
   public removeService(serviceId: string): void {
+    const existingManaged = this.views.get(serviceId);
+    const existingService = this.findService(serviceId);
+    let targetPartition = `persist:service_${serviceId}`;
+    if (existingManaged) {
+      targetPartition = existingManaged.partition;
+    } else if (existingService) {
+      targetPartition = resolveServicePartition(existingService);
+    }
+
     this.destroyView(serviceId);
     const hadSleep = this.sleepingIds.delete(serviceId);
     const hadAudio = this.activeAudioIds.delete(serviceId);
     this.healedBrowserGateIds.delete(serviceId);
 
-    try {
-      const serviceSession = session.fromPartition(`persist:service_${serviceId}`);
-      if (typeof serviceSession?.clearStorageData === 'function') {
-        serviceSession.clearStorageData().catch(() => {});
+    const partitionStillInUse = this.getConfig().services.some(
+      (svc) => svc.id !== serviceId && resolveServicePartition(svc) === targetPartition,
+    );
+
+    if (!partitionStillInUse) {
+      try {
+        const serviceSession = session.fromPartition(targetPartition);
+        if (typeof serviceSession?.clearStorageData === 'function') {
+          serviceSession.clearStorageData().catch(() => {});
+        }
+      } catch {
+        // Non-fatal in mocked unit test environments without a backing partition store.
       }
-    } catch {
-      // Non-fatal in mocked unit test environments without a backing partition store.
     }
 
     if (this.activePrimaryId === serviceId) {
@@ -746,6 +1292,9 @@ export class ViewManager {
     }
     if (this.activeSecondaryId === serviceId) {
       this.activeSecondaryId = null;
+    }
+    if (this.activeTertiaryId === serviceId) {
+      this.activeTertiaryId = null;
     }
 
     if (hadSleep) {
@@ -809,18 +1358,15 @@ export class ViewManager {
    * @returns Target split-pane WebContents or null.
    */
   public getOtherSplitWebContents(sourceServiceId: string): WebContents | null {
-    if (!this.activePrimaryId || !this.activeSecondaryId) {
+    const activeIds = [this.activePrimaryId, this.activeSecondaryId, this.activeTertiaryId].filter(
+      (id): id is string => Boolean(id),
+    );
+    if (activeIds.length < 2 || !activeIds.includes(sourceServiceId)) {
       return null;
     }
 
-    let otherId: string | null = null;
-    if (sourceServiceId === this.activePrimaryId) {
-      otherId = this.activeSecondaryId;
-    } else if (sourceServiceId === this.activeSecondaryId) {
-      otherId = this.activePrimaryId;
-    }
-
-    if (!otherId || this.sleepingIds.has(otherId)) {
+    const otherId = activeIds.find((id) => id !== sourceServiceId && !this.sleepingIds.has(id));
+    if (!otherId) {
       return null;
     }
     return this.getWebContents(otherId);
@@ -847,12 +1393,14 @@ export class ViewManager {
   }
 
   /**
-   * Returns currently visible service IDs (primary and optional secondary split pane).
+   * Returns currently visible service IDs (primary, optional secondary, and tertiary panes).
    *
    * @returns Array of active service IDs.
    */
   public getActiveServiceIds(): string[] {
-    return [this.activePrimaryId, this.activeSecondaryId].filter((id): id is string => Boolean(id));
+    return [this.activePrimaryId, this.activeSecondaryId, this.activeTertiaryId].filter(
+      (id): id is string => Boolean(id),
+    );
   }
 
   /**
@@ -905,6 +1453,25 @@ export class ViewManager {
     return map;
   }
 
+  /**
+   * Returns a map of live non-destroyed service IDs to their OS renderer process IDs.
+   *
+   * @returns Record mapping `serviceId` to OS process ID (`pid`).
+   */
+  public getLoadedProcessIds(): Record<string, number> {
+    const pids: Record<string, number> = {};
+    this.views.forEach((managed, serviceId) => {
+      const wc = managed.view.webContents;
+      if (!wc.isDestroyed() && typeof wc.getOSProcessId === 'function') {
+        const pid = wc.getOSProcessId();
+        if (typeof pid === 'number' && Number.isFinite(pid) && pid > 0) {
+          pids[serviceId] = pid;
+        }
+      }
+    });
+    return pids;
+  }
+
   /** Destroys all managed views on application shutdown. */
   public destroyAll(): void {
     Array.from(this.views.keys()).forEach((serviceId) => {
@@ -944,16 +1511,22 @@ export class ViewManager {
     const config = this.getConfig();
     const recipe = resolveEffectiveRecipe(service);
     const workspace = config.workspaces.find((w) => w.id === service.workspaceId);
-    const partition = `persist:service_${service.id}`;
+    const partition = resolveServicePartition(service);
     const notifNonce = crypto.randomBytes(16).toString('hex');
 
     const serviceSession = session.fromPartition(partition);
+    if (this.proxyManager) {
+      const effectiveProxy = resolveEffectiveProxy(service, config.profiles);
+      this.proxyManager.applyToSession(serviceSession, effectiveProxy).catch(() => {});
+    }
     configureSessionSecurity(serviceSession, {
       serviceId: service.id,
       serviceName: service.name,
       stripElectronFromUA: recipe.stripElectronFromUA,
       downloadsDir: this.downloadsDir,
       getAutoSubfolderDownloads: () => this.getConfig().settings.autoSubfolderDownloads,
+      permissionStore: this.permissionStore,
+      promptPermission: this.promptPermission,
       onDownloadUpdated: (record) => {
         this.onDownloadUpdated?.(record);
       },
@@ -995,6 +1568,7 @@ export class ViewManager {
       allowedAuthHosts: recipe.allowedAuthHosts,
       partition,
       stripElectronFromUA: recipe.stripElectronFromUA,
+      onRouteExternalUrl: (targetUrl: string) => this.tryRouteInternalUrl(targetUrl, service.id),
     });
 
     const detachContextMenu = attachContextMenu(webContents, {
@@ -1030,6 +1604,7 @@ export class ViewManager {
 
     const managed: ManagedView = {
       serviceId: service.id,
+      partition,
       view,
       notifNonce,
       customCssKey: null,
@@ -1106,7 +1681,39 @@ export class ViewManager {
     return managed;
   }
 
-  /** Applies visibility, z-order overlay suspension, and split-pane bounds to all views. */
+  /**
+   * Attempts to route an outbound HTTP(S) URL to another configured OneChat service,
+   * waking and loading the target view and firing `onInternalUrlRouted`.
+   *
+   * @param targetUrl - Candidate outbound URL.
+   * @param sourceServiceId - Originating service ID.
+   * @returns True when the URL was routed internally and external browser launch should be skipped.
+   */
+  private tryRouteInternalUrl(targetUrl: string, sourceServiceId: string): boolean {
+    const targetSvc = matchInternalServiceForUrl(targetUrl, this.getConfig(), sourceServiceId);
+    if (!targetSvc) {
+      return false;
+    }
+
+    if (this.sleepingIds.has(targetSvc.id)) {
+      this.wake(targetSvc.id);
+    }
+
+    const managed = this.ensureViewForServiceId(targetSvc.id);
+    if (managed && !managed.view.webContents.isDestroyed()) {
+      managed.lastActiveAt = Date.now();
+      managed.view.webContents.loadURL(targetUrl).catch(() => {});
+    }
+
+    this.onInternalUrlRouted?.({
+      targetServiceId: targetSvc.id,
+      targetWorkspaceId: targetSvc.workspaceId,
+      url: targetUrl,
+    });
+    return true;
+  }
+
+  /** Applies visibility, z-order overlay suspension, and 1-to-3 pane tile bounds to all views. */
   private layoutViews(): void {
     if (this.mainWindow.isDestroyed()) {
       return;
@@ -1132,11 +1739,13 @@ export class ViewManager {
       return;
     }
 
-    const hasSplit = Boolean(this.activePrimaryId && this.activeSecondaryId);
+    const hasSecondary = Boolean(this.activePrimaryId && this.activeSecondaryId);
+    const hasTertiary = Boolean(hasSecondary && this.activeTertiaryId);
     let primary: ViewportBounds;
     let secondary: ViewportBounds | null;
+    let tertiary: ViewportBounds | null;
 
-    if (hasSplit && this.explicitSecondaryBounds) {
+    if (hasSecondary && this.explicitSecondaryBounds) {
       primary = {
         x: Math.max(0, Math.round(this.viewport.x)),
         y: Math.max(0, Math.round(this.viewport.y)),
@@ -1149,10 +1758,41 @@ export class ViewManager {
         width: Math.max(0, Math.round(this.explicitSecondaryBounds.width)),
         height: Math.max(0, Math.round(this.explicitSecondaryBounds.height)),
       };
+      tertiary =
+        hasTertiary && this.explicitTertiaryBounds
+          ? {
+              x: Math.max(0, Math.round(this.explicitTertiaryBounds.x)),
+              y: Math.max(0, Math.round(this.explicitTertiaryBounds.y)),
+              width: Math.max(0, Math.round(this.explicitTertiaryBounds.width)),
+              height: Math.max(0, Math.round(this.explicitTertiaryBounds.height)),
+            }
+          : null;
     } else {
-      const computed = calculatePaneBounds(this.viewport, this.splitRatio, hasSplit);
+      const config = this.getConfig();
+      const activeWs = config.workspaces.find((w) => w.id === config.activeWorkspaceId);
+      const preferredLayout = activeWs?.tileLayout ?? this.tileLayout;
+      let effectiveLayout: TileLayoutPreset = 'single';
+
+      if (hasTertiary) {
+        effectiveLayout =
+          preferredLayout === '3-col' ||
+          preferredLayout === 'main-left-2' ||
+          preferredLayout === 'main-right-2'
+            ? preferredLayout
+            : '3-col';
+      } else if (hasSecondary) {
+        effectiveLayout = preferredLayout === '2-row' ? '2-row' : '2-col';
+      }
+
+      const computed = calculateTileBounds(
+        this.viewport,
+        effectiveLayout,
+        this.splitRatio,
+        this.secondarySplitRatio,
+      );
       primary = computed.primary;
       secondary = computed.secondary;
+      tertiary = computed.tertiary;
     }
 
     const visibleBounds = new Map<string, ViewportBounds>();
@@ -1161,6 +1801,9 @@ export class ViewManager {
     }
     if (this.activeSecondaryId && secondary && !this.sleepingIds.has(this.activeSecondaryId)) {
       visibleBounds.set(this.activeSecondaryId, secondary);
+    }
+    if (this.activeTertiaryId && tertiary && !this.sleepingIds.has(this.activeTertiaryId)) {
+      visibleBounds.set(this.activeTertiaryId, tertiary);
     }
 
     this.views.forEach((managed, serviceId) => {

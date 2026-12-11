@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Camera,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -9,6 +10,8 @@ import {
   Paperclip,
   QrCode,
   Send,
+  Settings,
+  Share2,
   Square,
   Trash2,
   Upload,
@@ -30,12 +33,15 @@ export function SharedShelfDrawer(): React.ReactElement {
   const config = useAppStore((s) => s.config);
   const shelfItems = useAppStore((s) => s.shelfItems);
   const closeDrawer = useAppStore((s) => s.closeDrawer);
+  const openModal = useAppStore((s) => s.openModal);
   const addLocalFilesToShelf = useAppStore((s) => s.addLocalFilesToShelf);
   const copyShelfItem = useAppStore((s) => s.copyShelfItem);
   const pasteShelfItem = useAppStore((s) => s.pasteShelfItem);
   const removeShelfItem = useAppStore((s) => s.removeShelfItem);
   const clearShelf = useAppStore((s) => s.clearShelf);
   const startShelfDrag = useAppStore((s) => s.startShelfDrag);
+  const captureClipboardToShelf = useAppStore((s) => s.captureClipboardToShelf);
+  const openBroadcastModal = useAppStore((s) => s.openBroadcastModal);
   const lanStatus = useAppStore((s) => s.lanStatus);
   const startLanSync = useAppStore((s) => s.startLanSync);
   const stopLanSync = useAppStore((s) => s.stopLanSync);
@@ -129,6 +135,8 @@ export function SharedShelfDrawer(): React.ReactElement {
   };
 
   const lanExpanded = isLanCardOpen || lanStatus.running;
+  const isLanActive = lanStatus.running && Boolean(lanStatus.pairingPayload);
+  const showLanDisabledGate = !config.settings.lanSyncEnabled && !lanStatus.running;
   const qrImgSrc = lanStatus.qrSvg
     ? `data:image/svg+xml;utf8,${encodeURIComponent(lanStatus.qrSvg)}`
     : null;
@@ -214,7 +222,32 @@ export function SharedShelfDrawer(): React.ReactElement {
                 dark:border-slate-800"
               data-testid="lan-pairing-panel"
             >
-              {!lanStatus.running || !lanStatus.pairingPayload ? (
+              {showLanDisabledGate && (
+                <>
+                  <p
+                    className="text-[10px] text-slate-500 dark:text-slate-400"
+                    data-testid="lan-disabled-notice"
+                  >
+                    LAN Sync is off by default (enable in Settings to open local HTTPS pairing).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeDrawer();
+                      openModal('settings');
+                    }}
+                    data-testid="btn-open-settings-lan"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg
+                      border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium
+                      text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900
+                      dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                    <span>Open Settings to Enable LAN Sync</span>
+                  </button>
+                </>
+              )}
+              {!showLanDisabledGate && !isLanActive && (
                 <>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400">
                     Sync workspaces &amp; transfer photos over local HTTPS Wi-Fi or Tailscale.
@@ -234,7 +267,8 @@ export function SharedShelfDrawer(): React.ReactElement {
                     <span>Start LAN QR Pairing</span>
                   </button>
                 </>
-              ) : (
+              )}
+              {isLanActive && lanStatus.pairingPayload && (
                 <>
                   {qrImgSrc && (
                     <div className="flex justify-center rounded-lg bg-white p-2 shadow-inner">
@@ -343,6 +377,19 @@ export function SharedShelfDrawer(): React.ReactElement {
           <FolderOpen className="h-3.5 w-3.5 text-blue-500" />
           <span>Browse Local Files...</span>
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            captureClipboardToShelf();
+          }}
+          data-testid="btn-shelf-capture-clipboard"
+          className="mt-1.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg
+            border border-blue-500/30 bg-blue-500/10 px-2.5 py-1.5 text-[11px] font-medium
+            text-blue-700 hover:bg-blue-500/20 dark:border-blue-500/40 dark:text-blue-300"
+        >
+          <Camera className="h-3.5 w-3.5" />
+          <span>Capture Clipboard Photo</span>
+        </button>
       </div>
 
       {/* Staged Items List */}
@@ -448,6 +495,18 @@ export function SharedShelfDrawer(): React.ReactElement {
                     <span>→ Paste Split</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => openBroadcastModal(item)}
+                  data-testid={`btn-shelf-broadcast-${item.id}`}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600/15 px-2 py-1
+                    text-[10px] font-medium text-emerald-700 hover:bg-emerald-600/25
+                    dark:text-emerald-300"
+                >
+                  <Share2 className="h-3 w-3" />
+                  <span>Broadcast</span>
+                </button>
               </div>
             </div>
           ))

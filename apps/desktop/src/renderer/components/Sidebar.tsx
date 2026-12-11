@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
+  Inbox,
   Lock,
   Mic,
   Moon,
@@ -22,7 +23,11 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import { resolveEffectiveRecipe, type ServiceInstance } from '@onechat/shared';
+import {
+  isWorkspaceInQuietHours,
+  resolveEffectiveRecipe,
+  type ServiceInstance,
+} from '@onechat/shared';
 import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
 import { computeWorkspaceBadges, isDndCurrentlyActive } from '../lib/utils';
 
@@ -34,9 +39,12 @@ export function Sidebar(): React.ReactElement {
   const config = useAppStore((s) => s.config);
   const badges = useAppStore((s) => s.badges);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
+  const serviceMetrics = useAppStore((s) => s.serviceMetrics);
   const activeAudioIds = useAppStore((s) => s.activeAudioIds);
   const shelfItems = useAppStore((s) => s.shelfItems);
   const notifications = useAppStore((s) => s.notifications);
+  const connectorStatuses = useAppStore((s) => s.connectorStatuses);
+  const nativeThreads = useAppStore((s) => s.nativeThreads);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const isPrivacyBlurred = useAppStore((s) => s.isPrivacyBlurred);
   const menuServiceId = useAppStore((s) => s.contextMenuServiceId);
@@ -69,9 +77,15 @@ export function Sidebar(): React.ReactElement {
   }, [menuServiceId, setMenuServiceId]);
 
   const activeWorkspace = getActiveWorkspace(config);
+  const activeWsQuiet = activeWorkspace ? isWorkspaceInQuietHours(activeWorkspace) : false;
+  const hideActiveWsBadges = activeWsQuiet && activeWorkspace?.workSchedule?.hideBadges !== false;
   const orderedWorkspaces = [...config.workspaces].sort((a, b) => a.order - b.order);
   const services = activeWorkspace ? getWorkspaceServices(config, activeWorkspace.id) : [];
   const unreadNotifCount = notifications.filter((item) => !item.read).length;
+  const isTelegramNativeConnected = connectorStatuses.some(
+    (entry) => entry.connectorId === 'telegram' && entry.state === 'connected',
+  );
+  const nativeUnreadCount = nativeThreads.reduce((sum, thread) => sum + thread.unreadCount, 0);
   const dndActive = isDndCurrentlyActive(config.settings);
 
   const handleServiceClick = (event: React.MouseEvent, service: ServiceInstance): void => {
@@ -100,13 +114,17 @@ export function Sidebar(): React.ReactElement {
       <div className="flex w-full flex-col items-center gap-1.5 border-b border-slate-200/80 pb-2 dark:border-slate-800">
         {orderedWorkspaces.map((ws) => {
           const isActive = activeWorkspace?.id === ws.id;
-          const wsBadge = computeWorkspaceBadges(ws.id, config.services, badges);
+          const isQuiet = isWorkspaceInQuietHours(ws);
+          const hideWsBadges = isQuiet && ws.workSchedule?.hideBadges !== false;
+          const wsBadge = hideWsBadges
+            ? { direct: 0, indirect: 0 }
+            : computeWorkspaceBadges(ws.id, config.services, badges);
           return (
             <div key={ws.id} className="group relative flex w-full items-center justify-center">
               <button
                 type="button"
                 onClick={() => switchWorkspace(ws.id)}
-                title={`${ws.name}${ws.isMuted ? ' (Muted)' : ''}`}
+                title={`${ws.name}${ws.isMuted ? ' (Muted)' : ''}${isQuiet ? ' (Quiet Hours)' : ''}`}
                 aria-label={`Workspace ${ws.name}`}
                 data-testid={`workspace-btn-${ws.id}`}
                 className={`relative flex h-9 w-11 items-center justify-center rounded-xl text-base
@@ -117,8 +135,18 @@ export function Sidebar(): React.ReactElement {
                   }`}
               >
                 <span aria-hidden="true">{ws.icon}</span>
+                {isQuiet && (
+                  <span
+                    data-testid={`ws-quiet-indicator-${ws.id}`}
+                    title="Workspace in quiet hours"
+                    className="absolute -bottom-1 -left-1 text-[10px] leading-none"
+                  >
+                    🌙
+                  </span>
+                )}
                 {wsBadge.direct > 0 && (
                   <span
+                    data-testid={`ws-badge-direct-${ws.id}`}
                     className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center
                       justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white"
                   >
@@ -126,7 +154,10 @@ export function Sidebar(): React.ReactElement {
                   </span>
                 )}
                 {wsBadge.direct === 0 && wsBadge.indirect > 0 && (
-                  <span className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-blue-500" />
+                  <span
+                    data-testid={`ws-badge-indirect-${ws.id}`}
+                    className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-blue-500"
+                  />
                 )}
                 {ws.isMuted && (
                   <span
@@ -180,10 +211,18 @@ export function Sidebar(): React.ReactElement {
           const recipe = resolveEffectiveRecipe(service);
           const isPrimary = activeWorkspace?.activeServiceId === service.id;
           const isSplit = activeWorkspace?.splitServiceId === service.id;
+          const isTertiary = activeWorkspace?.tertiaryServiceId === service.id;
           const isSleeping = sleepingIds.includes(service.id);
           const hasAudio = activeAudioIds.includes(service.id);
           const isMuted = service.isMuted || service.audioMuted;
-          const badge = badges[service.id];
+          const badge = hideActiveWsBadges ? undefined : badges[service.id];
+          const metric = serviceMetrics[service.id];
+          let ramTooltipSuffix = '';
+          if (isSleeping && metric && metric.lastKnownMemoryMb > 0) {
+            ramTooltipSuffix = ` · Freed ${Math.round(metric.lastKnownMemoryMb)} MB`;
+          } else if (!isSleeping && metric && metric.memoryMb > 0) {
+            ramTooltipSuffix = ` · ${Math.round(metric.memoryMb)} MB`;
+          }
 
           return (
             <div
@@ -202,7 +241,10 @@ export function Sidebar(): React.ReactElement {
                 type="button"
                 onClick={(event) => handleServiceClick(event, service)}
                 onContextMenu={(event) => handleOpenContextMenu(event, service.id)}
-                title={`${service.name} (Click: Open, Shift+Click: Split Pane, Right-Click: Options)`}
+                title={
+                  `${service.name}${ramTooltipSuffix} ` +
+                  '(Click: Open, Shift+Click: Split Pane, Right-Click: Options)'
+                }
                 aria-label={service.name}
                 data-testid={`service-icon-${service.id}`}
                 style={{ backgroundColor: recipe.accentColor }}
@@ -223,6 +265,17 @@ export function Sidebar(): React.ReactElement {
                     title="Right split pane"
                   >
                     R
+                  </span>
+                )}
+
+                {/* Tertiary pane badge */}
+                {isTertiary && (
+                  <span
+                    className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center
+                      rounded-full bg-emerald-600 text-[9px] font-bold text-white shadow"
+                    title="Third tiled pane"
+                  >
+                    3
                   </span>
                 )}
 
@@ -302,6 +355,35 @@ export function Sidebar(): React.ReactElement {
 
       {/* Bottom Utility Stack */}
       <div className="flex w-full flex-col items-center gap-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => toggleDrawer('nativeInbox')}
+          title="Unified Native Inbox (Telegram Hybrid)"
+          aria-label="Unified Native Inbox"
+          data-testid="btn-drawer-native-inbox"
+          className={`relative flex h-9 w-11 items-center justify-center rounded-lg transition ${
+            activeDrawer === 'nativeInbox'
+              ? 'bg-sky-600 text-white'
+              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Inbox className="h-4 w-4" />
+          {nativeUnreadCount > 0 && (
+            <span
+              className="absolute right-1 top-0.5 flex h-4 min-w-[14px] items-center
+                justify-center rounded-full bg-sky-500 px-1 text-[9px] font-bold text-white"
+            >
+              {nativeUnreadCount > 99 ? '99+' : nativeUnreadCount}
+            </span>
+          )}
+          {nativeUnreadCount === 0 && isTelegramNativeConnected && (
+            <span
+              className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-500"
+              title="Telegram native connector online"
+            />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() => toggleDrawer('shelf')}

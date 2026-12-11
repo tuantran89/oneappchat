@@ -1,0 +1,182 @@
+import { createDefaultConfig } from '@onechat/shared';
+import { matchInternalServiceForUrl } from '../url-router';
+
+describe('url-router matchInternalServiceForUrl', () => {
+  it('returns null when internalUrlRoutingEnabled is false or URL is unsafe', () => {
+    const config = createDefaultConfig();
+    config.settings.internalUrlRoutingEnabled = false;
+    expect(matchInternalServiceForUrl('https://chat.zalo.me/thread/1', config)).toBeNull();
+
+    config.settings.internalUrlRoutingEnabled = true;
+    const jsScheme = ['javascript', ':alert(1)'].join('');
+    expect(matchInternalServiceForUrl(jsScheme, config)).toBeNull();
+    expect(matchInternalServiceForUrl('file:///C:/test.txt', config)).toBeNull();
+  });
+
+  it('never intercepts SSO auth hosts, OAuth/SAML popups, or download/promo traps', () => {
+    const config = createDefaultConfig();
+    config.services.push({
+      id: 'svc-slack-work',
+      workspaceId: 'ws-work',
+      recipeId: 'slack',
+      name: 'Slack',
+      url: 'https://app.slack.com/client',
+      customCss: '',
+      isMuted: false,
+      audioMuted: false,
+      zoomFactor: 1,
+      hibernationMinutes: 30,
+      order: 3,
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(
+      matchInternalServiceForUrl(
+        'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+        config,
+      ),
+    ).toBeNull();
+    expect(
+      matchInternalServiceForUrl('https://accounts.google.com/o/oauth2/auth', config),
+    ).toBeNull();
+    expect(
+      matchInternalServiceForUrl(
+        'https://teams.microsoft.com/oauth2/authorize?client_id=abc',
+        config,
+      ),
+    ).toBeNull();
+    expect(matchInternalServiceForUrl('https://slack.com/downloads/windows', config)).toBeNull();
+    expect(matchInternalServiceForUrl('https://app.slack.com/download', config)).toBeNull();
+    expect(matchInternalServiceForUrl('https://zalo.me/pc', config)).toBeNull();
+    expect(matchInternalServiceForUrl('https://www.zalo.me/pc/download', config)).toBeNull();
+  });
+
+  it('matches built-in recipe services, skips sourceServiceId & disableInternalRouting, and prefers active workspace', () => {
+    const config = createDefaultConfig();
+    config.activeWorkspaceId = 'ws-work';
+    config.services.push({
+      id: 'svc-zalo-personal',
+      workspaceId: 'ws-personal',
+      recipeId: 'zalo',
+      name: 'Zalo Personal',
+      url: 'https://chat.zalo.me',
+      customCss: '',
+      isMuted: false,
+      audioMuted: false,
+      zoomFactor: 1,
+      hibernationMinutes: 30,
+      order: 1,
+      createdAt: new Date().toISOString(),
+    });
+
+    // Prefers active workspace Zalo over personal Zalo
+    const matchedActive = matchInternalServiceForUrl(
+      'https://chat.zalo.me/c/999',
+      config,
+      'svc-telegram-work',
+    );
+    expect(matchedActive?.id).toBe('svc-zalo-work');
+
+    // Switching active workspace prefers personal Zalo
+    config.activeWorkspaceId = 'ws-personal';
+    const matchedPersonal = matchInternalServiceForUrl(
+      'https://chat.zalo.me/c/999',
+      config,
+      'svc-telegram-work',
+    );
+    expect(matchedPersonal?.id).toBe('svc-zalo-personal');
+
+    // Skips sourceServiceId (self-routing) and falls back to the other Zalo instance
+    const crossAccount = matchInternalServiceForUrl(
+      'https://chat.zalo.me/c/999',
+      config,
+      'svc-zalo-personal',
+    );
+    expect(crossAccount?.id).toBe('svc-zalo-work');
+
+    // Respects disableInternalRouting flag
+    const workZalo = config.services.find((s) => s.id === 'svc-zalo-work');
+    if (workZalo) {
+      workZalo.disableInternalRouting = true;
+    }
+    expect(
+      matchInternalServiceForUrl('https://chat.zalo.me/c/999', config, 'svc-zalo-personal'),
+    ).toBeNull();
+
+    // Matches recipe alias (teams.microsoft.com -> teams.cloud.microsoft service)
+    const matchedTeams = matchInternalServiceForUrl(
+      'https://teams.microsoft.com/l/meetup-join/19%3ameeting',
+      config,
+      'svc-zalo-work',
+    );
+    expect(matchedTeams?.id).toBe('svc-teams-work');
+  });
+
+  it('matches custom services by hostname and non-root path prefix with longest-prefix preference', () => {
+    const config = createDefaultConfig();
+    const now = new Date().toISOString();
+    config.services.push(
+      {
+        id: 'svc-custom-root',
+        workspaceId: 'ws-work',
+        recipeId: 'custom',
+        name: 'Intranet',
+        url: 'https://corp.example.com/',
+        customCss: '',
+        isMuted: false,
+        audioMuted: false,
+        zoomFactor: 1,
+        hibernationMinutes: 30,
+        order: 10,
+        createdAt: now,
+      },
+      {
+        id: 'svc-custom-wiki',
+        workspaceId: 'ws-work',
+        recipeId: 'custom',
+        name: 'Corp Wiki',
+        url: 'https://corp.example.com/wiki',
+        customCss: '',
+        isMuted: false,
+        audioMuted: false,
+        zoomFactor: 1,
+        hibernationMinutes: 30,
+        order: 11,
+        createdAt: now,
+      },
+      {
+        id: 'svc-custom-jira',
+        workspaceId: 'ws-personal',
+        recipeId: 'custom',
+        name: 'Jira',
+        url: 'https://tracker.example.com/jira/',
+        customCss: '',
+        isMuted: false,
+        audioMuted: false,
+        zoomFactor: 1,
+        hibernationMinutes: 30,
+        order: 12,
+        createdAt: now,
+      },
+    );
+
+    // Longest matching prefix wins (/wiki over /)
+    expect(matchInternalServiceForUrl('https://corp.example.com/wiki/onboarding', config)?.id).toBe(
+      'svc-custom-wiki',
+    );
+
+    // Non-matching path falls back to root custom app
+    expect(matchInternalServiceForUrl('https://corp.example.com/news', config)?.id).toBe(
+      'svc-custom-root',
+    );
+
+    // Path prefix must match segment boundary (/jira-other does not match /jira)
+    expect(
+      matchInternalServiceForUrl('https://tracker.example.com/jira/browse/OC-1', config)?.id,
+    ).toBe('svc-custom-jira');
+    expect(
+      matchInternalServiceForUrl('https://tracker.example.com/jira-other/1', config),
+    ).toBeNull();
+    expect(matchInternalServiceForUrl('https://unrelated.example.com/page', config)).toBeNull();
+  });
+});

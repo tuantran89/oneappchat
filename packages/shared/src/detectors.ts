@@ -3,6 +3,121 @@ import type { BadgeCount, RecipeId } from './index';
 const MAX_BADGE_COUNT = 9999;
 
 /**
+ * DOM scoping and attribute filter metadata used by service preloads to observe
+ * unread badge changes without attaching broad characterData observers to the full page.
+ */
+export interface RecipeBadgeTarget {
+  containerSelectors: readonly string[];
+  badgeSelectors: readonly string[];
+  attributes: readonly string[];
+}
+
+const OBSERVED_BADGE_ATTRIBUTES: readonly string[] = [
+  'class',
+  'aria-label',
+  'data-testid',
+  'data-tid',
+  'data-icon',
+  'data-id',
+  'data-qa',
+  'data-inp',
+  'data-onechat-unread',
+];
+
+/**
+ * Per-recipe DOM container, unread badge, and observed attribute selectors.
+ */
+export const RECIPE_BADGE_TARGETS: Record<RecipeId, RecipeBadgeTarget> = {
+  zalo: {
+    containerSelectors: [
+      '#conversationListId',
+      '#sidebarNav',
+      '[data-id="div_Main_TabMsg"]',
+      '[role="navigation"]',
+    ],
+    badgeSelectors: [
+      '[data-id*="unread"]',
+      '.conv-unread',
+      '.unread-count',
+      '[class*="badge-unread"]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  telegram: {
+    containerSelectors: ['#LeftColumn', '#column-left', '.chatlist-top', '.chat-list'],
+    badgeSelectors: ['.Badge.unread', '.dialog-subtitle-badge-unread', '.unread-count'],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  messenger: {
+    containerSelectors: [
+      '[role="navigation"]',
+      '[aria-label*="Chats" i]',
+      '[data-testid="mwthreadlist-item-list"]',
+    ],
+    badgeSelectors: [
+      '[data-testid*="unread"]',
+      '[aria-label*="unread message" i]',
+      '[aria-label*="unread chat" i]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  whatsapp: {
+    containerSelectors: ['#pane-side', '#side', '[aria-label*="Chat list" i]'],
+    badgeSelectors: [
+      '[data-testid="icon-unread-count"]',
+      'span[aria-label*="unread message" i]',
+      '[data-testid="muted"]',
+      '[data-icon="muted"]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  discord: {
+    containerSelectors: [
+      'nav[aria-label*="Servers" i]',
+      'nav[aria-label*="Channels" i]',
+      '[class*="sidebar"]',
+    ],
+    badgeSelectors: [
+      '[class*="numberBadge"]',
+      '[class*="unreadImportant"]',
+      '[class*="modeUnread"]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  slack: {
+    containerSelectors: [
+      '.p-channel_sidebar',
+      '[data-qa="channel_sidebar"]',
+      '[role="navigation"]',
+    ],
+    badgeSelectors: [
+      '.p-channel_sidebar__badge',
+      '[data-qa="channel_sidebar_badge"]',
+      '.p-channel_sidebar__channel--unread',
+      '[data-qa="channel_sidebar_name_unread"]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  teams: {
+    containerSelectors: ['[data-tid="app-bar"]', '[data-tid="chat-list"]', '[role="navigation"]'],
+    badgeSelectors: [
+      '[data-tid="app-bar-badge"]',
+      '[data-tid*="unread-badge"]',
+      '[class*="unread-badge"]',
+      '[aria-label*="unread" i][role="status"]',
+      '[data-tid*="chat-list-item"][aria-label*="unread" i]',
+      '[data-inp*="unread"]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  custom: {
+    containerSelectors: ['nav', '[role="navigation"]', 'aside'],
+    badgeSelectors: ['[data-onechat-unread]'],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+};
+
+/**
  * Clamp and sanitize a numeric unread count to a non-negative integer.
  *
  * @param value - Raw candidate number.

@@ -1,6 +1,6 @@
 {
   "name": "@onechat/desktop",
-  "version": "1.0.3",
+  "version": "1.1.2",
   "private": true,
   "description": "OneChatApp Electron desktop shell",
   "author": "OneChatApp",
@@ -13,7 +13,10 @@
     "package:win": "electron-vite build && electron-builder --win --x64 --config electron-builder.yml",
     "test:e2e": "playwright test"
   },
-  "dependencies": {},
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "node-sqlite3-wasm": "^0.8.61"
+  },
   "devDependencies": {
     "@onechat/shared": "workspace:*",
     "@playwright/test": "^1.49.0",

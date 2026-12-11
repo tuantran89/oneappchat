@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -13,11 +16,13 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ClientCertRequest
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebStorage
@@ -53,9 +58,11 @@ import kotlin.math.roundToInt
 class ServiceWebViewPool(
     private val activity: AppCompatActivity,
     private val shelfManager: ShelfAndChooserManager,
+    private val appLinkManager: NativeAppLinkManager,
     private val onBadgeReported: (serviceId: String, direct: Int, indirect: Int) -> Unit,
     private val onNotificationReported: (serviceId: String, title: String, body: String) -> Unit,
     private val onHibernationChanged: (hibernatedMap: JSONObject) -> Unit,
+    private val onAuthStateChanged: (serviceId: String, authenticated: Boolean) -> Unit = { _, _ -> },
 ) {
 
     data class RectBounds(
@@ -83,9 +90,11 @@ class ServiceWebViewPool(
         val nonce: String,
         var appliedMode: String,
         var showFocusChatList: Boolean = false,
+        var mobileResponsivePane: String = "list",
         var activeFindQuery: String = "",
         var forceDesktopUaForCompat: Boolean = false,
         var lastTrapRecoveryAtMs: Long = 0L,
+        var usedTeamsComFallback: Boolean = false,
     )
 
     val serviceStageLayout: FrameLayout = FrameLayout(activity).apply {
@@ -112,6 +121,7 @@ class ServiceWebViewPool(
     private val slots = LinkedHashMap<String, ServiceSlot>()
     private val hibernated = ConcurrentHashMap<String, Boolean>()
     private val focusChatListFlags = ConcurrentHashMap<String, Boolean>()
+    private val lastKnownAuthStates = ConcurrentHashMap<String, Boolean>()
 
     private var primaryServiceId: String? = null
     private var secondaryServiceId: String? = null
@@ -268,7 +278,11 @@ class ServiceWebViewPool(
         val activeId = primaryServiceId ?: return false
         if (hibernated[activeId] == true) return false
         val slot = slots[activeId] ?: return false
-        return serviceStageLayout.visibility == View.VISIBLE && slot.webView.canGoBack()
+        if (serviceStageLayout.visibility != View.VISIBLE) return false
+        if (slot.appliedMode == "mobile-responsive" && slot.mobileResponsivePane == "chat") {
+            return true
+        }
+        return slot.webView.canGoBack()
     }
 
     fun handleBackPress(): Boolean {
@@ -284,6 +298,14 @@ class ServiceWebViewPool(
         if (!canHandleBackPress()) return false
         val activeId = primaryServiceId ?: return false
         val slot = slots[activeId] ?: return false
+        if (slot.appliedMode == "mobile-responsive" && slot.mobileResponsivePane == "chat") {
+            slot.mobileResponsivePane = "list"
+            slot.webView.evaluateJavascript(
+                "(function(){ if (typeof window.__onechatGoBackToList === 'function') { window.__onechatGoBackToList(); } else { window.__onechatMobilePane = 'list'; if (typeof window.__onechatSyncLayout === 'function') window.__onechatSyncLayout(); } })();",
+                null,
+            )
+            return true
+        }
         slot.webView.goBack()
         return true
     }
@@ -508,6 +530,973 @@ class ServiceWebViewPool(
         slot.webView.clearMatches()
     }
 
+    /**
+     * Captures the active service's live login QR code or phone pairing code with smart polling,
+     * automatic Telegram Desktop-UA QR activation, and crisp `<svg>`/`<canvas>`/`<img>` rasterization.
+     */
+    fun captureServiceLoginQr(
+        serviceId: String,
+        modeHint: String = "auto",
+        onResult: (JSONObject) -> Unit,
+    ) {
+        val runCapture = {
+            val slot = slots[serviceId] ?: ensureSlot(serviceId)
+            val descriptor = descriptors[serviceId]
+            if (slot == null || descriptor == null) {
+                onResult(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("authenticated", false)
+                        .put("error", "Service WebView is not active."),
+                )
+            } else {
+                // Ensure active WebView is attached and laid out (even if overlayActive == true)
+                if (slot.webView.parent == null || slot.webView.width <= 0) {
+                    applyStageVisibilityAndBounds()
+                }
+
+                val normalizedHint = modeHint.trim().lowercase().ifEmpty { "auto" }
+                var reloadedForTelegramQr = false
+                if (
+                    descriptor.recipeId == "telegram" &&
+                    normalizedHint == "qr" &&
+                    slot.webView.settings.userAgentString != DESKTOP_CHROME_UA
+                ) {
+                    slot.forceDesktopUaForCompat = true
+                    configureWebSettings(
+                        webView = slot.webView,
+                        recipeId = "telegram",
+                        mode = slot.appliedMode,
+                        zoomFactor = descriptor.zoomFactor,
+                        forceCompat = true,
+                    )
+                    slot.webView.loadUrl(descriptor.url)
+                    reloadedForTelegramQr = true
+                }
+
+                val maxAttempts = if (reloadedForTelegramQr) 12 else 10
+                val initialDelayMs = if (reloadedForTelegramQr) 950L else 0L
+
+                fun pollAttempt(attempt: Int) {
+                    val activeSlot = slots[serviceId]
+                    val activeDesc = descriptors[serviceId]
+                    if (activeSlot == null || activeDesc == null) {
+                        onResult(
+                            JSONObject()
+                                .put("ok", false)
+                                .put("authenticated", false)
+                                .put("error", "Service WebView is not active."),
+                        )
+                        return
+                    }
+
+                    val shouldToggle = (normalizedHint == "qr" || normalizedHint == "phone-code") &&
+                        (attempt % 2 == 0 || (reloadedForTelegramQr && attempt == 2))
+                    val probeScript = buildLoginQrProbeScript(
+                        recipeId = activeDesc.recipeId,
+                        modeHint = normalizedHint,
+                        performToggle = shouldToggle,
+                    )
+
+                    activeSlot.webView.evaluateJavascript(probeScript) { raw ->
+                        val probeData = decodeEvaluateJsJson(raw)
+                        val isAuth = probeData?.optBoolean("authenticated", false) == true
+                        val pageUrl = probeData?.optString("pageUrl", "")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() && it != "null" }
+                            ?: activeSlot.webView.url
+
+                        if (isAuth) {
+                            lastKnownAuthStates[serviceId] = true
+                            onAuthStateChanged(serviceId, true)
+                            val out = JSONObject()
+                                .put("ok", true)
+                                .put("authenticated", true)
+                            if (!pageUrl.isNullOrBlank()) {
+                                out.put("pageUrl", pageUrl)
+                            }
+                            onResult(out)
+                            return@evaluateJavascript
+                        }
+
+                        val directDataUrl = probeData?.optString("directDataUrl", "")
+                            ?.takeIf { it.startsWith("data:image/") }
+                        val pairingCode = probeData?.optString("pairingCode", "")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() && it != "null" }
+                        val svgRasterizing = probeData?.optBoolean("svgRasterizing", false) == true
+                        val clickedToggle = probeData?.optBoolean("clickedToggle", false) == true
+                        val qrTag = probeData?.optString("qrTag", "")?.uppercase() ?: ""
+                        val rectObj = probeData?.optJSONObject("rect")
+                        val dpr = probeData?.optDouble("dpr", 1.0)
+                            ?.takeIf { !it.isNaN() && it > 0.0 } ?: 1.0
+
+                        // Immediate success when direct rasterized QR or pairing code is ready;
+                        // also attach fallback Skia crop when a bounding rect is known.
+                        if (!directDataUrl.isNullOrBlank() || !pairingCode.isNullOrBlank()) {
+                            val out = JSONObject()
+                                .put("ok", true)
+                                .put("authenticated", false)
+                            if (!directDataUrl.isNullOrBlank()) {
+                                out.put("qrImageDataUrl", directDataUrl)
+                                if (rectObj != null) {
+                                    val fallbackCrop = captureWebViewQrBitmapDataUrl(
+                                        activeSlot.webView,
+                                        rectObj,
+                                        dpr,
+                                    )
+                                    if (!fallbackCrop.isNullOrBlank()) {
+                                        out.put("fallbackQrImageDataUrl", fallbackCrop)
+                                    }
+                                }
+                            }
+                            if (!pairingCode.isNullOrBlank()) {
+                                out.put("pairingCode", pairingCode)
+                            }
+                            if (!pageUrl.isNullOrBlank()) {
+                                out.put("pageUrl", pageUrl)
+                            }
+                            onResult(out)
+                            return@evaluateJavascript
+                        }
+
+                        // For SVG QRs (e.g. Telegram qr-code-styling <clipPath>), capture exact
+                        // Skia-rendered WebView pixels after one paint frame so center sticker
+                        // hiding and white background take effect cleanly.
+                        if (qrTag == "SVG" && rectObj != null && !clickedToggle) {
+                            mainHandler.postDelayed({
+                                val liveSlot = slots[serviceId]
+                                val cropped = if (liveSlot != null) {
+                                    captureWebViewQrBitmapDataUrl(liveSlot.webView, rectObj, dpr)
+                                } else {
+                                    null
+                                }
+                                if (!cropped.isNullOrBlank()) {
+                                    val out = JSONObject()
+                                        .put("ok", true)
+                                        .put("authenticated", false)
+                                        .put("qrImageDataUrl", cropped)
+                                    if (!pageUrl.isNullOrBlank()) {
+                                        out.put("pageUrl", pageUrl)
+                                    }
+                                    onResult(out)
+                                } else if (attempt < maxAttempts - 1) {
+                                    mainHandler.postDelayed({ pollAttempt(attempt + 1) }, 450L)
+                                } else {
+                                    val failOut = JSONObject()
+                                        .put("ok", false)
+                                        .put("authenticated", false)
+                                        .put(
+                                            "error",
+                                            "Login QR code is still loading in WebView. Wait 2 seconds and tap Refresh QR.",
+                                        )
+                                    if (!pageUrl.isNullOrBlank()) {
+                                        failOut.put("pageUrl", pageUrl)
+                                    }
+                                    onResult(failOut)
+                                }
+                            }, 90L)
+                            return@evaluateJavascript
+                        }
+
+                        // Keep polling while QR token loads, toggle settles, or SVG rasterizes
+                        val isFinalAttempt = attempt >= maxAttempts - 1
+                        if (!isFinalAttempt && (svgRasterizing || clickedToggle || rectObj == null || attempt < 2)) {
+                            mainHandler.postDelayed({ pollAttempt(attempt + 1) }, 450L)
+                            return@evaluateJavascript
+                        }
+
+                        // Fallback: crop the detected QR element rect from live WebView canvas
+                        if (rectObj != null) {
+                            val cropped = captureWebViewQrBitmapDataUrl(activeSlot.webView, rectObj, dpr)
+                            if (!cropped.isNullOrBlank()) {
+                                val out = JSONObject()
+                                    .put("ok", true)
+                                    .put("authenticated", false)
+                                    .put("qrImageDataUrl", cropped)
+                                if (!pageUrl.isNullOrBlank()) {
+                                    out.put("pageUrl", pageUrl)
+                                }
+                                onResult(out)
+                                return@evaluateJavascript
+                            }
+                        }
+
+                        if (!isFinalAttempt) {
+                            mainHandler.postDelayed({ pollAttempt(attempt + 1) }, 450L)
+                            return@evaluateJavascript
+                        }
+
+                        val failOut = JSONObject()
+                            .put("ok", false)
+                            .put("authenticated", false)
+                            .put("error", "Login QR code is still loading in WebView. Wait 2 seconds and tap Refresh QR.")
+                        if (!pageUrl.isNullOrBlank()) {
+                            failOut.put("pageUrl", pageUrl)
+                        }
+                        onResult(failOut)
+                    }
+                }
+
+                if (initialDelayMs > 0L) {
+                    mainHandler.postDelayed({ pollAttempt(0) }, initialDelayMs)
+                } else {
+                    pollAttempt(0)
+                }
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCapture()
+        } else {
+            mainHandler.post { runCapture() }
+        }
+    }
+
+    /**
+     * Switches Telegram Web to its phone-number login view so the user can receive a 5-digit
+     * login code directly in their installed Telegram app notification.
+     */
+    fun switchTelegramToPhoneLogin(
+        serviceId: String,
+        onResult: (JSONObject) -> Unit,
+    ) {
+        switchServiceLoginMethod(serviceId, "phone", onResult)
+    }
+
+    /**
+     * Switches a service's active sign-in flow:
+     * - `"phone"`: clicks Telegram's "Log in by phone Number" button inside `web.telegram.org/a/`.
+     * - `"qr"`: clicks the QR login toggle (Telegram / Zalo).
+     * - `"teams-com"`: navigates Microsoft Teams to `https://teams.microsoft.com/v2/`.
+     */
+    fun switchServiceLoginMethod(
+        serviceId: String,
+        method: String,
+        onResult: (JSONObject) -> Unit,
+    ) {
+        val runSwitch = {
+            val slot = slots[serviceId] ?: ensureSlot(serviceId)
+            val descriptor = descriptors[serviceId]
+            val normalizedMethod = method.trim().lowercase()
+            if (slot == null || descriptor == null) {
+                onResult(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("error", "Service WebView is not active."),
+                )
+            } else if (normalizedMethod == "teams-com") {
+                slot.usedTeamsComFallback = true
+                descriptor.url = TEAMS_COM_FALLBACK_URL
+                slot.webView.stopLoading()
+                slot.webView.loadUrl(TEAMS_COM_FALLBACK_URL)
+                onResult(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("url", TEAMS_COM_FALLBACK_URL),
+                )
+            } else if (normalizedMethod == "phone" || normalizedMethod == "qr") {
+                val modeJson = JSONObject.quote(normalizedMethod)
+                val script = """
+                    (function() {
+                      try {
+                        var mode = $modeJson;
+                        function isShown(el) {
+                          if (!el) return false;
+                          var st = window.getComputedStyle(el);
+                          if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') === 0) return false;
+                          var r = el.getBoundingClientRect();
+                          return r.width >= 16 && r.height >= 16;
+                        }
+                        if (mode === 'phone') {
+                          if (document.querySelector('input#sign-in-phone-number, input[type="tel"], input[inputmode="tel"]')) {
+                            return JSON.stringify({ ok: true, alreadyActive: true });
+                          }
+                        }
+                        var nodes = document.querySelectorAll('button, a, [role="button"], [role="tab"], span');
+                        for (var i = 0; i < nodes.length; i++) {
+                          var el = nodes[i];
+                          if (!isShown(el)) continue;
+                          var txt = (el.textContent || '').trim();
+                          if (!txt || txt.length > 80) continue;
+                          var matched = false;
+                          if (mode === 'phone') {
+                            matched = /(log\s*in\s*by\s*phone\s*number|sign\s*in\s*by\s*phone|đăng\s*nhập\s*bằng\s*số\s*điện\s*thoại)/i.test(txt);
+                          } else if (mode === 'qr') {
+                            matched = /(log\s*in\s*by\s*qr\s*code|đăng\s*nhập\s*bằng\s*mã\s*qr|với\s*mã\s*qr|mã\s*qr)/i.test(txt);
+                          }
+                          if (matched) {
+                            el.click();
+                            return JSON.stringify({ ok: true, clicked: true });
+                          }
+                        }
+                        return JSON.stringify({ ok: false });
+                      } catch (err) {
+                        return JSON.stringify({ ok: false });
+                      }
+                    })();
+                """.trimIndent()
+                slot.webView.evaluateJavascript(script) { raw ->
+                    val data = decodeEvaluateJsJson(raw)
+                    val ok = data?.optBoolean("ok", false) == true
+                    onResult(JSONObject().put("ok", ok))
+                }
+            } else {
+                onResult(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("error", "Unsupported login method: $normalizedMethod"),
+                )
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runSwitch()
+        } else {
+            mainHandler.post { runSwitch() }
+        }
+    }
+
+    /**
+     * Automates WhatsApp Web's "Link with phone number" flow by entering the user's international
+     * phone number, submitting "Next", polling for the 8-character pairing code (`XXXX-XXXX`),
+     * and copying it to the Android clipboard.
+     */
+    fun submitWhatsAppPhonePairing(
+        serviceId: String,
+        phoneNumber: String,
+        onResult: (JSONObject) -> Unit,
+    ) {
+        val runSubmit = {
+            val slot = slots[serviceId] ?: ensureSlot(serviceId)
+            val cleanPhone = phoneNumber.trim().replace(Regex("[^+0-9]"), "")
+            val digitCount = cleanPhone.count { it.isDigit() }
+            if (slot == null) {
+                onResult(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("error", "Service WebView is not active."),
+                )
+            } else if (digitCount < 7) {
+                onResult(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("error", "Enter a valid phone number with country code (e.g. +84912345678)."),
+                )
+            } else {
+                if (slot.webView.parent == null || slot.webView.width <= 0) {
+                    applyStageVisibilityAndBounds()
+                }
+                val normalizedPhone = if (cleanPhone.startsWith("+")) cleanPhone else "+$cleanPhone"
+
+                fun pollForPairingCode(attempt: Int) {
+                    val activeSlot = slots[serviceId]
+                    if (activeSlot == null) {
+                        onResult(JSONObject().put("ok", false).put("error", "Service WebView is not active."))
+                        return
+                    }
+                    val probeScript = buildLoginQrProbeScript(
+                        recipeId = "whatsapp",
+                        modeHint = "phone-code",
+                        performToggle = false,
+                    )
+                    activeSlot.webView.evaluateJavascript(probeScript) { raw ->
+                        val data = decodeEvaluateJsJson(raw)
+                        if (data?.optBoolean("authenticated", false) == true) {
+                            lastKnownAuthStates[serviceId] = true
+                            onAuthStateChanged(serviceId, true)
+                            onResult(
+                                JSONObject()
+                                    .put("ok", false)
+                                    .put("error", "WhatsApp is already signed in inside OneChatApp."),
+                            )
+                            return@evaluateJavascript
+                        }
+                        val code = data?.optString("pairingCode", "")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() && it != "null" }
+                        if (!code.isNullOrBlank()) {
+                            appLinkManager.copyPairingCode(code)
+                            onResult(
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("pairingCode", code),
+                            )
+                            return@evaluateJavascript
+                        }
+                        if (attempt < 13) {
+                            mainHandler.postDelayed({ pollForPairingCode(attempt + 1) }, 500L)
+                        } else {
+                            onResult(
+                                JSONObject()
+                                    .put("ok", false)
+                                    .put("error", "Could not retrieve 8-character code from WhatsApp Web. Verify the country code and try again."),
+                            )
+                        }
+                    }
+                }
+
+                fun fillPhoneAndSubmit(inputAttempt: Int) {
+                    val activeSlot = slots[serviceId]
+                    if (activeSlot == null) {
+                        onResult(JSONObject().put("ok", false).put("error", "Service WebView is not active."))
+                        return
+                    }
+                    val fillScript = buildWhatsAppPhoneFillScript(normalizedPhone)
+                    activeSlot.webView.evaluateJavascript(fillScript) { raw ->
+                        val data = decodeEvaluateJsJson(raw)
+                        val status = data?.optString("status", "") ?: ""
+                        when (status) {
+                            "authenticated" -> {
+                                lastKnownAuthStates[serviceId] = true
+                                onAuthStateChanged(serviceId, true)
+                                onResult(
+                                    JSONObject()
+                                        .put("ok", false)
+                                        .put("error", "WhatsApp is already signed in inside OneChatApp."),
+                                )
+                            }
+                            "code-ready" -> {
+                                val code = data?.optString("pairingCode", "")?.trim()
+                                if (!code.isNullOrBlank()) {
+                                    appLinkManager.copyPairingCode(code)
+                                    onResult(JSONObject().put("ok", true).put("pairingCode", code))
+                                } else {
+                                    mainHandler.postDelayed({ pollForPairingCode(0) }, 500L)
+                                }
+                            }
+                            "submitted" -> {
+                                mainHandler.postDelayed({ pollForPairingCode(0) }, 600L)
+                            }
+                            "clicked-toggle", "waiting-input" -> {
+                                if (inputAttempt < 5) {
+                                    mainHandler.postDelayed({ fillPhoneAndSubmit(inputAttempt + 1) }, 500L)
+                                } else {
+                                    onResult(
+                                        JSONObject()
+                                            .put("ok", false)
+                                            .put("error", "WhatsApp phone input did not appear. Open WhatsApp view and tap Link with phone number."),
+                                    )
+                                }
+                            }
+                            else -> {
+                                if (inputAttempt < 3) {
+                                    mainHandler.postDelayed({ fillPhoneAndSubmit(inputAttempt + 1) }, 500L)
+                                } else {
+                                    onResult(
+                                        JSONObject()
+                                            .put("ok", false)
+                                            .put("error", "Could not submit phone number on WhatsApp Web."),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                fillPhoneAndSubmit(0)
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runSubmit()
+        } else {
+            mainHandler.post { runSubmit() }
+        }
+    }
+
+    private fun buildWhatsAppPhoneFillScript(phoneNumber: String): String {
+        val phoneJson = JSONObject.quote(phoneNumber)
+        return """
+            (function() {
+              try {
+                if (document.querySelector('#pane-side, #side, #main')) {
+                  return JSON.stringify({ status: 'authenticated' });
+                }
+
+                var linkCodeEl = document.querySelector('[data-link-code]');
+                if (linkCodeEl) {
+                  var rawCode = (linkCodeEl.getAttribute('data-link-code') || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+                  if (rawCode.length === 8) {
+                    return JSON.stringify({ status: 'code-ready', pairingCode: rawCode.slice(0, 4) + '-' + rawCode.slice(4) });
+                  }
+                }
+
+                function isShown(el) {
+                  if (!el) return false;
+                  var st = window.getComputedStyle(el);
+                  if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') === 0) return false;
+                  var r = el.getBoundingClientRect();
+                  return r.width > 10 && r.height > 10;
+                }
+
+                var inputSelectors = [
+                  'input[type="tel"]',
+                  'input[inputmode="tel"]',
+                  'input[aria-label*="phone" i]',
+                  'input[aria-label*="number" i]',
+                  'input[placeholder*="phone" i]',
+                  'input[type="text"]'
+                ];
+                var phoneInput = null;
+                for (var s = 0; s < inputSelectors.length && !phoneInput; s++) {
+                  var candidates = document.querySelectorAll(inputSelectors[s]);
+                  for (var c = 0; c < candidates.length; c++) {
+                    if (isShown(candidates[c]) && !candidates[c].disabled && !candidates[c].readOnly) {
+                      phoneInput = candidates[c];
+                      break;
+                    }
+                  }
+                }
+
+                if (!phoneInput) {
+                  var triggers = document.querySelectorAll('button, a, [role="button"], span');
+                  for (var i = 0; i < triggers.length; i++) {
+                    var el = triggers[i];
+                    if (!isShown(el)) continue;
+                    var txt = (el.textContent || '').trim();
+                    if (txt && txt.length <= 64 && /link\s*with\s*phone\s*number|log\s*in\s*with\s*phone\s*number|liên\s*kết\s*bằng\s*số\s*điện\s*thoại/i.test(txt)) {
+                      el.click();
+                      return JSON.stringify({ status: 'clicked-toggle' });
+                    }
+                  }
+                  return JSON.stringify({ status: 'waiting-input' });
+                }
+
+                var targetVal = $phoneJson;
+                phoneInput.focus();
+                var proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+                var setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+                if (setter && typeof setter.set === 'function') {
+                  setter.set.call(phoneInput, targetVal);
+                } else {
+                  phoneInput.value = targetVal;
+                }
+                phoneInput.dispatchEvent(new Event('input', { bubbles: true }));
+                phoneInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+                var nextBtn = null;
+                var buttons = document.querySelectorAll('button, [role="button"]');
+                for (var b = 0; b < buttons.length; b++) {
+                  var btn = buttons[b];
+                  if (!isShown(btn) || btn.disabled) continue;
+                  var btxt = (btn.textContent || '').trim();
+                  if (/^(next|tiếp|tiếp tục|continue)$/i.test(btxt)) {
+                    nextBtn = btn;
+                    break;
+                  }
+                }
+                if (nextBtn) {
+                  setTimeout(function() { try { nextBtn.click(); } catch (_) {} }, 150);
+                } else {
+                  setTimeout(function() {
+                    try {
+                      phoneInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                      phoneInput.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                    } catch (_) {}
+                  }, 150);
+                }
+                return JSON.stringify({ status: 'submitted' });
+              } catch (err) {
+                return JSON.stringify({ status: 'error' });
+              }
+            })();
+        """.trimIndent()
+    }
+
+    private fun captureWebViewQrBitmapDataUrl(
+        webView: WebView,
+        rectObj: JSONObject?,
+        dpr: Double,
+    ): String? {
+        val viewW = webView.width
+        val viewH = webView.height
+        if (viewW <= 0 || viewH <= 0) return null
+
+        var fullBitmap: Bitmap? = null
+        var outBitmap: Bitmap? = null
+        return try {
+            fullBitmap = Bitmap.createBitmap(viewW, viewH, Bitmap.Config.ARGB_8888)
+            Canvas(fullBitmap).apply {
+                drawColor(Color.WHITE)
+                webView.draw(this)
+            }
+
+            val cropRect = resolveQrCropRect(viewW, viewH, rectObj, dpr)
+            val border = 32
+            val cw = cropRect.width().coerceAtLeast(1)
+            val ch = cropRect.height().coerceAtLeast(1)
+            val maxSide = maxOf(cw, ch)
+            val scale = when {
+                maxSide < 320 -> 360f / maxSide.toFloat()
+                maxSide > 640 -> 640f / maxSide.toFloat()
+                else -> 1f
+            }
+            val destW = (cw * scale).roundToInt().coerceAtLeast(1)
+            val destH = (ch * scale).roundToInt().coerceAtLeast(1)
+
+            outBitmap = Bitmap.createBitmap(
+                destW + border * 2,
+                destH + border * 2,
+                Bitmap.Config.ARGB_8888,
+            )
+            val outCanvas = Canvas(outBitmap)
+            outCanvas.drawColor(Color.WHITE)
+            val drawPaint = Paint().apply {
+                isFilterBitmap = scale < 1f
+            }
+            outCanvas.drawBitmap(
+                fullBitmap,
+                cropRect,
+                Rect(border, border, border + destW, border + destH),
+                drawPaint,
+            )
+
+            val baos = ByteArrayOutputStream()
+            outBitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            val encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            "data:image/png;base64,$encoded"
+        } catch (_: Exception) {
+            null
+        } finally {
+            fullBitmap?.recycle()
+            outBitmap?.recycle()
+        }
+    }
+
+    private fun resolveQrCropRect(
+        viewW: Int,
+        viewH: Int,
+        rectObj: JSONObject?,
+        dpr: Double,
+    ): Rect {
+        if (rectObj != null) {
+            val scale = dpr.toFloat().coerceAtLeast(1.0f)
+            val rx = (rectObj.optDouble("x", Double.NaN) * scale).takeIf { !it.isNaN() }?.roundToInt()
+            val ry = (rectObj.optDouble("y", Double.NaN) * scale).takeIf { !it.isNaN() }?.roundToInt()
+            val rw = (rectObj.optDouble("width", Double.NaN) * scale).takeIf { !it.isNaN() }?.roundToInt()
+            val rh = (rectObj.optDouble("height", Double.NaN) * scale).takeIf { !it.isNaN() }?.roundToInt()
+            if (rx != null && ry != null && rw != null && rh != null && rw >= 40 && rh >= 40) {
+                val left = rx.coerceIn(0, (viewW - 1).coerceAtLeast(0))
+                val top = ry.coerceIn(0, (viewH - 1).coerceAtLeast(0))
+                val right = (rx + rw).coerceIn((left + 1).coerceAtMost(viewW), viewW)
+                val bottom = (ry + rh).coerceIn((top + 1).coerceAtMost(viewH), viewH)
+                if (right - left >= 40 && bottom - top >= 40) {
+                    return Rect(left, top, right, bottom)
+                }
+            }
+        }
+        val side = minOf(viewW, viewH).coerceAtLeast(1)
+        val left = ((viewW - side) / 2).coerceAtLeast(0)
+        val top = ((viewH - side) / 2).coerceAtLeast(0)
+        return Rect(left, top, left + side, top + side)
+    }
+
+    private fun decodeEvaluateJsJson(raw: String?): JSONObject? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return try {
+            val unwrapped = if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                JSONObject("{\"v\":$raw}").optString("v")
+            } else {
+                raw
+            }
+            JSONObject(unwrapped)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildLoginQrProbeScript(
+        recipeId: String,
+        modeHint: String,
+        performToggle: Boolean,
+    ): String {
+        val recipeJson = JSONObject.quote(recipeId)
+        val hintJson = JSONObject.quote(modeHint)
+        val toggleFlag = if (performToggle) "true" else "false"
+        return """
+            (function() {
+              try {
+                var recipe = $recipeJson;
+                var modeHint = $hintJson;
+                var shouldToggle = $toggleFlag;
+                var clickedToggle = false;
+                var svgRasterizing = false;
+                var host = (location.hostname || '').toLowerCase();
+
+                function detectAuth(r) {
+                  if (r === 'telegram') {
+                    return !!document.querySelector('#LeftColumn, .chat-list, .ChatFolders, [class*="chat-list"]');
+                  }
+                  if (r === 'zalo') {
+                    return !!document.querySelector('#sidebarNav, #conversationListId, #chatView');
+                  }
+                  if (r === 'whatsapp') {
+                    return !!document.querySelector('#pane-side, #side, #main');
+                  }
+                  if (r === 'messenger') {
+                    return !!(document.querySelector('[role="navigation"]') && document.querySelector('[role="main"]'));
+                  }
+                  if (r === 'teams') {
+                    return !!document.querySelector('[data-tid="app-bar"], [data-tid="left-rail"], [data-tid*="chat-list"]');
+                  }
+                  if (r === 'discord') {
+                    return !!document.querySelector('[class*="guilds"], [aria-label*="Servers" i]');
+                  }
+                  if (r === 'slack') {
+                    return !!document.querySelector('.p-client_workspace, [data-qa="channel_sidebar"]');
+                  }
+                  return false;
+                }
+
+                var isAuthenticated = detectAuth(recipe);
+                if (isAuthenticated) {
+                  return JSON.stringify({
+                    authenticated: true,
+                    clickedToggle: false,
+                    svgRasterizing: false,
+                    rect: null,
+                    dpr: window.devicePixelRatio || 1,
+                    directDataUrl: null,
+                    pairingCode: null,
+                    pageUrl: location.href
+                  });
+                }
+
+                function isVisible(el, minSize) {
+                  if (!el) return false;
+                  var st = window.getComputedStyle(el);
+                  if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') === 0) {
+                    return false;
+                  }
+                  var r = el.getBoundingClientRect();
+                  var threshold = minSize || 16;
+                  return r.width >= threshold && r.height >= threshold;
+                }
+
+                var pairingCode = null;
+                var linkCodeEl = document.querySelector('[data-link-code]');
+                if (linkCodeEl) {
+                  var rawCode = (linkCodeEl.getAttribute('data-link-code') || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+                  if (rawCode.length === 8) {
+                    pairingCode = rawCode.slice(0, 4) + '-' + rawCode.slice(4);
+                  }
+                }
+                if (!pairingCode) {
+                  var containers = document.querySelectorAll('[aria-label*="code" i], [data-testid*="code" i], div');
+                  for (var c = 0; c < containers.length && !pairingCode; c++) {
+                    var box = containers[c];
+                    if (!isVisible(box, 16)) continue;
+                    var spans = box.querySelectorAll('span, div');
+                    var chars = [];
+                    for (var s = 0; s < spans.length; s++) {
+                      var node = spans[s];
+                      if (node.children.length > 0) continue;
+                      var t = (node.textContent || '').trim();
+                      if (/^[A-Z0-9]$/.test(t)) {
+                        chars.push(t);
+                      }
+                    }
+                    if (chars.length === 8) {
+                      var joined = chars.join('');
+                      pairingCode = joined.slice(0, 4) + '-' + joined.slice(4);
+                    }
+                  }
+                }
+
+                function isLikelyQrSvg(svgEl) {
+                  if (!svgEl) return false;
+                  var cls = ((svgEl.getAttribute && svgEl.getAttribute('class')) || '').toLowerCase();
+                  if (cls.indexOf('spinner') !== -1 || cls.indexOf('loader') !== -1) return false;
+                  if (svgEl.closest && svgEl.closest('.Spinner, [class*="spinner" i], [class*="loader" i]')) {
+                    return false;
+                  }
+                  var shapes = svgEl.querySelectorAll('path, rect, circle, polygon');
+                  if (shapes.length >= 25) return true;
+                  var paths = svgEl.querySelectorAll('path');
+                  for (var p = 0; p < paths.length; p++) {
+                    var d = paths[p].getAttribute('d') || '';
+                    if (d.length >= 400) return true;
+                  }
+                  return false;
+                }
+
+                function pickLargestSquare(selector, maxSide, svgCheck) {
+                  var nodes = document.querySelectorAll(selector);
+                  var bestEl = null;
+                  var bestRect = null;
+                  var bestArea = 0;
+                  for (var k = 0; k < nodes.length; k++) {
+                    var candidate = nodes[k];
+                    if (!isVisible(candidate, 80)) continue;
+                    var tagName = (candidate.tagName || '').toUpperCase();
+                    if (svgCheck && tagName === 'SVG' && !isLikelyQrSvg(candidate)) continue;
+                    var r = candidate.getBoundingClientRect();
+                    if (r.width < 80 || r.height < 80) continue;
+                    if (maxSide && (r.width > maxSide || r.height > maxSide)) continue;
+                    if (Math.abs(r.width - r.height) > 90) continue;
+                    var area = r.width * r.height;
+                    if (area > bestArea) {
+                      bestArea = area;
+                      bestEl = candidate;
+                      bestRect = { x: r.left, y: r.top, width: r.width, height: r.height };
+                    }
+                  }
+                  return { el: bestEl, rect: bestRect };
+                }
+
+                // Prefer direct graphic nodes (canvas, svg, img) inside QR containers first;
+                // always validate SVGs with isLikelyQrSvg so .Spinner loaders are never matched.
+                var chosen = pickLargestSquare(
+                  '[data-ref] canvas, [data-ref] svg, [class*="qr" i] canvas, [class*="qr" i] svg, [class*="qr" i] img, [data-testid*="qr" i] canvas, [data-testid*="qr" i] svg, [data-testid*="qr" i] img',
+                  620,
+                  true
+                );
+                if (!chosen.el) {
+                  chosen = pickLargestSquare('canvas, img[src^="data:image"], img[src^="blob:"], img[class*="qr" i], svg', 600, true);
+                }
+                if (!chosen.el) {
+                  chosen = pickLargestSquare('[data-ref], [class*="qr" i]', 520, true);
+                }
+
+                if (!chosen.el && shouldToggle && modeHint === 'qr') {
+                  var qrTriggers = document.querySelectorAll('button, a, [role="tab"], [role="button"], li, span');
+                  for (var i = 0; i < qrTriggers.length; i++) {
+                    var el = qrTriggers[i];
+                    if (!isVisible(el, 16)) continue;
+                    var txt = (el.textContent || '').trim();
+                    if (!txt || txt.length > 64) continue;
+                    var isZaloQrTab = host.indexOf('zalo') !== -1 &&
+                      (/(với\s*mã\s*qr|mã\s*qr|quét\s*mã|qr\s*code)/i.test(txt) || (el.className || '').toString().toLowerCase().indexOf('qr') !== -1);
+                    var isTelegramQrBtn = host.indexOf('telegram') !== -1 &&
+                      /(log\s*in\s*by\s*qr\s*code|đăng\s*nhập\s*bằng\s*mã\s*qr)/i.test(txt);
+                    if (isZaloQrTab || isTelegramQrBtn) {
+                      var alreadyActive = el.getAttribute('aria-selected') === 'true' ||
+                        (el.className || '').toString().toLowerCase().indexOf('active') !== -1;
+                      if (!alreadyActive) {
+                        el.click();
+                        clickedToggle = true;
+                        break;
+                      }
+                    }
+                  }
+                } else if (shouldToggle && modeHint === 'phone-code') {
+                  var phoneTriggers = document.querySelectorAll('button, a, [role="button"], span');
+                  for (var j = 0; j < phoneTriggers.length; j++) {
+                    var pel = phoneTriggers[j];
+                    if (!isVisible(pel, 16)) continue;
+                    var ptxt = (pel.textContent || '').trim();
+                    if (!ptxt || ptxt.length > 64) continue;
+                    if (host.indexOf('whatsapp') !== -1 && /link\s*with\s*phone\s*number|log\s*in\s*with\s*phone\s*number|liên\s*kết\s*bằng\s*số\s*điện\s*thoại/i.test(ptxt)) {
+                      pel.click();
+                      clickedToggle = true;
+                      break;
+                    }
+                  }
+                }
+
+                var directDataUrl = null;
+                var qrTag = chosen.el ? (chosen.el.tagName || '').toUpperCase() : '';
+                if (chosen.el) {
+                  var tag = qrTag;
+                  if (tag === 'CANVAS') {
+                    try {
+                      var w = chosen.el.width || 0;
+                      var h = chosen.el.height || 0;
+                      if (w >= 80 && h >= 80) {
+                        var pad = 32;
+                        var off = document.createElement('canvas');
+                        off.width = w + pad * 2;
+                        off.height = h + pad * 2;
+                        var ctx = off.getContext('2d');
+                        if (ctx) {
+                          ctx.fillStyle = '#FFFFFF';
+                          ctx.fillRect(0, 0, off.width, off.height);
+                          ctx.drawImage(chosen.el, pad, pad);
+                          var encodedCanvas = off.toDataURL('image/png');
+                          if (encodedCanvas && encodedCanvas.indexOf('data:image/png;base64,') === 0 && encodedCanvas.length > 200) {
+                            directDataUrl = encodedCanvas;
+                          }
+                        }
+                      }
+                    } catch (_canvasErr) {}
+                  } else if (tag === 'IMG') {
+                    var src = chosen.el.getAttribute('src') || '';
+                    try {
+                      if (chosen.el.complete && chosen.el.naturalWidth >= 80 && chosen.el.naturalHeight >= 80) {
+                        var iw = chosen.el.naturalWidth;
+                        var ih = chosen.el.naturalHeight;
+                        var ipad = 32;
+                        var ioff = document.createElement('canvas');
+                        ioff.width = iw + ipad * 2;
+                        ioff.height = ih + ipad * 2;
+                        var ictx = ioff.getContext('2d');
+                        if (ictx) {
+                          ictx.fillStyle = '#FFFFFF';
+                          ictx.fillRect(0, 0, ioff.width, ioff.height);
+                          ictx.drawImage(chosen.el, ipad, ipad, iw, ih);
+                          var encodedImg = ioff.toDataURL('image/png');
+                          if (encodedImg && encodedImg.indexOf('data:image/png;base64,') === 0 && encodedImg.length > 200) {
+                            directDataUrl = encodedImg;
+                          }
+                        }
+                      }
+                    } catch (_imgErr) {}
+                    if (!directDataUrl && src.indexOf('data:image/') === 0 && src.length > 200) {
+                      directDataUrl = src;
+                    }
+                  } else if (tag === 'SVG') {
+                    // Do NOT mutate/serialize <svg> (<clipPath> in qr-code-styling breaks under
+                    // XMLSerializer fill rewriting). Hide any center logo/sticker overlays and
+                    // force crisp white background so Kotlin Skia bitmap crop decodes cleanly.
+                    try {
+                      var qrContainer = chosen.el.closest
+                        ? chosen.el.closest('.qr-container, [class*="qr" i]')
+                        : chosen.el.parentElement;
+                      if (qrContainer) {
+                        qrContainer.style.setProperty('background', '#FFFFFF', 'important');
+                        qrContainer.style.setProperty('background-color', '#FFFFFF', 'important');
+                        var overlays = qrContainer.querySelectorAll(
+                          '.AnimatedSticker, canvas, img, [class*="logo" i], [class*="sticker" i]'
+                        );
+                        for (var oi = 0; oi < overlays.length; oi++) {
+                          overlays[oi].style.setProperty('opacity', '0', 'important');
+                          overlays[oi].style.setProperty('visibility', 'hidden', 'important');
+                        }
+                      }
+                      chosen.el.style.setProperty('background', '#FFFFFF', 'important');
+                      chosen.el.style.setProperty('background-color', '#FFFFFF', 'important');
+                    } catch (_svgPrepErr) {}
+                  }
+                }
+
+                return JSON.stringify({
+                  authenticated: false,
+                  clickedToggle: clickedToggle,
+                  svgRasterizing: svgRasterizing,
+                  qrTag: qrTag,
+                  rect: chosen.rect,
+                  dpr: window.devicePixelRatio || 1,
+                  directDataUrl: directDataUrl,
+                  pairingCode: pairingCode,
+                  pageUrl: location.href
+                });
+              } catch (err) {
+                return JSON.stringify({
+                  authenticated: false,
+                  clickedToggle: false,
+                  svgRasterizing: false,
+                  rect: null,
+                  dpr: 1,
+                  directDataUrl: null,
+                  pairingCode: null,
+                  pageUrl: location.href
+                });
+              }
+            })();
+        """.trimIndent()
+    }
+
     fun destroyAll() {
         closeActiveAuthPopup()
         val ids = slots.keys.toList()
@@ -585,8 +1574,17 @@ class ServiceWebViewPool(
                 request: WebResourceRequest,
             ): Boolean {
                 val targetUri = request.url ?: return true
+                val targetUrl = targetUri.toString()
                 val scheme = targetUri.scheme?.lowercase() ?: return true
+                val liveDesc = descriptors[serviceId] ?: descriptor
                 if (scheme != "https" && scheme != "http") {
+                    if (handleCustomSchemeOrIntentUrl(view, targetUrl, liveDesc)) {
+                        return true
+                    }
+                    if (appLinkManager.isAllowedAuthDeepLink(targetUrl)) {
+                        appLinkManager.launchAuthDeepLink(targetUrl, liveDesc.recipeId, false)
+                        return true
+                    }
                     // Block javascript:, file:, intent:, tel:, mailto: inside chat WebViews; open safe external schemes externally if needed
                     if (scheme == "mailto" || scheme == "tel") {
                         try {
@@ -597,8 +1595,6 @@ class ServiceWebViewPool(
                     }
                     return true
                 }
-                val liveDesc = descriptors[serviceId] ?: descriptor
-                val targetUrl = targetUri.toString()
                 if (
                     request.isForMainFrame &&
                     isPromoOrDownloadTrapUrl(targetUrl, liveDesc.url, liveDesc.recipeId)
@@ -613,14 +1609,80 @@ class ServiceWebViewPool(
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 val liveDesc = descriptors[serviceId] ?: descriptor
-                if (
-                    !url.isNullOrBlank() &&
-                    isPromoOrDownloadTrapUrl(url, liveDesc.url, liveDesc.recipeId) &&
-                    recoverFromPromoTrap(slot, liveDesc)
-                ) {
-                    return
+                if (!url.isNullOrBlank() && !url.equals("about:blank", ignoreCase = true)) {
+                    val lowerUrl = url.trim().lowercase()
+                    if (!lowerUrl.startsWith("https://") && !lowerUrl.startsWith("http://")) {
+                        if (view != null) {
+                            view.stopLoading()
+                            if (!handleCustomSchemeOrIntentUrl(view, url, liveDesc)) {
+                                if (appLinkManager.isAllowedAuthDeepLink(url)) {
+                                    appLinkManager.launchAuthDeepLink(url, liveDesc.recipeId, false)
+                                } else if (view.canGoBack()) {
+                                    view.goBack()
+                                }
+                            }
+                        }
+                        return
+                    }
+                    if (
+                        isPromoOrDownloadTrapUrl(url, liveDesc.url, liveDesc.recipeId) &&
+                        recoverFromPromoTrap(slot, liveDesc)
+                    ) {
+                        return
+                    }
                 }
                 injectStylesAndObserver(slot)
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError,
+            ) {
+                if (request.isForMainFrame) {
+                    val liveDesc = descriptors[serviceId] ?: descriptor
+                    val failingUrl = request.url?.toString() ?: ""
+                    if (handlePKeyAuthChallenge(view, failingUrl)) {
+                        return
+                    }
+                    if (error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
+                        view.stopLoading()
+                        if (tryLoadIntentFallbackUrl(view, failingUrl, liveDesc)) {
+                            return
+                        }
+                        if (view.canGoBack()) {
+                            view.goBack()
+                        } else {
+                            view.loadUrl(resolveTeamsFallbackUrl(liveDesc))
+                        }
+                        return
+                    }
+                    if (
+                        liveDesc.recipeId == "teams" &&
+                        !slot.usedTeamsComFallback &&
+                        failingUrl.contains("teams.cloud.microsoft", ignoreCase = true) &&
+                        error.errorCode in listOf(
+                            WebViewClient.ERROR_HOST_LOOKUP,
+                            WebViewClient.ERROR_CONNECT,
+                            WebViewClient.ERROR_TIMEOUT,
+                            WebViewClient.ERROR_UNKNOWN,
+                        )
+                    ) {
+                        slot.usedTeamsComFallback = true
+                        liveDesc.url = TEAMS_COM_FALLBACK_URL
+                        view.stopLoading()
+                        view.loadUrl(TEAMS_COM_FALLBACK_URL)
+                        return
+                    }
+                }
+                super.onReceivedError(view, request, error)
+            }
+
+            override fun onReceivedClientCertRequest(
+                view: WebView?,
+                request: ClientCertRequest?,
+            ) {
+                request?.cancel()
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
@@ -694,6 +1756,8 @@ class ServiceWebViewPool(
                 popupWebView.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    @Suppress("DEPRECATION")
+                    databaseEnabled = true
                     setSupportMultipleWindows(true)
                     javaScriptCanOpenWindowsAutomatically = true
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -756,14 +1820,21 @@ class ServiceWebViewPool(
                         req: WebResourceRequest?,
                     ): Boolean {
                         val targetUri = req?.url ?: return true
+                        val urlStr = targetUri.toString()
                         val scheme = targetUri.scheme?.lowercase() ?: return true
+                        val liveDesc = descriptors[serviceId] ?: descriptor
                         if (scheme != "https" && scheme != "http") {
+                            if (v != null && handleCustomSchemeOrIntentUrl(v, urlStr, liveDesc)) {
+                                return true
+                            }
+                            if (appLinkManager.isAllowedAuthDeepLink(urlStr)) {
+                                appLinkManager.launchAuthDeepLink(urlStr, liveDesc.recipeId, false)
+                            }
                             return true
                         }
-                        val urlStr = targetUri.toString()
                         if (!firstLoadChecked) {
                             firstLoadChecked = true
-                            if (!isAuthOrInternalPopupUrl(urlStr, descriptor.url, descriptor.recipeId)) {
+                            if (!isAuthOrInternalPopupUrl(urlStr, liveDesc.url, liveDesc.recipeId)) {
                                 closeActiveAuthPopup()
                                 openExternalHttpsBrowser(urlStr)
                                 return true
@@ -775,10 +1846,25 @@ class ServiceWebViewPool(
 
                     override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
                         super.onPageStarted(v, url, favicon)
-                        if (!url.isNullOrBlank() && url != "about:blank") {
+                        val liveDesc = descriptors[serviceId] ?: descriptor
+                        if (!url.isNullOrBlank() && !url.equals("about:blank", ignoreCase = true)) {
+                            val lowerUrl = url.trim().lowercase()
+                            if (!lowerUrl.startsWith("https://") && !lowerUrl.startsWith("http://")) {
+                                if (v != null) {
+                                    v.stopLoading()
+                                    if (!handleCustomSchemeOrIntentUrl(v, url, liveDesc)) {
+                                        if (appLinkManager.isAllowedAuthDeepLink(url)) {
+                                            appLinkManager.launchAuthDeepLink(url, liveDesc.recipeId, false)
+                                        } else if (v.canGoBack()) {
+                                            v.goBack()
+                                        }
+                                    }
+                                }
+                                return
+                            }
                             if (!firstLoadChecked) {
                                 firstLoadChecked = true
-                                if (!isAuthOrInternalPopupUrl(url, descriptor.url, descriptor.recipeId)) {
+                                if (!isAuthOrInternalPopupUrl(url, liveDesc.url, liveDesc.recipeId)) {
                                     closeActiveAuthPopup()
                                     openExternalHttpsBrowser(url)
                                     return
@@ -786,6 +1872,57 @@ class ServiceWebViewPool(
                             }
                             overlay.visibility = View.VISIBLE
                         }
+                    }
+
+                    override fun onReceivedError(
+                        v: WebView,
+                        request: WebResourceRequest,
+                        error: WebResourceError,
+                    ) {
+                        if (request.isForMainFrame) {
+                            val liveDesc = descriptors[serviceId] ?: descriptor
+                            val failingUrl = request.url?.toString() ?: ""
+                            if (handlePKeyAuthChallenge(v, failingUrl)) {
+                                return
+                            }
+                            if (error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
+                                v.stopLoading()
+                                if (tryLoadIntentFallbackUrl(v, failingUrl, liveDesc)) {
+                                    return
+                                }
+                                if (v.canGoBack()) {
+                                    v.goBack()
+                                } else {
+                                    v.loadUrl(resolveTeamsFallbackUrl(liveDesc))
+                                }
+                                return
+                            }
+                            if (
+                                liveDesc.recipeId == "teams" &&
+                                !slot.usedTeamsComFallback &&
+                                failingUrl.contains("teams.cloud.microsoft", ignoreCase = true) &&
+                                error.errorCode in listOf(
+                                    WebViewClient.ERROR_HOST_LOOKUP,
+                                    WebViewClient.ERROR_CONNECT,
+                                    WebViewClient.ERROR_TIMEOUT,
+                                    WebViewClient.ERROR_UNKNOWN,
+                                )
+                            ) {
+                                slot.usedTeamsComFallback = true
+                                liveDesc.url = TEAMS_COM_FALLBACK_URL
+                                v.stopLoading()
+                                v.loadUrl(TEAMS_COM_FALLBACK_URL)
+                                return
+                            }
+                        }
+                        super.onReceivedError(v, request, error)
+                    }
+
+                    override fun onReceivedClientCertRequest(
+                        v: WebView?,
+                        request: ClientCertRequest?,
+                    ) {
+                        request?.cancel()
                     }
                 }
 
@@ -1016,16 +2153,29 @@ class ServiceWebViewPool(
 
     private fun applyStageVisibilityAndBounds() {
         val pId = primaryServiceId
-        val pBounds = primaryBounds
-        if (
-            overlayActive ||
-            lockHidden ||
-            pId.isNullOrBlank() ||
-            hibernated[pId] == true ||
-            pBounds == null ||
-            pBounds.width <= 1.0 ||
-            pBounds.height <= 1.0
-        ) {
+        if (lockHidden || pId.isNullOrBlank() || hibernated[pId] == true) {
+            serviceStageLayout.visibility = View.GONE
+            return
+        }
+
+        val density = activity.resources.displayMetrics.density.coerceAtLeast(1.0f)
+        val stageW = serviceStageLayout.width.takeIf { it > 0 }
+            ?: activity.resources.displayMetrics.widthPixels
+        val stageH = serviceStageLayout.height.takeIf { it > 0 }
+            ?: activity.resources.displayMetrics.heightPixels
+
+        val rawPBounds = primaryBounds
+        val pBounds = if (rawPBounds != null && rawPBounds.width > 1.0 && rawPBounds.height > 1.0) {
+            rawPBounds
+        } else if (overlayActive) {
+            // Keep WebView measured and drawable during overlay even before bounds report arrives
+            RectBounds(
+                x = 0.0,
+                y = 0.0,
+                width = stageW.toDouble().coerceAtLeast(320.0),
+                height = stageH.toDouble().coerceAtLeast(480.0),
+            )
+        } else {
             serviceStageLayout.visibility = View.GONE
             return
         }
@@ -1039,12 +2189,6 @@ class ServiceWebViewPool(
         val sId = secondaryServiceId?.takeIf { hibernated[it] != true }
         val sBounds = if (sId != null) secondaryBounds?.takeIf { it.width > 1.0 && it.height > 1.0 } else null
         val secondarySlot = if (sId != null && sBounds != null) (slots[sId] ?: ensureSlot(sId)) else null
-
-        val density = activity.resources.displayMetrics.density.coerceAtLeast(1.0f)
-        val stageW = serviceStageLayout.width.takeIf { it > 0 }
-            ?: activity.resources.displayMetrics.widthPixels
-        val stageH = serviceStageLayout.height.takeIf { it > 0 }
-            ?: activity.resources.displayMetrics.heightPixels
 
         val scale = computeCoordinateScale(pBounds, sBounds, stageW, stageH, density)
         val availableBottomPx = (stageH - imeOverlapPx).coerceAtLeast(0)
@@ -1088,7 +2232,10 @@ class ServiceWebViewPool(
             dividerView.visibility = View.GONE
         }
 
-        serviceStageLayout.visibility = View.VISIBLE
+        // During overlays (e.g. PhoneLinkSheet), keep WebView measured & composited via INVISIBLE
+        // so Capacitor sheets receive 100% of touches while QR capture/JS probes work reliably.
+        serviceStageLayout.isClickable = false
+        serviceStageLayout.visibility = if (overlayActive) View.INVISIBLE else View.VISIBLE
     }
 
     private fun positionPaneWebView(
@@ -1171,6 +2318,8 @@ class ServiceWebViewPool(
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             allowFileAccess = false
@@ -1272,8 +2421,15 @@ class ServiceWebViewPool(
         } else {
             ""
         }
+        val responsivePreCss = buildMobileResponsiveCss(descriptor.recipeId)
+        val responsiveListCss = buildDesktopFocusCss(descriptor.recipeId, true)
+        val responsiveChatCss = buildDesktopFocusCss(descriptor.recipeId, false)
+
         val quotedMode = JSONObject.quote(slot.appliedMode)
         val quotedFocusCss = JSONObject.quote(focusCss)
+        val quotedRespPreCss = JSONObject.quote(responsivePreCss)
+        val quotedRespListCss = JSONObject.quote(responsiveListCss)
+        val quotedRespChatCss = JSONObject.quote(responsiveChatCss)
         val quotedCustomCss = JSONObject.quote(descriptor.customCss)
         val quotedRecipe = JSONObject.quote(descriptor.recipeId)
         val quotedNonce = JSONObject.quote(slot.nonce)
@@ -1359,21 +2515,105 @@ class ServiceWebViewPool(
                   }
                 }
 
-                function hasAuthenticatedChatShell(recipe) {
+                window.__onechatCurrentMode = $quotedMode;
+                window.__onechatCurrentRecipe = $quotedRecipe;
+                window.__onechatCurrentNonce = $quotedNonce;
+
+                function detectIsAuthenticated(recipe) {
+                  if (recipe === 'telegram') {
+                    return !!document.querySelector('#LeftColumn, .chat-list, .ChatFolders, [class*="chat-list"]');
+                  }
                   if (recipe === 'zalo') {
-                    return !!(document.querySelector('#sidebarNav, #conversationListId, #chatView'));
+                    return !!document.querySelector('#sidebarNav, #conversationListId, #chatView');
                   }
                   if (recipe === 'whatsapp') {
-                    return !!(document.querySelector('#pane-side, #side, #main'));
+                    return !!document.querySelector('#pane-side, #side, #main');
                   }
                   if (recipe === 'messenger') {
                     return !!(document.querySelector('[role="navigation"]') && document.querySelector('[role="main"]'));
                   }
                   if (recipe === 'teams') {
-                    return !!(document.querySelector('[data-tid="app-bar"], [data-tid="left-rail"], [data-tid*="chat-list"]'));
+                    return !!document.querySelector('[data-tid="app-bar"], [data-tid="left-rail"], [data-tid*="chat-list"]');
+                  }
+                  if (recipe === 'discord') {
+                    return !!document.querySelector('[class*="guilds"], [aria-label*="Servers" i]');
+                  }
+                  if (recipe === 'slack') {
+                    return !!document.querySelector('.p-client_workspace, [data-qa="channel_sidebar"]');
+                  }
+                  return false;
+                }
+
+                function hasAuthenticatedChatShell(recipe) {
+                  if (
+                    recipe === 'zalo' ||
+                    recipe === 'whatsapp' ||
+                    recipe === 'messenger' ||
+                    recipe === 'teams' ||
+                    recipe === 'telegram' ||
+                    recipe === 'discord' ||
+                    recipe === 'slack'
+                  ) {
+                    return detectIsAuthenticated(recipe);
                   }
                   return true;
                 }
+
+                function isMultiColumnMobileRecipe(recipe) {
+                  return recipe === 'zalo' || recipe === 'whatsapp' || recipe === 'messenger' || recipe === 'teams';
+                }
+
+                function notifyNativePane(pane) {
+                  var b = window.$JS_BRIDGE_NAME;
+                  if (b && typeof b.postMobilePane === 'function') {
+                    try { b.postMobilePane(window.__onechatCurrentNonce || $quotedNonce, pane); } catch (_) {}
+                  }
+                }
+
+                function unmountBackToListPill() {
+                  var existing = document.getElementById('__onechat_back_to_list');
+                  if (existing && existing.parentNode) {
+                    existing.parentNode.removeChild(existing);
+                  }
+                }
+
+                function mountBackToListPill() {
+                  if (document.getElementById('__onechat_back_to_list')) return;
+                  var root = document.body || document.documentElement;
+                  if (!root) return;
+                  var btn = document.createElement('button');
+                  btn.id = '__onechat_back_to_list';
+                  btn.type = 'button';
+                  btn.textContent = '\u2190 Chats';
+                  btn.setAttribute('aria-label', 'Back to conversation list');
+                  btn.setAttribute(
+                    'style',
+                    'position:fixed;top:10px;left:10px;z-index:2147483646;' +
+                    'background:rgba(15,23,42,0.92);color:#F8FAFC;' +
+                    'border:1px solid rgba(148,163,184,0.35);border-radius:9999px;' +
+                    'padding:6px 12px;font-size:13px;font-weight:600;' +
+                    'font-family:system-ui,-apple-system,sans-serif;' +
+                    'box-shadow:0 4px 12px rgba(0,0,0,0.35);cursor:pointer;line-height:1.2;'
+                  );
+                  btn.addEventListener('click', function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    window.__onechatMobilePane = 'list';
+                    notifyNativePane('list');
+                    if (typeof window.__onechatSyncLayout === 'function') {
+                      window.__onechatSyncLayout();
+                    }
+                  });
+                  root.appendChild(btn);
+                }
+
+                window.__onechatGoBackToList = function() {
+                  window.__onechatMobilePane = 'list';
+                  notifyNativePane('list');
+                  if (typeof window.__onechatSyncLayout === 'function') {
+                    window.__onechatSyncLayout();
+                  }
+                };
 
                 function syncLayoutAdaptation() {
                   var head = document.head || document.documentElement;
@@ -1381,6 +2621,7 @@ class ServiceWebViewPool(
                   var mode = $quotedMode;
                   var recipe = $quotedRecipe;
                   var chatMounted = hasAuthenticatedChatShell(recipe);
+                  var isNarrow = (window.innerWidth || document.documentElement.clientWidth || 0) < 720;
 
                   var vp = document.querySelector('meta[name="viewport"]');
                   if (mode === 'desktop-pan') {
@@ -1396,7 +2637,7 @@ class ServiceWebViewPool(
                       'content',
                       'width=1280, initial-scale=0.45, minimum-scale=0.25, maximum-scale=4.0, user-scalable=yes'
                     );
-                  } else if (mode === 'desktop-focus' && chatMounted) {
+                  } else if ((mode === 'desktop-focus' && chatMounted) || mode === 'mobile-responsive') {
                     if (!vp) {
                       vp = document.createElement('meta');
                       vp.setAttribute('name', 'viewport');
@@ -1426,6 +2667,37 @@ class ServiceWebViewPool(
                   }
                   focusEl.textContent = (mode === 'desktop-focus' && chatMounted) ? $quotedFocusCss : '';
 
+                  var respEl = document.getElementById('__onechat_responsive_css');
+                  if (!respEl) {
+                    respEl = document.createElement('style');
+                    respEl.id = '__onechat_responsive_css';
+                    head.appendChild(respEl);
+                  }
+                  if (mode === 'mobile-responsive' && isNarrow) {
+                    if (!chatMounted) {
+                      respEl.textContent = $quotedRespPreCss;
+                      unmountBackToListPill();
+                    } else if (isMultiColumnMobileRecipe(recipe)) {
+                      if (!window.__onechatMobilePane) {
+                        window.__onechatMobilePane = 'list';
+                        notifyNativePane('list');
+                      }
+                      if (window.__onechatMobilePane === 'chat') {
+                        respEl.textContent = $quotedRespChatCss;
+                        mountBackToListPill();
+                      } else {
+                        respEl.textContent = $quotedRespListCss;
+                        unmountBackToListPill();
+                      }
+                    } else {
+                      respEl.textContent = $quotedRespPreCss;
+                      unmountBackToListPill();
+                    }
+                  } else {
+                    respEl.textContent = '';
+                    unmountBackToListPill();
+                  }
+
                   var customEl = document.getElementById('__onechat_custom_css');
                   if (!customEl) {
                     customEl = document.createElement('style');
@@ -1436,6 +2708,41 @@ class ServiceWebViewPool(
                 }
                 window.__onechatSyncLayout = syncLayoutAdaptation;
                 syncLayoutAdaptation();
+
+                if (!window.__onechatListClickBound) {
+                  window.__onechatListClickBound = true;
+                  document.addEventListener('click', function(ev) {
+                    try {
+                      if (window.__onechatCurrentMode !== 'mobile-responsive') return;
+                      var w = window.innerWidth || document.documentElement.clientWidth || 0;
+                      if (w >= 720) return;
+                      var r = window.__onechatCurrentRecipe || '';
+                      if (!isMultiColumnMobileRecipe(r)) return;
+                      if (!hasAuthenticatedChatShell(r)) return;
+                      if ((window.__onechatMobilePane || 'list') !== 'list') return;
+                      var target = ev.target;
+                      if (!target || !target.closest) return;
+                      if (target.closest('#__onechat_back_to_list, input, textarea, [contenteditable="true"], #sidebarNav, [data-tid="app-bar"]')) {
+                        return;
+                      }
+                      var inConvList = target.closest(
+                        '#conversationListId, #pane-side, #side, [role="navigation"], [data-tid="left-rail"]'
+                      );
+                      if (!inConvList) return;
+                      var looksLikeItem = target.closest(
+                        '[role="listitem"], [role="row"], [role="option"], [role="treeitem"], a, [data-testid="cell-frame-container"], [data-tid*="chat-list-item"], [class*="conv"], [class*="item"]'
+                      );
+                      if (!looksLikeItem) return;
+                      setTimeout(function() {
+                        window.__onechatMobilePane = 'chat';
+                        notifyNativePane('chat');
+                        if (typeof window.__onechatSyncLayout === 'function') {
+                          window.__onechatSyncLayout();
+                        }
+                      }, 80);
+                    } catch (_) {}
+                  }, true);
+                }
 
                 if (window.__onechatObserverInstalled) return;
                 Object.defineProperty(window, '__onechatObserverInstalled', {
@@ -1531,12 +2838,18 @@ class ServiceWebViewPool(
                   return { direct: Math.max(tDirect, clamp(cd)), indirect: /^\s*[*•●]/.test(title) ? 1 : 0 };
                 }
 
-                var lastDirect = -1, lastIndirect = -1, timer = null;
+                var lastDirect = -1, lastIndirect = -1, lastAuth = null, timer = null;
                 function reportNow() {
                   if (typeof window.__onechatSyncLayout === 'function') {
                     window.__onechatSyncLayout();
                   }
-                  if (!bridge || typeof bridge.postBadge !== 'function') return;
+                  if (!bridge) return;
+                  var isAuthNow = detectIsAuthenticated(RECIPE);
+                  if (isAuthNow !== lastAuth && typeof bridge.postAuthState === 'function') {
+                    lastAuth = isAuthNow;
+                    bridge.postAuthState(NONCE, isAuthNow);
+                  }
+                  if (typeof bridge.postBadge !== 'function') return;
                   var b = detectBadges();
                   if (b.direct === lastDirect && b.indirect === lastIndirect) return;
                   lastDirect = b.direct;
@@ -1588,6 +2901,207 @@ class ServiceWebViewPool(
         """.trimIndent()
 
         slot.webView.evaluateJavascript(script, null)
+    }
+
+    private fun buildMobileResponsiveCss(recipeId: String): String {
+        val baseCss = """
+            html, body {
+              max-width: 100vw !important;
+              min-width: 0 !important;
+              width: 100% !important;
+              overflow-x: hidden !important;
+              box-sizing: border-box !important;
+            }
+            *, *::before, *::after {
+              box-sizing: border-box !important;
+            }
+        """.trimIndent()
+
+        val recipeCss = when (recipeId) {
+            "whatsapp" -> """
+                html, body, #app, #app > div, #app > div > div,
+                .landing-wrapper, .landing-window, .landing-header, .landing-main,
+                .landing-wrapper > div, .landing-window > div, .landing-main > div,
+                [class*="landing"], section, main, [role="main"] {
+                  min-width: 0 !important;
+                  max-width: 100vw !important;
+                  width: 100% !important;
+                  box-sizing: border-box !important;
+                  overflow-x: hidden !important;
+                }
+                html body #app div, html body #app section, html body #app main {
+                  min-width: 0 !important;
+                  max-width: 100% !important;
+                  box-sizing: border-box !important;
+                }
+                html body #app span, html body #app p, html body #app li, html body #app h1, html body #app h2 {
+                  max-width: 100% !important;
+                  overflow-wrap: break-word !important;
+                }
+                .landing-wrapper, .landing-window, .landing-main {
+                  flex-direction: column !important;
+                  align-items: center !important;
+                  padding: 12px !important;
+                  height: auto !important;
+                  min-height: 0 !important;
+                  margin: 0 !important;
+                }
+                .landing-header {
+                  padding: 12px 16px !important;
+                  height: auto !important;
+                }
+                [data-ref], [data-ref] canvas, [data-testid="qrcode"] {
+                  max-width: 100% !important;
+                  height: auto !important;
+                }
+                img, canvas {
+                  max-width: 100% !important;
+                }
+            """.trimIndent()
+
+            "zalo" -> """
+                html body > div, html body #app, html body #root,
+                html body .wrapper-page, html body .zLogin-layout, html body .zLogin-layout > div,
+                html body .zLogin-layout .body, html body .zLogin-layout .zcard,
+                html body .zcard, html body .zcard.body-container,
+                html body .zcard.body-container.show-pc-banner,
+                html body .body-container, html body .card, html body .header, html body .footer,
+                html body [class*="login"], html body [class*="card"],
+                html body [class*="wrapper"], html body [class*="container"] {
+                  min-width: 0 !important;
+                  max-width: calc(100vw - 16px) !important;
+                  box-sizing: border-box !important;
+                }
+                html body .zcard, html body .zcard.body-container,
+                html body .zcard.body-container.show-pc-banner,
+                html body .zLogin-layout, html body .body-container, html body .card {
+                  width: calc(100vw - 16px) !important;
+                  height: auto !important;
+                  margin-left: auto !important;
+                  margin-right: auto !important;
+                  padding-left: 12px !important;
+                  padding-right: 12px !important;
+                  overflow-x: hidden !important;
+                }
+                html body .zcard div, html body .body-container div {
+                  min-width: 0 !important;
+                  max-width: 100% !important;
+                  box-sizing: border-box !important;
+                }
+                html body .show-pc-banner .pc-banner, html body [class*="banner"] {
+                  flex-wrap: wrap !important;
+                  height: auto !important;
+                  gap: 8px !important;
+                  max-width: 100% !important;
+                }
+                html body .btn, html body a.btn {
+                  max-width: 100% !important;
+                }
+                .qrcode, .qrcode img, .qrcode canvas {
+                  max-width: 100% !important;
+                }
+            """.trimIndent()
+
+            "messenger" -> """
+                html, body, #mount_0_0, body > div, header, nav, main, footer,
+                [role="main"], [role="banner"], ._4-u2, [class*="login"] {
+                  min-width: 0 !important;
+                  max-width: 100vw !important;
+                  width: 100% !important;
+                  box-sizing: border-box !important;
+                  overflow-x: hidden !important;
+                }
+                html body header, html body header._4n9r, html body header._8orh,
+                html body [role="banner"] {
+                  left: 0 !important;
+                  right: 0 !important;
+                  margin-left: 0 !important;
+                  margin-right: 0 !important;
+                  padding-left: 16px !important;
+                  padding-right: 16px !important;
+                  width: 100% !important;
+                  max-width: 100vw !important;
+                }
+                div, section, form, table {
+                  max-width: 100vw !important;
+                  min-width: 0 !important;
+                }
+                img, video {
+                  max-width: 100% !important;
+                  height: auto !important;
+                }
+            """.trimIndent()
+
+            "teams" -> """
+                html, body, #app, #root, .outer, .middle, .inner, .lightbox, form, main {
+                  min-width: 0 !important;
+                  max-width: 100vw !important;
+                  width: 100% !important;
+                  box-sizing: border-box !important;
+                  overflow-x: hidden !important;
+                }
+                .inner, .lightbox {
+                  padding: 16px !important;
+                  margin: 0 auto !important;
+                }
+            """.trimIndent()
+
+            "discord" -> """
+                html, body, #app-mount, #app, #root, [class*="appMount"],
+                [class*="characterBackground"], [class*="centeringWrapper"] {
+                  min-width: 0 !important;
+                  max-width: 100vw !important;
+                  width: 100% !important;
+                  overflow-x: hidden !important;
+                }
+                [class*="authBox"] {
+                  min-width: 0 !important;
+                  width: calc(100vw - 16px) !important;
+                  max-width: calc(100vw - 16px) !important;
+                  padding: 16px !important;
+                  margin: 8px auto !important;
+                }
+                [class*="centeringWrapper"], [class*="authBox"] > div {
+                  flex-direction: column !important;
+                  align-items: center !important;
+                  gap: 16px !important;
+                  min-width: 0 !important;
+                  max-width: 100% !important;
+                }
+                [class*="verticalSeparator"] {
+                  display: none !important;
+                }
+                [class*="mainLoginContainer"], [class*="qrLogin"] {
+                  min-width: 0 !important;
+                  width: 100% !important;
+                  max-width: 100% !important;
+                }
+                html body [class*="qrLogin"], html body [class*="qrCode"] {
+                  display: flex !important;
+                  flex-direction: column !important;
+                  align-items: center !important;
+                  visibility: visible !important;
+                }
+            """.trimIndent()
+
+            "slack" -> """
+                html, body, #app, #root, main, section {
+                  min-width: 0 !important;
+                  max-width: 100vw !important;
+                  overflow-x: hidden !important;
+                }
+            """.trimIndent()
+
+            else -> """
+                html, body, #app, #root {
+                  min-width: 0 !important;
+                  max-width: 100vw !important;
+                  overflow-x: hidden !important;
+                }
+            """.trimIndent()
+        }
+
+        return "$baseCss\n$recipeCss"
     }
 
     private fun buildDesktopFocusCss(recipeId: String, showChatList: Boolean): String {
@@ -1721,6 +3235,24 @@ class ServiceWebViewPool(
         }
 
         @JavascriptInterface
+        fun postAuthState(nonce: String?, authenticated: Boolean) {
+            if (!isAuthorized(nonce)) return
+            mainHandler.post {
+                lastKnownAuthStates[serviceId] = authenticated
+                onAuthStateChanged(serviceId, authenticated)
+            }
+        }
+
+        @JavascriptInterface
+        fun postMobilePane(nonce: String?, pane: String?) {
+            if (!isAuthorized(nonce)) return
+            val normalized = if (pane == "chat") "chat" else "list"
+            mainHandler.post {
+                slots[serviceId]?.mobileResponsivePane = normalized
+            }
+        }
+
+        @JavascriptInterface
         fun postNotification(nonce: String?, title: String?, body: String?) {
             if (!isAuthorized(nonce)) return
             val cleanTitle = title?.trim() ?: return
@@ -1801,6 +3333,102 @@ class ServiceWebViewPool(
         }
     }
 
+    private fun handlePKeyAuthChallenge(view: WebView, rawUrl: String): Boolean {
+        val parsed = parsePKeyAuthChallenge(rawUrl) ?: return false
+        val (contextUrl, version) = parsed
+        view.stopLoading()
+        view.loadUrl(
+            contextUrl,
+            mapOf("Authorization" to "PKeyAuth Version=\"$version\""),
+        )
+        return true
+    }
+
+    private fun tryLoadIntentFallbackUrl(
+        view: WebView,
+        rawUrl: String,
+        liveDesc: ServiceDescriptor,
+    ): Boolean {
+        if (!rawUrl.trim().startsWith("intent://", ignoreCase = true)) return false
+        return try {
+            val parsedIntent = Intent.parseUri(rawUrl.trim(), Intent.URI_INTENT_SCHEME)
+            val fallback = parsedIntent.getStringExtra("browser_fallback_url")?.trim()
+            if (
+                isSafeHttpUrl(fallback) &&
+                !isPromoOrDownloadTrapUrl(fallback!!, liveDesc.url, liveDesc.recipeId)
+            ) {
+                view.stopLoading()
+                view.loadUrl(fallback)
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun handleCustomSchemeOrIntentUrl(
+        view: WebView,
+        rawUrl: String,
+        liveDesc: ServiceDescriptor,
+    ): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return false
+
+        if (handlePKeyAuthChallenge(view, trimmed)) {
+            return true
+        }
+
+        if (trimmed.startsWith("intent://", ignoreCase = true)) {
+            try {
+                val parsedIntent = Intent.parseUri(trimmed, Intent.URI_INTENT_SCHEME)
+                val fallback = parsedIntent.getStringExtra("browser_fallback_url")?.trim()
+                if (
+                    isSafeHttpUrl(fallback) &&
+                    !isPromoOrDownloadTrapUrl(fallback!!, liveDesc.url, liveDesc.recipeId)
+                ) {
+                    view.stopLoading()
+                    view.loadUrl(fallback)
+                    return true
+                }
+                val intentScheme = parsedIntent.scheme?.lowercase()
+                val intentData = parsedIntent.dataString
+                if (intentScheme == "msauth" && !intentData.isNullOrBlank()) {
+                    appLinkManager.launchAuthDeepLink(intentData, liveDesc.recipeId, false)
+                    return true
+                }
+            } catch (_: Exception) {
+                // Suppress invalid intent URI so WebView never shows ERR_UNKNOWN_URL_SCHEME
+            }
+            view.stopLoading()
+            return true
+        }
+
+        if (
+            trimmed.startsWith("msteams:", ignoreCase = true) ||
+            trimmed.startsWith("ms-appx-web:", ignoreCase = true) ||
+            trimmed.equals("about:blank", ignoreCase = true)
+        ) {
+            if (!trimmed.equals("about:blank", ignoreCase = true)) {
+                view.stopLoading()
+            }
+            return true
+        }
+
+        return false
+    }
+
+    private fun resolveTeamsFallbackUrl(liveDesc: ServiceDescriptor): String {
+        if (
+            liveDesc.recipeId == "teams" &&
+            liveDesc.url.contains("teams.cloud.microsoft", ignoreCase = true)
+        ) {
+            return TEAMS_COM_FALLBACK_URL
+        }
+        return liveDesc.url
+    }
+
     private fun openExternalHttpsBrowser(url: String) {
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -1811,10 +3439,34 @@ class ServiceWebViewPool(
     }
 
     companion object {
+        const val TEAMS_COM_FALLBACK_URL = "https://teams.microsoft.com/v2/"
         private const val JS_BRIDGE_NAME = "__onechatBridge"
         private const val MAX_CACHED_WEBVIEWS = 8
         private const val DESKTOP_CHROME_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        /**
+         * Parses an Entra ID `urn:http-auth:PKeyAuth?Version=...&Context=https%3A%2F%2F...`
+         * redirect challenge into `(contextUrl, version)` when `Context` is a safe HTTP(S) URL.
+         */
+        fun parsePKeyAuthChallenge(rawUrl: String?): Pair<String, String>? {
+            if (rawUrl.isNullOrBlank()) return null
+            val trimmed = rawUrl.trim()
+            if (!trimmed.startsWith("urn:http-auth:pkeyauth", ignoreCase = true)) return null
+            return try {
+                val queryPart = trimmed.substringAfter("?", "")
+                val parsed = Uri.parse("https://pkeyauth.local/?$queryPart")
+                val contextUrl = parsed.getQueryParameter("Context")?.trim()
+                val version = parsed.getQueryParameter("Version")?.trim()?.ifBlank { "1.0" } ?: "1.0"
+                if (isSafeHttpUrl(contextUrl)) {
+                    contextUrl!! to version
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         private val COMMON_AUTH_HOST_SUFFIXES = listOf(
             "microsoftonline.com",
@@ -1924,7 +3576,7 @@ class ServiceWebViewPool(
                 return true
             }
             return when (recipeId) {
-                "zalo", "whatsapp", "messenger", "teams" -> true
+                "zalo", "telegram", "whatsapp", "messenger", "teams" -> true
                 else -> false
             }
         }

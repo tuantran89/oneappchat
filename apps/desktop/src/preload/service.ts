@@ -3,10 +3,12 @@ import type { IpcRenderer } from 'electron';
 import type {
   BadgeCount,
   IPC_CHANNELS,
+  RecipeBadgeTarget,
+  RecipeId,
   ServiceBadgePayload,
   ServiceNotificationPayload,
 } from '@onechat/shared';
-import { detectBadgeCount } from './recipes/detectors';
+import { RECIPE_BADGE_TARGETS, detectBadgeCount } from './recipes/detectors';
 
 const SERVICE_BADGE_CHANNEL: typeof IPC_CHANNELS.SERVICE_BADGE = 'service:badge';
 const SERVICE_NOTIFICATION_CHANNEL: typeof IPC_CHANNELS.SERVICE_NOTIFICATION =
@@ -17,7 +19,8 @@ const RECIPE_ID_PREFIX = '--onechat-recipe-id=';
 const NOTIF_NONCE_PREFIX = '--onechat-notif-nonce=';
 
 const BADGE_THROTTLE_MS = 400;
-const BADGE_POLL_INTERVAL_MS = 1500;
+export const BADGE_POLL_INTERVAL_MS = 5000;
+export const BADGE_HIDDEN_POLL_INTERVAL_MS = 15000;
 const MAX_NOTIF_TITLE_LEN = 200;
 const MAX_NOTIF_BODY_LEN = 500;
 const MAX_NOTIF_TAG_LEN = 128;
@@ -36,6 +39,114 @@ export interface ServicePreloadArgs {
   serviceId: string;
   recipeId: string;
   notifNonce: string;
+}
+
+/**
+ * Resolves the DOM badge observation target metadata for a recipe ID.
+ *
+ * @param recipeId - Target recipe identifier.
+ * @returns Matching `RecipeBadgeTarget`, falling back to `custom`.
+ */
+export function resolveBadgeTarget(recipeId: string): RecipeBadgeTarget {
+  if (Object.prototype.hasOwnProperty.call(RECIPE_BADGE_TARGETS, recipeId)) {
+    return RECIPE_BADGE_TARGETS[recipeId as RecipeId];
+  }
+  return RECIPE_BADGE_TARGETS.custom;
+}
+
+/**
+ * Safely runs `doc.querySelector(selector)` without throwing on partial/mock documents.
+ *
+ * @param doc - Target Document.
+ * @param selector - CSS selector.
+ * @returns First matching Element or `null`.
+ */
+function safeQuerySelector(doc: Document | null | undefined, selector: string): Element | null {
+  if (!doc || typeof doc.querySelector !== 'function') {
+    return null;
+  }
+  try {
+    return doc.querySelector(selector);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether a DOM node matches or contains any unread badge selector.
+ *
+ * @param node - Candidate DOM node from a MutationRecord.
+ * @param badgeSelectors - Recipe unread badge CSS selectors.
+ * @returns True if the node or its ancestor/descendant matches a badge selector.
+ */
+function nodeMatchesBadgeSelector(
+  node: Node | null | undefined,
+  badgeSelectors: readonly string[],
+): boolean {
+  if (!node) {
+    return false;
+  }
+  const el =
+    node.nodeType === 1
+      ? (node as Element)
+      : ((node as { parentElement?: Element | null }).parentElement ?? null);
+  if (!el) {
+    return false;
+  }
+
+  for (const selector of badgeSelectors) {
+    try {
+      if (typeof el.matches === 'function' && el.matches(selector)) {
+        return true;
+      }
+      if (typeof el.closest === 'function' && el.closest(selector)) {
+        return true;
+      }
+      if (typeof el.querySelector === 'function' && el.querySelector(selector)) {
+        return true;
+      }
+    } catch {
+      // Ignore unsupported selectors on synthetic nodes.
+    }
+  }
+  return false;
+}
+
+/**
+ * Filters `MutationRecord[]` to determine whether badge re-detection should be scheduled.
+ * Synthetic callbacks passing an empty list return `true` to support deterministic unit tests.
+ *
+ * @param mutations - Mutation records delivered by `MutationObserver`.
+ * @param badgeSelectors - Recipe unread badge CSS selectors.
+ * @returns True if at least one mutation relates to a badge element (or list is empty).
+ */
+export function hasRelevantBadgeMutation(
+  mutations: readonly MutationRecord[],
+  badgeSelectors: readonly string[],
+): boolean {
+  if (mutations.length === 0) {
+    return true;
+  }
+  for (const record of mutations) {
+    if (nodeMatchesBadgeSelector(record.target, badgeSelectors)) {
+      return true;
+    }
+    if (record.addedNodes) {
+      for (let i = 0; i < record.addedNodes.length; i += 1) {
+        if (nodeMatchesBadgeSelector(record.addedNodes[i], badgeSelectors)) {
+          return true;
+        }
+      }
+    }
+    if (record.removedNodes) {
+      for (let i = 0; i < record.removedNodes.length; i += 1) {
+        if (nodeMatchesBadgeSelector(record.removedNodes[i], badgeSelectors)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -117,7 +228,8 @@ export function extractValidatedNotification(
 }
 
 /**
- * Initialize throttled badge detection, fallback polling, and nonce-gated notification forwarding.
+ * Initialize scoped throttled badge detection, visibility-aware adaptive polling,
+ * lightweight `<title>` observation, and nonce-gated notification forwarding.
  *
  * @param options - Runtime configuration and injectable dependencies for testing.
  * @returns Cleanup callback that stops observers, timers, and message listeners.
@@ -128,23 +240,27 @@ export function initServicePreload(options: {
   doc?: Document;
   ipc?: Pick<IpcRenderer, 'send'>;
   pollIntervalMs?: number;
+  hiddenPollIntervalMs?: number;
   throttleMs?: number;
 }): () => void {
   const { args } = options;
   const targetWindow = options.win ?? window;
   const targetDoc = options.doc ?? document;
   const ipc = options.ipc ?? ipcRenderer;
-  const pollIntervalMs = options.pollIntervalMs ?? BADGE_POLL_INTERVAL_MS;
+  const visiblePollIntervalMs = options.pollIntervalMs ?? BADGE_POLL_INTERVAL_MS;
+  const hiddenPollIntervalMs = options.hiddenPollIntervalMs ?? BADGE_HIDDEN_POLL_INTERVAL_MS;
   const throttleMs = options.throttleMs ?? BADGE_THROTTLE_MS;
 
   if (!args.serviceId) {
     return () => {};
   }
 
+  const badgeTarget = resolveBadgeTarget(args.recipeId);
   let lastEmitted: BadgeCount | null = null;
   let throttleTimer: ReturnType<typeof setTimeout> | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
-  let observer: MutationObserver | null = null;
+  let badgeObserver: MutationObserver | null = null;
+  let titleObserver: MutationObserver | null = null;
 
   const emitBadgeIfChanged = (): void => {
     const next = detectBadgeCount(args.recipeId, targetDoc, targetDoc.title);
@@ -174,28 +290,94 @@ export function initServicePreload(options: {
     }, throttleMs);
   };
 
-  const startObservers = (): void => {
-    emitBadgeIfChanged();
+  const startPollTimer = (): void => {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    const intervalMs = targetDoc.hidden === true ? hiddenPollIntervalMs : visiblePollIntervalMs;
+    pollTimer = setInterval(() => {
+      emitBadgeIfChanged();
+    }, intervalMs);
+  };
 
-    if (typeof MutationObserver !== 'undefined') {
-      observer = new MutationObserver(() => {
+  const attachTitleObserver = (): void => {
+    if (typeof MutationObserver === 'undefined') {
+      return;
+    }
+    const titleEl = safeQuerySelector(targetDoc, 'title');
+    if (titleEl) {
+      titleObserver = new MutationObserver(() => {
         scheduleEmit();
       });
-      const rootTarget = targetDoc.documentElement ?? targetDoc.body;
-      if (rootTarget) {
-        observer.observe(rootTarget, {
+      titleObserver.observe(titleEl, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      return;
+    }
+
+    if (targetDoc.head) {
+      titleObserver = new MutationObserver(() => {
+        const createdTitle = safeQuerySelector(targetDoc, 'title');
+        if (createdTitle && titleObserver) {
+          titleObserver.disconnect();
+          titleObserver.observe(createdTitle, {
+            childList: true,
+            characterData: true,
+            subtree: true,
+          });
+        }
+        scheduleEmit();
+      });
+      titleObserver.observe(targetDoc.head, {
+        childList: true,
+        subtree: false,
+      });
+    }
+  };
+
+  const resolveContainerRoot = (): Node | null => {
+    for (const selector of badgeTarget.containerSelectors) {
+      const matched = safeQuerySelector(targetDoc, selector);
+      if (matched) {
+        return matched;
+      }
+    }
+    return targetDoc.body ?? targetDoc.documentElement ?? null;
+  };
+
+  const startObservers = (): void => {
+    emitBadgeIfChanged();
+    attachTitleObserver();
+
+    if (typeof MutationObserver !== 'undefined') {
+      const containerRoot = resolveContainerRoot();
+      if (containerRoot) {
+        badgeObserver = new MutationObserver((mutations) => {
+          if (hasRelevantBadgeMutation(mutations, badgeTarget.badgeSelectors)) {
+            scheduleEmit();
+          }
+        });
+        badgeObserver.observe(containerRoot, {
           subtree: true,
           childList: true,
-          characterData: true,
+          characterData: false,
           attributes: true,
-          attributeFilter: ['class', 'aria-label', 'data-onechat-unread'],
+          attributeFilter: [...badgeTarget.attributes],
         });
       }
     }
 
-    pollTimer = setInterval(() => {
+    startPollTimer();
+  };
+
+  const onVisibilityChange = (): void => {
+    startPollTimer();
+    if (targetDoc.hidden !== true) {
       emitBadgeIfChanged();
-    }, pollIntervalMs);
+    }
   };
 
   const onMessage = (event: MessageEvent): void => {
@@ -211,6 +393,9 @@ export function initServicePreload(options: {
   };
 
   targetWindow.addEventListener('message', onMessage);
+  if (typeof targetDoc.addEventListener === 'function') {
+    targetDoc.addEventListener('visibilitychange', onVisibilityChange);
+  }
 
   const onDomReady = (): void => {
     startObservers();
@@ -225,9 +410,16 @@ export function initServicePreload(options: {
   const cleanup = (): void => {
     targetWindow.removeEventListener('message', onMessage);
     targetWindow.removeEventListener('DOMContentLoaded', onDomReady);
-    if (observer) {
-      observer.disconnect();
-      observer = null;
+    if (typeof targetDoc.removeEventListener === 'function') {
+      targetDoc.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+    if (badgeObserver) {
+      badgeObserver.disconnect();
+      badgeObserver = null;
+    }
+    if (titleObserver) {
+      titleObserver.disconnect();
+      titleObserver = null;
     }
     if (throttleTimer !== null) {
       clearTimeout(throttleTimer);

@@ -5,24 +5,44 @@ import {
   type AppConfig,
   type AppSettings,
   type BadgeCount,
+  type BroadcastShelfResult,
+  type DesktopLoginQrSnapshot,
   type DownloadRecord,
   type ExportBackupResult,
   type ImportBackupResult,
   type LanSyncStatus,
+  type LocalSearchHit,
+  type NativeChatMessage,
+  type NativeChatThread,
+  type NativeConnectorId,
+  type NativeConnectorStatus,
   type NotificationRecord,
+  type OriginPermissionRecord,
+  type ProxyConfig,
+  type ProxyTestResult,
   type RecipeId,
+  type SensitivePermissionType,
   type ServiceInstance,
+  type ServiceMetricsMap,
+  type ServiceProfileMode,
+  type SessionProfile,
   type SharedShelfItem,
   type ShortcutCommand,
   type Snippet,
+  type TelegramConnectorConfigInput,
+  type TileLayoutPreset,
+  type UpdaterStatus,
   type ViewportBounds,
   type Workspace,
+  type WorkspaceFocusOverride,
+  type WorkspaceSchedule,
 } from '@onechat/shared';
 import { getBridge } from '../lib/bridge';
 import { computeDndUntil, createId } from '../lib/utils';
 
-export type DrawerType = 'shelf' | 'notifications' | 'snippets' | null;
-export type ModalType = 'quickSwitcher' | 'serviceCatalog' | 'settings' | 'help' | null;
+export type DrawerType = 'shelf' | 'notifications' | 'snippets' | 'nativeInbox' | null;
+export type ModalType =
+  'quickSwitcher' | 'serviceCatalog' | 'settings' | 'help' | 'phoneLink' | 'broadcastMedia' | null;
 export type RendererShortcutCommand =
   ShortcutCommand | 'toggle-privacy-blur' | `switch-service:${number}`;
 
@@ -43,6 +63,10 @@ export interface AddServiceInput {
   url: string;
   hibernationMinutes: number;
   customCss: string;
+  profileMode?: ServiceProfileMode;
+  profileId?: string | null;
+  proxy?: ProxyConfig;
+  disableInternalRouting?: boolean;
 }
 
 export interface AppStoreState {
@@ -54,7 +78,18 @@ export interface AppStoreState {
   notifications: NotificationRecord[];
   shelfItems: SharedShelfItem[];
   downloads: DownloadRecord[];
+  serviceMetrics: ServiceMetricsMap;
+  originPermissions: OriginPermissionRecord[];
+  updaterStatus: UpdaterStatus | null;
   lanStatus: LanSyncStatus;
+  loginQrSnapshot: DesktopLoginQrSnapshot | null;
+  loginQrLoading: boolean;
+  ftsHits: LocalSearchHit[];
+  broadcastShelfItem: SharedShelfItem | null;
+  connectorStatuses: NativeConnectorStatus[];
+  nativeThreads: NativeChatThread[];
+  activeNativeChatId: string | null;
+  nativeMessages: NativeChatMessage[];
   isLocked: boolean;
   isPrivacyBlurred: boolean;
   activeDrawer: DrawerType;
@@ -74,8 +109,19 @@ export interface AppStoreState {
   renameWorkspace: (workspaceId: string, name: string, icon?: string) => Promise<void>;
   deleteWorkspace: (workspaceId: string) => Promise<void>;
   toggleWorkspaceMute: (workspaceId: string) => Promise<void>;
+  updateWorkspaceSchedule: (workspaceId: string, schedule: WorkspaceSchedule) => Promise<void>;
+  setWorkspaceFocusOverride: (
+    workspaceId: string,
+    override: WorkspaceFocusOverride,
+  ) => Promise<void>;
 
-  // Service & Split View actions
+  // Session Profiles & Proxy
+  addSessionProfile: (name: string, color?: string, proxy?: ProxyConfig) => Promise<void>;
+  updateSessionProfile: (profileId: string, patch: Partial<SessionProfile>) => Promise<void>;
+  deleteSessionProfile: (profileId: string) => Promise<void>;
+  testProxy: (proxy: ProxyConfig, targetUrl?: string) => Promise<ProxyTestResult>;
+
+  // Service & Split View / Tiling actions
   selectService: (serviceId: string, asSplitPane?: boolean) => Promise<void>;
   addService: (input: AddServiceInput) => Promise<void>;
   updateService: (serviceId: string, patch: Partial<ServiceInstance>) => Promise<void>;
@@ -84,6 +130,9 @@ export interface AppStoreState {
   setSplitService: (serviceId: string | null) => Promise<void>;
   setSplitRatio: (ratio: number) => Promise<void>;
   swapSplitPanes: () => Promise<void>;
+  setTileLayout: (layout: TileLayoutPreset) => Promise<void>;
+  setTertiaryService: (serviceId: string | null) => Promise<void>;
+  setSecondarySplitRatio: (ratio: number) => Promise<void>;
   reloadService: (serviceId: string, ignoreCache?: boolean) => Promise<void>;
   resetServiceSession: (serviceId: string) => Promise<void>;
   hibernateService: (serviceId: string) => Promise<void>;
@@ -117,6 +166,13 @@ export interface AppStoreState {
   disablePin: (currentPin: string) => Promise<boolean>;
   unlockApp: (pin: string) => Promise<boolean>;
   lockApp: () => Promise<void>;
+  revokeOriginPermission: (origin: string, permission: SensitivePermissionType) => Promise<void>;
+  clearOriginPermissions: () => Promise<void>;
+
+  // Auto-Updater
+  checkForUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  installUpdate: () => Promise<void>;
 
   // Shared Files & Photos Shelf
   addLocalFilesToShelf: (filePaths?: string[]) => Promise<void>;
@@ -125,10 +181,21 @@ export interface AppStoreState {
   removeShelfItem: (itemId: string) => Promise<void>;
   clearShelf: () => Promise<void>;
   startShelfDrag: (itemId: string) => void;
+  captureClipboardToShelf: () => Promise<void>;
+  openBroadcastModal: (item: SharedShelfItem) => void;
+  broadcastMediaToServices: (itemId: string, serviceIds: string[]) => Promise<BroadcastShelfResult>;
 
-  // Android LAN QR Sync
+  // SQLite FTS5 Search & Unified Native Connectors
+  runLocalSearch: (query: string) => Promise<void>;
+  connectTelegramNative: (input: TelegramConnectorConfigInput) => Promise<NativeConnectorStatus>;
+  disconnectNativeConnector: (connectorId: NativeConnectorId) => Promise<void>;
+  selectNativeThread: (chatId: string) => Promise<void>;
+  sendNativeReply: (chatId: string, text: string) => Promise<boolean>;
+
+  // Android LAN QR Sync & Phone Link Relay
   startLanSync: () => Promise<void>;
   stopLanSync: () => Promise<void>;
+  captureActiveServiceLoginQr: () => Promise<void>;
 
   // Notifications
   markAllNotificationsRead: () => Promise<void>;
@@ -148,6 +215,7 @@ export interface AppStoreState {
   syncViewportBounds: (
     primary: ViewportBounds | null,
     secondary?: ViewportBounds | null,
+    tertiary?: ViewportBounds | null,
   ) => Promise<void>;
   syncOverlayState: () => Promise<void>;
   handleShortcutCommand: (command: RendererShortcutCommand) => Promise<void>;
@@ -169,14 +237,35 @@ export function getWorkspaceServices(config: AppConfig, workspaceId: string): Se
     .sort((a, b) => a.order - b.order);
 }
 
+/**
+ * Resolves the effective tile layout preset for a workspace, staying backward-compatible
+ * with workspaces that only persisted `splitServiceId`.
+ */
+export function resolveEffectiveTileLayout(workspace: Workspace | undefined): TileLayoutPreset {
+  if (!workspace) {
+    return 'single';
+  }
+  return workspace.tileLayout ?? (workspace.splitServiceId ? '2-col' : 'single');
+}
+
+/**
+ * Returns true when a tile layout preset requires three distinct panes.
+ */
+export function isThreePaneLayout(layout: TileLayoutPreset): boolean {
+  return layout === '3-col' || layout === 'main-left-2' || layout === 'main-right-2';
+}
+
 async function activateWorkspaceViews(config: AppConfig): Promise<void> {
   const ws = getActiveWorkspace(config);
   const bridge = getBridge();
   if (!ws) {
-    await bridge.views.activate(null, null);
+    await bridge.views.activate(null, null, null);
     return;
   }
-  await bridge.views.activate(ws.activeServiceId, ws.splitServiceId);
+  const layout = resolveEffectiveTileLayout(ws);
+  const secondaryId = layout === 'single' ? null : ws.splitServiceId;
+  const tertiaryId = isThreePaneLayout(layout) ? (ws.tertiaryServiceId ?? null) : null;
+  await bridge.views.activate(ws.activeServiceId, secondaryId, tertiaryId);
 }
 
 /**
@@ -202,7 +291,18 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     notifications: [],
     shelfItems: [],
     downloads: [],
+    serviceMetrics: {},
+    originPermissions: [],
+    updaterStatus: null,
     lanStatus: DEFAULT_LAN_STATUS,
+    loginQrSnapshot: null,
+    loginQrLoading: false,
+    ftsHits: [],
+    broadcastShelfItem: null,
+    connectorStatuses: [],
+    nativeThreads: [],
+    activeNativeChatId: null,
+    nativeMessages: [],
     isLocked: false,
     isPrivacyBlurred: false,
     activeDrawer: null,
@@ -219,15 +319,37 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     async init() {
       const bridge = getBridge();
-      const [config, notifications, shelfItems, downloads, lockRequired, lanStatus] =
-        await Promise.all([
-          bridge.config.get(),
-          bridge.notifications.list(),
-          bridge.shelf.list(),
-          bridge.downloads.list(),
-          bridge.security.isLockRequired(),
-          bridge.lan ? bridge.lan.getStatus() : Promise.resolve(DEFAULT_LAN_STATUS),
-        ]);
+      const [
+        config,
+        notifications,
+        shelfItems,
+        downloads,
+        lockRequired,
+        lanStatus,
+        serviceMetrics,
+        originPermissions,
+        updaterStatus,
+        connectorStatuses,
+        nativeThreads,
+      ] = await Promise.all([
+        bridge.config.get(),
+        bridge.notifications.list(),
+        bridge.shelf.list(),
+        bridge.downloads.list(),
+        bridge.security.isLockRequired(),
+        bridge.lan ? bridge.lan.getStatus() : Promise.resolve(DEFAULT_LAN_STATUS),
+        bridge.metrics ? bridge.metrics.get() : Promise.resolve({} as ServiceMetricsMap),
+        bridge.permissions
+          ? bridge.permissions.list()
+          : Promise.resolve([] as OriginPermissionRecord[]),
+        bridge.updater ? bridge.updater.getStatus() : Promise.resolve(null as UpdaterStatus | null),
+        bridge.connectors
+          ? bridge.connectors.getStatuses()
+          : Promise.resolve([] as NativeConnectorStatus[]),
+        bridge.connectors
+          ? bridge.connectors.listThreads('telegram')
+          : Promise.resolve([] as NativeChatThread[]),
+      ]);
 
       set({
         config,
@@ -235,6 +357,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         shelfItems,
         downloads,
         lanStatus,
+        serviceMetrics,
+        originPermissions,
+        updaterStatus,
+        connectorStatuses,
+        nativeThreads,
         isLocked: lockRequired,
         initialized: true,
       });
@@ -272,6 +399,117 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         unsubs.push(
           bridge.events.onLanStatusChanged((nextLanStatus) => {
             set({ lanStatus: nextLanStatus });
+          }),
+        );
+      }
+
+      if (bridge.events.onMetricsUpdated) {
+        unsubs.push(
+          bridge.events.onMetricsUpdated((nextMetrics) => {
+            set({ serviceMetrics: nextMetrics });
+          }),
+        );
+      }
+
+      if (bridge.events.onUpdaterStatusChanged) {
+        unsubs.push(
+          bridge.events.onUpdaterStatusChanged((nextUpdaterStatus) => {
+            set({ updaterStatus: nextUpdaterStatus });
+          }),
+        );
+      }
+
+      if (bridge.events.onInternalUrlRouted) {
+        unsubs.push(
+          bridge.events.onInternalUrlRouted((payload) => {
+            bridge.config
+              .get()
+              .then((refreshed) => {
+                const hasTargetWs = refreshed.workspaces.some(
+                  (ws) => ws.id === payload.targetWorkspaceId,
+                );
+                const nextConfig: AppConfig = hasTargetWs
+                  ? {
+                      ...refreshed,
+                      activeWorkspaceId: payload.targetWorkspaceId,
+                      workspaces: refreshed.workspaces.map((ws) =>
+                        ws.id === payload.targetWorkspaceId
+                          ? { ...ws, activeServiceId: payload.targetServiceId }
+                          : ws,
+                      ),
+                    }
+                  : refreshed;
+                set({
+                  config: nextConfig,
+                  toastMessage: 'Routed link inside OneChatApp.',
+                });
+              })
+              .catch(() => {
+                set({ toastMessage: 'Routed link inside OneChatApp.' });
+              });
+          }),
+        );
+      }
+
+      if (bridge.events.onBroadcastMediaPrompt) {
+        unsubs.push(
+          bridge.events.onBroadcastMediaPrompt((item) => {
+            set((state) => ({
+              shelfItems: state.shelfItems.some((existing) => existing.id === item.id)
+                ? state.shelfItems
+                : [item, ...state.shelfItems],
+              broadcastShelfItem: item,
+              activeModal: 'broadcastMedia',
+              contextMenuServiceId: null,
+            }));
+            get().syncOverlayState();
+          }),
+        );
+      }
+
+      if (bridge.events.onConnectorStatusChanged) {
+        unsubs.push(
+          bridge.events.onConnectorStatusChanged((nextStatus) => {
+            set((state) => {
+              const exists = state.connectorStatuses.some(
+                (entry) => entry.connectorId === nextStatus.connectorId,
+              );
+              const nextStatuses = exists
+                ? state.connectorStatuses.map((entry) =>
+                    entry.connectorId === nextStatus.connectorId ? nextStatus : entry,
+                  )
+                : [...state.connectorStatuses, nextStatus];
+              return { connectorStatuses: nextStatuses };
+            });
+            if (nextStatus.state === 'connected' && bridge.connectors) {
+              bridge.connectors
+                .listThreads(nextStatus.connectorId)
+                .then((threads) => set({ nativeThreads: threads }))
+                .catch(() => undefined);
+            }
+          }),
+        );
+      }
+
+      if (bridge.events.onConnectorMessageNew) {
+        unsubs.push(
+          bridge.events.onConnectorMessageNew((msg) => {
+            set((state) => {
+              const isSelected = state.activeNativeChatId === msg.chatId;
+              const alreadyPresent = state.nativeMessages.some((entry) => entry.id === msg.id);
+              return {
+                nativeMessages:
+                  isSelected && !alreadyPresent
+                    ? [...state.nativeMessages, msg]
+                    : state.nativeMessages,
+              };
+            });
+            if (bridge.connectors) {
+              bridge.connectors
+                .listThreads(msg.connectorId)
+                .then((threads) => set({ nativeThreads: threads }))
+                .catch(() => undefined);
+            }
           }),
         );
       }
@@ -368,6 +606,83 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       await persistConfig(nextConfig);
     },
 
+    async updateWorkspaceSchedule(workspaceId, schedule) {
+      const { config } = get();
+      const nextConfig: AppConfig = {
+        ...config,
+        workspaces: config.workspaces.map((ws) =>
+          ws.id === workspaceId ? { ...ws, workSchedule: schedule } : ws,
+        ),
+      };
+      await persistConfig(nextConfig);
+    },
+
+    async setWorkspaceFocusOverride(workspaceId, override) {
+      const { config } = get();
+      const nextConfig: AppConfig = {
+        ...config,
+        workspaces: config.workspaces.map((ws) =>
+          ws.id === workspaceId ? { ...ws, focusOverride: override } : ws,
+        ),
+      };
+      await persistConfig(nextConfig);
+    },
+
+    async addSessionProfile(name, color, proxy) {
+      const trimmed = name.trim();
+      if (!trimmed) {
+        return;
+      }
+      const { config } = get();
+      const newProfile: SessionProfile = {
+        id: createId('prof'),
+        name: trimmed,
+        color: color?.trim() || '#2563EB',
+        ...(proxy ? { proxy } : {}),
+      };
+      const nextConfig: AppConfig = {
+        ...config,
+        profiles: [...(config.profiles ?? []), newProfile],
+      };
+      await persistConfig(nextConfig);
+    },
+
+    async updateSessionProfile(profileId, patch) {
+      const { config } = get();
+      const existingProfiles = config.profiles ?? [];
+      if (!existingProfiles.some((profile) => profile.id === profileId)) {
+        return;
+      }
+      const nextConfig: AppConfig = {
+        ...config,
+        profiles: existingProfiles.map((profile) =>
+          profile.id === profileId ? { ...profile, ...patch } : profile,
+        ),
+      };
+      await persistConfig(nextConfig, true);
+    },
+
+    async deleteSessionProfile(profileId) {
+      const { config } = get();
+      const existingProfiles = config.profiles ?? [];
+      const nextConfig: AppConfig = {
+        ...config,
+        profiles: existingProfiles.filter((profile) => profile.id !== profileId),
+        services: config.services.map((svc) =>
+          svc.profileId === profileId ? { ...svc, profileMode: 'private', profileId: null } : svc,
+        ),
+      };
+      await persistConfig(nextConfig, true);
+    },
+
+    async testProxy(proxy, targetUrl) {
+      const bridge = getBridge();
+      if (!bridge.proxy) {
+        return { ok: false, error: 'Proxy testing is unavailable in this environment.' };
+      }
+      return bridge.proxy.test(proxy, targetUrl);
+    },
+
     async selectService(serviceId, asSplitPane = false) {
       const { config } = get();
       const service = config.services.find((svc) => svc.id === serviceId);
@@ -378,19 +693,48 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         if (ws.id !== service.workspaceId) {
           return ws;
         }
+        const currentLayout = resolveEffectiveTileLayout(ws);
         if (asSplitPane) {
           if (ws.activeServiceId === serviceId) {
             return ws;
           }
+          if (ws.splitServiceId === serviceId) {
+            return {
+              ...ws,
+              splitServiceId: null,
+              tertiaryServiceId: null,
+              tileLayout: 'single' as TileLayoutPreset,
+            };
+          }
+          const nextTertiary = ws.tertiaryServiceId === serviceId ? null : ws.tertiaryServiceId;
+          let nextLayout: TileLayoutPreset = currentLayout;
+          if (currentLayout === 'single') {
+            nextLayout = '2-col';
+          } else if (isThreePaneLayout(currentLayout) && !nextTertiary) {
+            nextLayout = '2-col';
+          }
           return {
             ...ws,
-            splitServiceId: ws.splitServiceId === serviceId ? null : serviceId,
+            splitServiceId: serviceId,
+            tertiaryServiceId: nextTertiary ?? null,
+            tileLayout: nextLayout,
           };
+        }
+        const nextSplit = ws.splitServiceId === serviceId ? null : ws.splitServiceId;
+        const nextTertiary =
+          !nextSplit || ws.tertiaryServiceId === serviceId ? null : (ws.tertiaryServiceId ?? null);
+        let nextLayout: TileLayoutPreset = currentLayout;
+        if (!nextSplit) {
+          nextLayout = 'single';
+        } else if (isThreePaneLayout(currentLayout) && !nextTertiary) {
+          nextLayout = '2-col';
         }
         return {
           ...ws,
           activeServiceId: serviceId,
-          splitServiceId: ws.splitServiceId === serviceId ? null : ws.splitServiceId,
+          splitServiceId: nextSplit,
+          tertiaryServiceId: nextTertiary,
+          tileLayout: nextLayout,
         };
       });
 
@@ -421,6 +765,12 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         audioMuted: false,
         zoomFactor: 1,
         hibernationMinutes: input.hibernationMinutes,
+        ...(input.profileMode ? { profileMode: input.profileMode } : {}),
+        ...(input.profileId !== undefined ? { profileId: input.profileId } : {}),
+        ...(input.proxy ? { proxy: input.proxy } : {}),
+        ...(typeof input.disableInternalRouting === 'boolean'
+          ? { disableInternalRouting: input.disableInternalRouting }
+          : {}),
         order: wsServices.length,
         createdAt: new Date().toISOString(),
       };
@@ -472,10 +822,26 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           ws.splitServiceId === serviceId || ws.splitServiceId === nextActive
             ? null
             : ws.splitServiceId;
+        const nextTertiary =
+          !nextSplit ||
+          ws.tertiaryServiceId === serviceId ||
+          ws.tertiaryServiceId === nextActive ||
+          ws.tertiaryServiceId === nextSplit
+            ? null
+            : (ws.tertiaryServiceId ?? null);
+        const currentLayout = resolveEffectiveTileLayout(ws);
+        let nextLayout: TileLayoutPreset = currentLayout;
+        if (!nextSplit) {
+          nextLayout = 'single';
+        } else if (isThreePaneLayout(currentLayout) && !nextTertiary) {
+          nextLayout = '2-col';
+        }
         return {
           ...ws,
           activeServiceId: nextActive,
           splitServiceId: nextSplit,
+          tertiaryServiceId: nextTertiary,
+          tileLayout: nextLayout,
         };
       });
 
@@ -499,8 +865,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       if (!activeWs) {
         return;
       }
-      if (activeWs.splitServiceId) {
-        await get().setSplitService(null);
+      if (activeWs.splitServiceId || resolveEffectiveTileLayout(activeWs) !== 'single') {
+        await get().setTileLayout('single');
         return;
       }
       const wsServices = getWorkspaceServices(config, activeWs.id);
@@ -523,9 +889,36 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }
       const nextConfig: AppConfig = {
         ...config,
-        workspaces: config.workspaces.map((ws) =>
-          ws.id === activeWs.id ? { ...ws, splitServiceId: serviceId } : ws,
-        ),
+        workspaces: config.workspaces.map((ws) => {
+          if (ws.id !== activeWs.id) {
+            return ws;
+          }
+          if (!serviceId) {
+            return {
+              ...ws,
+              splitServiceId: null,
+              tertiaryServiceId: null,
+              tileLayout: 'single' as TileLayoutPreset,
+            };
+          }
+          const currentLayout = resolveEffectiveTileLayout(ws);
+          let nextTertiary = ws.tertiaryServiceId ?? null;
+          if (nextTertiary === serviceId) {
+            nextTertiary = ws.splitServiceId ?? null;
+          }
+          let nextLayout: TileLayoutPreset = currentLayout;
+          if (currentLayout === 'single') {
+            nextLayout = '2-col';
+          } else if (isThreePaneLayout(currentLayout) && !nextTertiary) {
+            nextLayout = '2-col';
+          }
+          return {
+            ...ws,
+            splitServiceId: serviceId,
+            tertiaryServiceId: nextTertiary,
+            tileLayout: nextLayout,
+          };
+        }),
       };
       await persistConfig(nextConfig, true);
     },
@@ -544,6 +937,151 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         ),
       };
       await persistConfig(nextConfig);
+    },
+
+    async setSecondarySplitRatio(ratio) {
+      const clamped = Math.min(0.75, Math.max(0.25, Number(ratio.toFixed(3))));
+      const { config } = get();
+      const activeWs = getActiveWorkspace(config);
+      if (!activeWs) {
+        return;
+      }
+      const nextConfig: AppConfig = {
+        ...config,
+        workspaces: config.workspaces.map((ws) =>
+          ws.id === activeWs.id ? { ...ws, secondarySplitRatio: clamped } : ws,
+        ),
+      };
+      await persistConfig(nextConfig);
+    },
+
+    async setTileLayout(layout) {
+      const { config } = get();
+      const activeWs = getActiveWorkspace(config);
+      if (!activeWs) {
+        return;
+      }
+      if (layout === 'single') {
+        const nextConfig: AppConfig = {
+          ...config,
+          workspaces: config.workspaces.map((ws) =>
+            ws.id === activeWs.id
+              ? {
+                  ...ws,
+                  tileLayout: 'single',
+                  splitServiceId: null,
+                  tertiaryServiceId: null,
+                }
+              : ws,
+          ),
+        };
+        await persistConfig(nextConfig, true);
+        return;
+      }
+
+      const wsServices = getWorkspaceServices(config, activeWs.id);
+      const primaryId = activeWs.activeServiceId ?? wsServices[0]?.id ?? null;
+      const validIds = new Set(wsServices.map((svc) => svc.id));
+
+      const existingSecondary =
+        activeWs.splitServiceId &&
+        validIds.has(activeWs.splitServiceId) &&
+        activeWs.splitServiceId !== primaryId
+          ? activeWs.splitServiceId
+          : null;
+      const nextSecondary =
+        existingSecondary ?? wsServices.find((svc) => svc.id !== primaryId)?.id ?? null;
+
+      if (!primaryId || !nextSecondary) {
+        set({ toastMessage: 'Add at least 2 services in this workspace to use 2-pane tiling.' });
+        return;
+      }
+
+      if (!isThreePaneLayout(layout)) {
+        const nextConfig: AppConfig = {
+          ...config,
+          workspaces: config.workspaces.map((ws) =>
+            ws.id === activeWs.id
+              ? {
+                  ...ws,
+                  activeServiceId: primaryId,
+                  splitServiceId: nextSecondary,
+                  tertiaryServiceId: null,
+                  tileLayout: layout,
+                }
+              : ws,
+          ),
+        };
+        await persistConfig(nextConfig, true);
+        return;
+      }
+
+      const existingTertiary =
+        activeWs.tertiaryServiceId &&
+        validIds.has(activeWs.tertiaryServiceId) &&
+        activeWs.tertiaryServiceId !== primaryId &&
+        activeWs.tertiaryServiceId !== nextSecondary
+          ? activeWs.tertiaryServiceId
+          : null;
+      const nextTertiary =
+        existingTertiary ??
+        wsServices.find((svc) => svc.id !== primaryId && svc.id !== nextSecondary)?.id ??
+        null;
+
+      if (!nextTertiary) {
+        set({ toastMessage: 'Add at least 3 services in this workspace to use 3-pane tiling.' });
+        return;
+      }
+
+      const nextConfig: AppConfig = {
+        ...config,
+        workspaces: config.workspaces.map((ws) =>
+          ws.id === activeWs.id
+            ? {
+                ...ws,
+                activeServiceId: primaryId,
+                splitServiceId: nextSecondary,
+                tertiaryServiceId: nextTertiary,
+                tileLayout: layout,
+                secondarySplitRatio: ws.secondarySplitRatio ?? 0.5,
+              }
+            : ws,
+        ),
+      };
+      await persistConfig(nextConfig, true);
+    },
+
+    async setTertiaryService(serviceId) {
+      const { config } = get();
+      const activeWs = getActiveWorkspace(config);
+      if (!activeWs) {
+        return;
+      }
+      if (
+        serviceId &&
+        (serviceId === activeWs.activeServiceId || serviceId === activeWs.splitServiceId)
+      ) {
+        return;
+      }
+      const nextConfig: AppConfig = {
+        ...config,
+        workspaces: config.workspaces.map((ws) => {
+          if (ws.id !== activeWs.id) {
+            return ws;
+          }
+          const currentLayout = resolveEffectiveTileLayout(ws);
+          let nextLayout: TileLayoutPreset = currentLayout;
+          if (!serviceId && isThreePaneLayout(currentLayout)) {
+            nextLayout = ws.splitServiceId ? '2-col' : 'single';
+          }
+          return {
+            ...ws,
+            tertiaryServiceId: serviceId,
+            tileLayout: nextLayout,
+          };
+        }),
+      };
+      await persistConfig(nextConfig, true);
     },
 
     async swapSplitPanes() {
@@ -680,7 +1218,12 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     closeModal() {
-      set({ activeModal: null, editingServiceId: null });
+      set({
+        activeModal: null,
+        editingServiceId: null,
+        broadcastShelfItem: null,
+        ftsHits: [],
+      });
       get().syncOverlayState();
     },
 
@@ -783,6 +1326,56 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       await get().syncOverlayState();
     },
 
+    async revokeOriginPermission(origin, permission) {
+      const bridge = getBridge();
+      if (!bridge.permissions) {
+        return;
+      }
+      const updated = await bridge.permissions.revoke(origin, permission);
+      set({
+        originPermissions: updated,
+        toastMessage: `Revoked ${permission} permission for ${origin}.`,
+      });
+    },
+
+    async clearOriginPermissions() {
+      const bridge = getBridge();
+      if (!bridge.permissions) {
+        return;
+      }
+      await bridge.permissions.clear();
+      set({
+        originPermissions: [],
+        toastMessage: 'Cleared all saved site permissions.',
+      });
+    },
+
+    async checkForUpdates() {
+      const bridge = getBridge();
+      if (!bridge.updater) {
+        return;
+      }
+      const nextStatus = await bridge.updater.check();
+      set({ updaterStatus: nextStatus });
+    },
+
+    async downloadUpdate() {
+      const bridge = getBridge();
+      if (!bridge.updater) {
+        return;
+      }
+      const nextStatus = await bridge.updater.download();
+      set({ updaterStatus: nextStatus });
+    },
+
+    async installUpdate() {
+      const bridge = getBridge();
+      if (!bridge.updater) {
+        return;
+      }
+      await bridge.updater.install();
+    },
+
     async addLocalFilesToShelf(filePaths) {
       const prevCount = get().shelfItems.length;
       const items = await getBridge().shelf.addLocalFiles(filePaths);
@@ -826,6 +1419,175 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       getBridge().shelf.startDrag(itemId);
     },
 
+    async captureClipboardToShelf() {
+      const bridge = getBridge();
+      const captured = await bridge.shelf.captureClipboard?.();
+      if (!captured) {
+        set({ toastMessage: 'No image found on clipboard.' });
+        return;
+      }
+      set((state) => ({
+        shelfItems: state.shelfItems.some((item) => item.id === captured.id)
+          ? state.shelfItems
+          : [captured, ...state.shelfItems],
+        broadcastShelfItem: captured,
+        activeModal: 'broadcastMedia',
+        contextMenuServiceId: null,
+      }));
+      await get().syncOverlayState();
+    },
+
+    openBroadcastModal(item) {
+      set({
+        broadcastShelfItem: item,
+        activeModal: 'broadcastMedia',
+        contextMenuServiceId: null,
+      });
+      get().syncOverlayState();
+    },
+
+    async broadcastMediaToServices(itemId, serviceIds) {
+      const bridge = getBridge();
+      if (!bridge.shelf.broadcastToServices) {
+        const fallback: BroadcastShelfResult = {
+          ok: false,
+          deliveredServiceIds: [],
+          failedServiceIds: [...serviceIds],
+          error: 'Broadcast is unavailable in this environment.',
+        };
+        set({ toastMessage: fallback.error ?? 'Broadcast failed.' });
+        return fallback;
+      }
+      const result = await bridge.shelf.broadcastToServices(itemId, serviceIds);
+      if (result.ok) {
+        const count = result.deliveredServiceIds.length;
+        set({
+          toastMessage: `Broadcast media to ${count} chat${count === 1 ? '' : 's'}.`,
+        });
+      } else {
+        set({ toastMessage: result.error ?? 'Failed to broadcast media.' });
+      }
+      return result;
+    },
+
+    async runLocalSearch(query) {
+      const trimmed = query.trim();
+      if (trimmed.length < 2) {
+        set({ ftsHits: [] });
+        return;
+      }
+      const bridge = getBridge();
+      if (!bridge.search) {
+        set({ ftsHits: [] });
+        return;
+      }
+      try {
+        const hits = await bridge.search.query(trimmed, 20);
+        set({ ftsHits: hits });
+      } catch {
+        set({ ftsHits: [] });
+      }
+    },
+
+    async connectTelegramNative(input) {
+      const bridge = getBridge();
+      if (!bridge.connectors) {
+        const unavailable: NativeConnectorStatus = {
+          connectorId: 'telegram',
+          state: 'error',
+          accountLabel: null,
+          username: null,
+          linkedServiceId: null,
+          lastSyncAt: null,
+          error: 'Native connectors are unavailable.',
+        };
+        return unavailable;
+      }
+      const status = await bridge.connectors.connectTelegram(input);
+      const threads = await bridge.connectors.listThreads('telegram');
+      set((state) => {
+        const exists = state.connectorStatuses.some(
+          (entry) => entry.connectorId === status.connectorId,
+        );
+        const nextStatuses = exists
+          ? state.connectorStatuses.map((entry) =>
+              entry.connectorId === status.connectorId ? status : entry,
+            )
+          : [...state.connectorStatuses, status];
+        return {
+          connectorStatuses: nextStatuses,
+          nativeThreads: threads,
+          toastMessage:
+            status.state === 'connected'
+              ? 'Telegram Hybrid Inbox connected.'
+              : (status.error ?? 'Failed to connect Telegram.'),
+        };
+      });
+      if (status.state === 'connected' && threads.length > 0 && !get().activeNativeChatId) {
+        await get().selectNativeThread(threads[0].chatId);
+      }
+      return status;
+    },
+
+    async disconnectNativeConnector(connectorId) {
+      const bridge = getBridge();
+      if (!bridge.connectors) {
+        return;
+      }
+      const status = await bridge.connectors.disconnect(connectorId);
+      const threads = await bridge.connectors.listThreads(connectorId);
+      set((state) => {
+        const exists = state.connectorStatuses.some(
+          (entry) => entry.connectorId === status.connectorId,
+        );
+        const nextStatuses = exists
+          ? state.connectorStatuses.map((entry) =>
+              entry.connectorId === status.connectorId ? status : entry,
+            )
+          : [...state.connectorStatuses, status];
+        return {
+          connectorStatuses: nextStatuses,
+          nativeThreads: threads,
+          activeNativeChatId: null,
+          nativeMessages: [],
+          toastMessage: 'Disconnected Telegram native connector.',
+        };
+      });
+    },
+
+    async selectNativeThread(chatId) {
+      set({ activeNativeChatId: chatId });
+      const bridge = getBridge();
+      if (!bridge.connectors) {
+        set({ nativeMessages: [] });
+        return;
+      }
+      const messages = await bridge.connectors.listMessages('telegram', chatId, 50);
+      set({ nativeMessages: messages });
+    },
+
+    async sendNativeReply(chatId, text) {
+      const trimmed = text.trim();
+      const bridge = getBridge();
+      if (!trimmed || !bridge.connectors) {
+        return false;
+      }
+      const result = await bridge.connectors.sendMessage('telegram', chatId, trimmed);
+      if (result.ok) {
+        const [threads, messages] = await Promise.all([
+          bridge.connectors.listThreads('telegram'),
+          bridge.connectors.listMessages('telegram', chatId, 50),
+        ]);
+        set({
+          nativeThreads: threads,
+          nativeMessages: messages,
+        });
+      } else {
+        set({ toastMessage: result.error ?? 'Failed to send reply.' });
+      }
+      return result.ok;
+    },
+
     async startLanSync() {
       const bridge = getBridge();
       if (!bridge.lan) {
@@ -842,6 +1604,51 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }
       const nextStatus = await bridge.lan.stop();
       set({ lanStatus: nextStatus });
+    },
+
+    async captureActiveServiceLoginQr() {
+      const { config } = get();
+      const activeWs = getActiveWorkspace(config);
+      const serviceId = activeWs?.activeServiceId ?? null;
+      if (!serviceId) {
+        set({ loginQrSnapshot: null, loginQrLoading: false });
+        return;
+      }
+
+      const bridge = getBridge();
+      if (!bridge.lan?.captureLoginQr) {
+        set({
+          loginQrLoading: false,
+          loginQrSnapshot: {
+            ok: false,
+            serviceId,
+            recipeId: 'custom',
+            serviceName: 'Active Service',
+            capturedAt: new Date().toISOString(),
+            error: 'Login QR capture is unavailable in this environment.',
+          },
+        });
+        return;
+      }
+
+      set({ loginQrLoading: true });
+      try {
+        const snapshot = await bridge.lan.captureLoginQr(serviceId);
+        set({ loginQrSnapshot: snapshot });
+      } catch (error) {
+        set({
+          loginQrSnapshot: {
+            ok: false,
+            serviceId,
+            recipeId: 'custom',
+            serviceName: 'Active Service',
+            capturedAt: new Date().toISOString(),
+            error: error instanceof Error ? error.message : 'Failed to capture login QR.',
+          },
+        });
+      } finally {
+        set({ loginQrLoading: false });
+      }
     },
 
     async markAllNotificationsRead() {
@@ -909,8 +1716,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       await getBridge().downloads.showInFolder(downloadId);
     },
 
-    async syncViewportBounds(primary, secondary = null) {
-      await getBridge().views.setBounds(primary, secondary);
+    async syncViewportBounds(primary, secondary = null, tertiary = null) {
+      await getBridge().views.setBounds(primary, secondary, tertiary);
     },
 
     async syncOverlayState() {

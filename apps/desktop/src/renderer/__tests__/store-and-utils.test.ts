@@ -12,6 +12,7 @@ import {
   isDndCurrentlyActive,
 } from '../lib/utils';
 import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
+import { computeTileBounds } from '../components/ChatViewport';
 
 describe('renderer utils', () => {
   test('formatBytes formats zero and scaled byte sizes', () => {
@@ -382,6 +383,115 @@ describe('useAppStore and memory bridge', () => {
     await useAppStore.getState().findNext(true);
     await useAppStore.getState().handleShortcutCommand('next-service');
     await useAppStore.getState().handleShortcutCommand('switch-service:1');
+
+    cleanup();
+  });
+
+  test('supports Phase 2 profiles, proxy test, work hours, 3-pane tiling & internal URL routed event', async () => {
+    const routedRef: {
+      cb:
+        | ((payload: { targetServiceId: string; targetWorkspaceId: string; url: string }) => void)
+        | null;
+    } = { cb: null };
+    const baseBridge = createMemoryBridge();
+    window.onechat = {
+      ...baseBridge,
+      events: {
+        ...baseBridge.events,
+        onInternalUrlRouted: (cb) => {
+          routedRef.cb = cb;
+          return () => {
+            routedRef.cb = null;
+          };
+        },
+      },
+    };
+
+    const cleanup = await useAppStore.getState().init();
+
+    // Session profile CRUD + cascade reset on delete
+    await useAppStore.getState().addSessionProfile('Engineering SSO', '#10B981');
+    const prof = (useAppStore.getState().config.profiles ?? [])[0];
+    expect(prof.name).toBe('Engineering SSO');
+
+    await useAppStore.getState().updateSessionProfile(prof.id, { name: 'Eng Global SSO' });
+    expect((useAppStore.getState().config.profiles ?? [])[0].name).toBe('Eng Global SSO');
+
+    const svcId = useAppStore.getState().config.services[0].id;
+    await useAppStore
+      .getState()
+      .updateService(svcId, { profileMode: 'custom-profile', profileId: prof.id });
+    await useAppStore.getState().deleteSessionProfile(prof.id);
+    expect(useAppStore.getState().config.profiles ?? []).toHaveLength(0);
+    expect(useAppStore.getState().config.services.find((s) => s.id === svcId)?.profileMode).toBe(
+      'private',
+    );
+
+    // Proxy test via memory bridge
+    const directRes = await useAppStore.getState().testProxy({
+      mode: 'direct',
+      protocol: 'http',
+      host: '',
+      port: 0,
+    });
+    expect(directRes).toEqual({ ok: true, latencyMs: 38, statusCode: 200 });
+
+    const invalidRes = await useAppStore.getState().testProxy({
+      mode: 'custom',
+      protocol: 'socks5',
+      host: '',
+      port: 0,
+    });
+    expect(invalidRes.ok).toBe(false);
+
+    // 3-pane tile layout on Work workspace (3 services) & <2/<3 guards on Personal (1 service)
+    await useAppStore.getState().setTileLayout('3-col');
+    const ws3 = getActiveWorkspace(useAppStore.getState().config);
+    expect(ws3?.tileLayout).toBe('3-col');
+    expect(ws3?.splitServiceId).toBeTruthy();
+    expect(ws3?.tertiaryServiceId).toBeTruthy();
+
+    await useAppStore.getState().setSecondarySplitRatio(0.95);
+    expect(getActiveWorkspace(useAppStore.getState().config)?.secondarySplitRatio).toBe(0.75);
+
+    await useAppStore.getState().setTertiaryService(null);
+    expect(getActiveWorkspace(useAppStore.getState().config)?.tileLayout).toBe('2-col');
+
+    // Switch to Personal (1 service) -> 2-pane & 3-pane show helpful toasts
+    await useAppStore.getState().switchWorkspace('ws-personal');
+    await useAppStore.getState().setTileLayout('2-col');
+    expect(useAppStore.getState().toastMessage).toContain('Add at least 2 services');
+
+    // Trigger onInternalUrlRouted event -> switches active service & shows toast
+    expect(routedRef.cb).toBeTruthy();
+    routedRef.cb?.({
+      targetWorkspaceId: 'ws-work',
+      targetServiceId: 'svc-teams-work',
+      url: 'https://teams.cloud.microsoft/l/chat/123',
+    });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+    expect(useAppStore.getState().config.activeWorkspaceId).toBe('ws-work');
+    expect(getActiveWorkspace(useAppStore.getState().config)?.activeServiceId).toBe(
+      'svc-teams-work',
+    );
+    expect(useAppStore.getState().toastMessage).toBe('Routed link inside OneChatApp.');
+
+    // computeTileBounds geometry checks across all presets
+    const rect = { x: 0, y: 0, width: 1000, height: 600 };
+    expect(computeTileBounds(rect, 'single', true, false, false, 0.5, 0.5).primary).toEqual(rect);
+    expect(computeTileBounds(rect, '2-row', true, true, false, 0.5, 0.5).secondary?.y).toBe(302);
+    const col3 = computeTileBounds(rect, '3-col', true, true, true, 0.5, 0.5);
+    expect(col3.primary?.width).toBeGreaterThan(0);
+    expect(col3.secondary?.width).toBeGreaterThan(0);
+    expect(col3.tertiary?.width).toBeGreaterThan(0);
+    const ml2 = computeTileBounds(rect, 'main-left-2', true, true, true, 0.5, 0.5);
+    expect(ml2.primary?.height).toBe(600);
+    expect(ml2.tertiary?.y).toBe(302);
+    const mr2 = computeTileBounds(rect, 'main-right-2', true, true, true, 0.5, 0.5);
+    expect(mr2.primary?.x).toBe(502);
+    expect(mr2.secondary?.x).toBe(0);
 
     cleanup();
   });

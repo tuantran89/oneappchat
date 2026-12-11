@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { WebContents, clipboard, nativeImage } from 'electron';
-import { SharedShelfItem } from '@onechat/shared';
+import { BroadcastShelfResult, SharedShelfItem } from '@onechat/shared';
 
 /** Supported image file extensions for dual NativeImage + OS file-drop clipboard copy. */
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -439,6 +439,117 @@ export class ClipboardBridge {
     targetWc.focus();
     targetWc.paste();
     return true;
+  }
+
+  /**
+   * Captures an image currently on the OS clipboard and stages it as a PNG onto the
+   * Shared Media Shelf. Strictly inspects `clipboard.readImage()` and NEVER reads or logs
+   * plain-text clipboard contents (`clipboard.readText()`).
+   *
+   * @param sourceName - Display label for the captured item's origin.
+   * @returns Newly staged SharedShelfItem, or `null` if the clipboard holds no image.
+   */
+  public captureClipboardMedia(sourceName: string = 'Global Capture'): SharedShelfItem | null {
+    const img = clipboard.readImage();
+    if (!img || img.isEmpty()) {
+      return null;
+    }
+
+    fs.mkdirSync(this.stagedDir, { recursive: true });
+    const id = crypto.randomUUID();
+    const fileName = `capture-${id.slice(0, 8)}.png`;
+    const stagedPath = path.join(this.stagedDir, `${id}.png`);
+    const pngBuffer = img.toPNG();
+    fs.writeFileSync(stagedPath, pngBuffer);
+
+    const thumbnailDataUrl = img.resize({ width: 120 }).toDataURL();
+    const item: SharedShelfItem = {
+      id,
+      kind: 'photo',
+      fileName,
+      filePath: stagedPath,
+      mimeType: 'image/png',
+      sizeBytes: pngBuffer.length,
+      sourceServiceId: null,
+      sourceName,
+      thumbnailDataUrl,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.items = [item, ...this.items];
+    this.prune();
+    this.saveManifest();
+    this.emitChange();
+    return { ...item };
+  }
+
+  /**
+   * Copies a Shared Shelf item to the OS clipboard once and broadcasts `focus()` + `paste()`
+   * across every specified target service WebContents.
+   *
+   * @param itemId - ID of the SharedShelfItem to broadcast.
+   * @param serviceIds - Ordered list of destination service IDs.
+   * @param resolveTargetWc - Resolver mapping a service ID to its live WebContents.
+   * @param platform - Optional platform override for testing.
+   * @returns Delivery summary detailing succeeded and failed service IDs.
+   */
+  public broadcastItemToServices(
+    itemId: string,
+    serviceIds: string[],
+    resolveTargetWc: (serviceId: string) => WebContents | null,
+    platform: NodeJS.Platform = process.platform,
+  ): BroadcastShelfResult {
+    const uniqueServiceIds = Array.from(
+      new Set(serviceIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+    );
+
+    if (uniqueServiceIds.length === 0) {
+      return {
+        ok: false,
+        deliveredServiceIds: [],
+        failedServiceIds: [],
+        error: 'At least one destination service must be selected.',
+      };
+    }
+
+    const copied = this.copyItemToClipboard(itemId, platform);
+    if (!copied) {
+      return {
+        ok: false,
+        deliveredServiceIds: [],
+        failedServiceIds: uniqueServiceIds,
+        error: 'Shelf item not found or file is missing.',
+      };
+    }
+
+    const deliveredServiceIds: string[] = [];
+    const failedServiceIds: string[] = [];
+
+    uniqueServiceIds.forEach((serviceId) => {
+      const targetWc = resolveTargetWc(serviceId);
+      if (!targetWc || targetWc.isDestroyed()) {
+        failedServiceIds.push(serviceId);
+        return;
+      }
+      targetWc.focus();
+      targetWc.paste();
+      deliveredServiceIds.push(serviceId);
+    });
+
+    if (deliveredServiceIds.length === 0) {
+      return {
+        ok: false,
+        deliveredServiceIds,
+        failedServiceIds,
+        error: 'None of the selected services are currently active or loaded.',
+      };
+    }
+
+    return {
+      ok: true,
+      deliveredServiceIds,
+      failedServiceIds,
+    };
   }
 
   /**

@@ -8,6 +8,7 @@ import {
   FolderOpen,
   HelpCircle,
   KeyRound,
+  Link2,
   Lock,
   Plus,
   QrCode,
@@ -1069,7 +1070,7 @@ export function HelpSheet(): React.ReactElement {
           <div className="flex items-center gap-2">
             <HelpCircle className="h-4 w-4 text-sky-500" />
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              OneChatApp Mobile Guide (v1.0.3)
+              OneChatApp Mobile Guide (v1.1.2)
             </h2>
           </div>
           <button
@@ -1084,6 +1085,18 @@ export function HelpSheet(): React.ReactElement {
         </div>
 
         <div className="max-h-[70vh] space-y-3 overflow-y-auto p-4 text-xs">
+          <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+              <Link2 className="h-3.5 w-3.5 text-emerald-500" />
+              <span>Link Phone Account (Same-Phone &amp; PC Relay)</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              Tap <strong>Link</strong> in the top bar to sign into Telegram, Discord, Zalo, or
+              WhatsApp directly via the native app installed on this phone—or approve Desktop
+              OneChatApp logins from <strong>PC LAN Sync</strong> without pointing a second camera.
+            </p>
+          </div>
+
           <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
               <Smartphone className="h-3.5 w-3.5 text-blue-500" />

@@ -28,6 +28,7 @@ describe('buildApplicationMenu', () => {
   it('builds a complete application menu with a populated Help submenu', async () => {
     const emitCommand = jest.fn();
     const onRepairActiveServiceCache = jest.fn(() => Promise.resolve());
+    const onCheckForUpdates = jest.fn(() => Promise.resolve());
     const onQuit = jest.fn();
     const mockWin = {
       isDestroyed: () => false,
@@ -41,6 +42,7 @@ describe('buildApplicationMenu', () => {
       getMainWindow: () => mockWin,
       emitCommand,
       onRepairActiveServiceCache,
+      onCheckForUpdates,
       onQuit,
     });
 
@@ -60,6 +62,7 @@ describe('buildApplicationMenu', () => {
     expect(emitCommand).toHaveBeenCalledWith('open-help');
     expect(emitCommand).toHaveBeenCalledWith('toggle-shelf');
     expect(onRepairActiveServiceCache).toHaveBeenCalled();
+    expect(onCheckForUpdates).toHaveBeenCalled();
     expect(mockOpenExternal).toHaveBeenCalledWith('https://github.com/tuantran89/oneappchat');
     expect(mockOpenExternal).toHaveBeenCalledWith(
       'https://github.com/tuantran89/oneappchat/issues',

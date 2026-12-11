@@ -85,6 +85,7 @@ flowchart TB
 - **Dual Gradle Flavors (`sideload` vs `playstore`)**:
   - `sideload` (`assembleSideloadDebug` / `assembleSideloadRelease` → `.apk`): Includes optional `KeepAliveSyncService` foreground notification helper.
   - `playstore` (`bundlePlaystoreRelease` → `.aab`): Targets **Android 15 (`targetSdk = 35`)**, 16 KB page-size safe (zero custom C++ JNI `.so` binaries), `cleartextTrafficPermitted="false"`, zero `FOREGROUND_SERVICE_*` permissions, and Play-compliant workspace template onboarding.
+- **Same-Phone & PC ↔ Phone Native App Account Linking (`NativeAppLinkManager`)**: Uses Play-compliant `<queries>` package visibility (zero `QUERY_ALL_PACKAGES`), `WebView.draw(Canvas)` + `jsQR` offline QR decoding (`tg://login?token=...`, `discord.com/ra/...`), 2-minute auto-cleaned scoped `MediaStore` Gallery QR handoff for Zalo (zero storage permissions), WhatsApp 8-character phone pairing, whitelisted `msauth://` SSO broker redirects, and TLS-pinned LAN `/api/lan/login-qr/:serviceId` PC login approval from the phone.
 
 ## 4. TLS Certificate-Pinned PC ↔ Android LAN Sync
 

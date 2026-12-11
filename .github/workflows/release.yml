@@ -1,0 +1,481 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (defaults to v<package.json version>, e.g. v1.1.0)'
+        required: false
+        type: string
+        default: ''
+      draft:
+        description: 'Create GitHub Release as a draft'
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: 'Mark GitHub Release as a prerelease (auto-detected if tag contains "-")'
+        required: false
+        type: boolean
+        default: false
+      include_android:
+        description: 'Build and attach Android APK/AAB artifacts alongside Desktop release'
+        required: false
+        type: boolean
+        default: false
+      include_aab:
+        description: 'Attach Google Play .aab bundle to the GitHub Release (requires include_android)'
+        required: false
+        type: boolean
+        default: true
+      skip_tests:
+        description: 'Skip lint/typecheck/unit tests (manual dispatch only)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Validate Versions & Release Metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      android_version_code: ${{ steps.meta.outputs.android_version_code }}
+      draft: ${{ steps.meta.outputs.draft }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      include_aab: ${{ steps.meta.outputs.include_aab }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate release versions
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_INCLUDE_ANDROID: ${{ inputs.include_android }}
+          INPUT_INCLUDE_AAB: ${{ inputs.include_aab }}
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+
+          const readJsonVersion = (filePath) => {
+            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+            if (!parsed.version || typeof parsed.version !== 'string') {
+              throw new Error(`Missing version in ${filePath}`);
+            }
+            return parsed.version.trim();
+          };
+
+          const eventName = process.env.EVENT_NAME;
+          const includeAndroid = eventName === 'workflow_dispatch'
+            && process.env.INPUT_INCLUDE_ANDROID === 'true';
+
+          const rootVersion = readJsonVersion('package.json');
+          const sharedVersion = readJsonVersion('packages/shared/package.json');
+          const desktopVersion = readJsonVersion('apps/desktop/package.json');
+
+          const versions = {
+            'package.json': rootVersion,
+            'packages/shared/package.json': sharedVersion,
+            'apps/desktop/package.json': desktopVersion,
+          };
+
+          let androidVersionCode = '0';
+          if (includeAndroid) {
+            const mobileVersion = readJsonVersion('apps/mobile/package.json');
+            const gradleContent = fs.readFileSync('apps/mobile/android/app/build.gradle', 'utf8');
+            const versionNameMatch = gradleContent.match(/versionName\s+["']([^"']+)["']/);
+            const versionCodeMatch = gradleContent.match(/versionCode\s+(\d+)/);
+
+            if (!versionNameMatch || !versionCodeMatch) {
+              throw new Error('Could not parse versionName/versionCode in apps/mobile/android/app/build.gradle');
+            }
+
+            const androidVersionName = versionNameMatch[1].trim();
+            androidVersionCode = versionCodeMatch[1].trim();
+            versions['apps/mobile/package.json'] = mobileVersion;
+            versions['apps/mobile/android/app/build.gradle'] = androidVersionName;
+          }
+
+          const uniqueVersions = new Set(Object.values(versions));
+          if (uniqueVersions.size !== 1) {
+            console.error('Version mismatch detected across workspace files:', versions);
+            process.exit(1);
+          }
+
+          const tag = eventName === 'push'
+            ? process.env.REF_NAME.trim()
+            : (process.env.INPUT_TAG.trim() || `v${rootVersion}`);
+
+          if (!/^v\d+\.\d+\.\d+([+-][0-9A-Za-z.-]+)?$/.test(tag)) {
+            throw new Error(`Invalid release tag "${tag}". Expected semver tag like v1.1.0 or v1.2.0-beta.1.`);
+          }
+
+          const expectedTag = `v${rootVersion}`;
+          if (tag !== expectedTag) {
+            throw new Error(
+              `Release tag "${tag}" does not match workspace version "${rootVersion}" (expected "${expectedTag}").`,
+            );
+          }
+
+          const draft = eventName === 'workflow_dispatch' && process.env.INPUT_DRAFT === 'true';
+          const prerelease = tag.includes('-')
+            || (eventName === 'workflow_dispatch' && process.env.INPUT_PRERELEASE === 'true');
+          const includeAab = includeAndroid
+            && (eventName === 'workflow_dispatch'
+              ? process.env.INPUT_INCLUDE_AAB !== 'false'
+              : true);
+
+          const out = [
+            `tag=${tag}`,
+            `version=${rootVersion}`,
+            `android_version_code=${androidVersionCode}`,
+            `draft=${draft}`,
+            `prerelease=${prerelease}`,
+            `include_aab=${includeAab}`,
+          ].join('\n');
+
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `${out}\n`);
+          console.log('Validated release metadata:\n' + out);
+          EOF
+
+  verify:
+    name: Verify Quality Gate
+    needs: prepare
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_tests) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run ESLint
+        run: pnpm lint
+
+      - name: Run TypeScript typechecks
+        run: pnpm typecheck
+
+      - name: Run Jest test suite
+        run: pnpm test
+
+  build-desktop-win:
+    name: Package Windows Desktop (NSIS + Portable)
+    needs: [prepare, verify]
+    if: ${{ always() && needs.prepare.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Cache Electron and electron-builder downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-electron-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @onechat/shared and @onechat/desktop
+        run: |
+          pnpm --filter @onechat/shared build
+          pnpm --filter @onechat/desktop build
+
+      - name: Package Windows NSIS installer and Portable executable
+        shell: pwsh
+        run: |
+          pnpm --filter @onechat/desktop exec electron-builder --win --x64 --config electron-builder.yml --publish never
+
+      - name: Stage Windows release artifacts
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $stageDir = "release-artifacts/desktop"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          $expectedFiles = @(
+            "apps/desktop/release/OneChatApp-Setup-$env:APP_VERSION-x64.exe",
+            "apps/desktop/release/OneChatApp-Portable-$env:APP_VERSION-x64.exe"
+          )
+
+          foreach ($file in $expectedFiles) {
+            if (-not (Test-Path $file)) {
+              Write-Error "Expected desktop artifact not found: $file"
+              Get-ChildItem -Path "apps/desktop/release" -ErrorAction SilentlyContinue
+              exit 1
+            }
+            Copy-Item -Path $file -Destination $stageDir -Force
+          }
+
+          if (Test-Path "apps/desktop/release/latest.yml") {
+            Copy-Item -Path "apps/desktop/release/latest.yml" -Destination $stageDir -Force
+          }
+
+          Get-ChildItem -Path "apps/desktop/release" -Filter "*.blockmap" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination $stageDir -Force
+          }
+
+          Get-ChildItem -Path $stageDir
+
+      - name: Upload Windows desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-win-x64
+          path: release-artifacts/desktop/*
+          if-no-files-found: error
+          retention-days: 14
+
+  build-android:
+    name: Package Android Mobile (APK + Play Store AAB)
+    needs: [prepare, verify]
+    if: ${{ always() && needs.prepare.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && inputs.include_android == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signing_mode: ${{ steps.signing.outputs.mode }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK (API 35)
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android API 35 platform and build-tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @onechat/shared and @onechat/mobile web assets
+        run: |
+          pnpm --filter @onechat/shared build
+          pnpm --filter @onechat/mobile build
+
+      - name: Sync web bundle into Android assets/public
+        run: |
+          PUBLIC_DIR="apps/mobile/android/app/src/main/assets/public"
+          mkdir -p "$PUBLIC_DIR"
+          find "$PUBLIC_DIR" -mindepth 1 -maxdepth 1 \
+            ! -name 'cordova.js' \
+            ! -name 'cordova_plugins.js' \
+            ! -name 'plugins' \
+            -exec rm -rf {} +
+          cp -R apps/mobile/dist/. "$PUBLIC_DIR/"
+
+      - name: Ensure Capacitor Android project path resolves
+        run: |
+          CAP_DIR="node_modules/.pnpm/@capacitor+android@6.2.4_@capacitor+core@6.2.4/node_modules/@capacitor/android/capacitor"
+          if [ ! -d "$CAP_DIR" ]; then
+            echo "Locked Capacitor path not found, refreshing capacitor.settings.gradle..."
+            pnpm --filter @onechat/mobile exec cap update android
+          fi
+
+      - name: Configure optional Android release keystore
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/onechat-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Android release keystore configured."
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "mode=debug-fallback" >> "$GITHUB_OUTPUT"
+            echo "::notice::ANDROID_KEYSTORE_* secrets not configured; using build.gradle debug signing fallback."
+          fi
+
+      - name: Build Android Sideload Release APK and Play Store AAB
+        env:
+          ONECHAT_KEYSTORE_FILE: ${{ steps.signing.outputs.keystore_path }}
+          ONECHAT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ONECHAT_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ONECHAT_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x apps/mobile/android/gradlew
+          cd apps/mobile/android
+          ./gradlew --no-daemon assembleSideloadRelease bundlePlaystoreRelease
+
+      - name: Clean up temporary keystore file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/onechat-release.jks"
+
+      - name: Stage Android release artifacts
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          STAGE_DIR="release-artifacts/android"
+          mkdir -p "$STAGE_DIR"
+
+          APK_SRC=$(find apps/mobile/android/app/build/outputs/apk/sideload/release -maxdepth 2 -type f -name '*.apk' | head -n 1)
+          AAB_SRC=$(find apps/mobile/android/app/build/outputs/bundle/playstoreRelease -maxdepth 2 -type f -name '*.aab' | head -n 1)
+
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "Expected sideload release APK not found."
+            exit 1
+          fi
+          if [ -z "$AAB_SRC" ] || [ ! -f "$AAB_SRC" ]; then
+            echo "Expected playstore release AAB not found."
+            exit 1
+          fi
+
+          cp "$APK_SRC" "$STAGE_DIR/OneChatApp-${APP_VERSION}-release.apk"
+          cp "$AAB_SRC" "$STAGE_DIR/OneChatApp-${APP_VERSION}-playstore.aab"
+          ls -lh "$STAGE_DIR"
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: release-artifacts/android/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-desktop-win, build-android]
+    if: ${{ always() && needs.prepare.result == 'success' && needs.build-desktop-win.result == 'success' && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository with full history for release notes
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download Windows desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-win-x64
+          path: release-assets
+
+      - name: Download Android artifacts
+        if: ${{ inputs.include_android == true }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android-artifacts
+          path: release-assets
+
+      - name: Filter optional assets and generate SHA-256 checksums
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          INCLUDE_AAB: ${{ needs.prepare.outputs.include_aab }}
+        run: |
+          cd release-assets
+          if [ "$INCLUDE_AAB" != "true" ]; then
+            rm -f ./*.aab
+          fi
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate release notes from commits and curated docs
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.android_version_code }}
+          ANDROID_SIGNING_MODE: ${{ needs.build-android.outputs.signing_mode }}
+          INCLUDE_AAB: ${{ needs.prepare.outputs.include_aab }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/release-notes.ts \
+            --version "$APP_VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --include-downloads \
+            --android-version-code "$ANDROID_VERSION_CODE" \
+            --android-signing-mode "$ANDROID_SIGNING_MODE" \
+            --include-aab "$INCLUDE_AAB" \
+            --output release-notes.md
+          cat release-notes.md
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: OneChatApp ${{ needs.prepare.outputs.tag }}
+          draft: ${{ needs.prepare.outputs.draft == 'true' }}
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          generate_release_notes: false
+          body_path: release-notes.md
+          files: release-assets/*
+          fail_on_unmatched_files: true

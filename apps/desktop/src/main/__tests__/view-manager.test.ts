@@ -4,14 +4,17 @@ import os from 'os';
 import path from 'path';
 import vm from 'vm';
 import type { BrowserWindow } from 'electron';
-import { createDefaultConfig } from '@onechat/shared';
+import { DesktopLoginQrSnapshotSchema, createDefaultConfig } from '@onechat/shared';
 import { ClipboardBridge } from '../clipboard-bridge';
 import {
   SPLIT_DIVIDER_PX,
   ViewManager,
+  buildLoginQrInspectionScript,
   buildNotificationShimScript,
   calculatePaneBounds,
+  calculateTileBounds,
 } from '../view-manager';
+import type { ProxyManager } from '../proxy-manager';
 
 interface MockWebContents extends EventEmitter {
   id: number;
@@ -36,6 +39,8 @@ interface MockWebContents extends EventEmitter {
   reloadIgnoringCache: jest.Mock;
   loadURL: jest.Mock;
   executeJavaScript: jest.Mock;
+  capturePage: jest.Mock;
+  getURL: jest.Mock;
   close: jest.Mock;
   copyImageAt: jest.Mock;
   paste: jest.Mock;
@@ -100,6 +105,13 @@ function createMockWebContentsView(options: Record<string, unknown>): MockWebCon
     reloadIgnoringCache: jest.fn(),
     loadURL: jest.fn(() => Promise.resolve()),
     executeJavaScript: jest.fn(() => Promise.resolve()),
+    capturePage: jest.fn(() =>
+      Promise.resolve({
+        isEmpty: () => false,
+        toPNG: () => Buffer.from('mock-png-bytes'),
+      }),
+    ),
+    getURL: jest.fn(() => 'https://chat.zalo.me/'),
     close: jest.fn(() => {
       wc.destroyed = true;
     }),
@@ -452,5 +464,350 @@ describe('view-manager module', () => {
     expect(zaloView.visible).toBe(false);
     vmgr.destroyAll();
     expect(vmgr.isLoaded('svc-zalo-work')).toBe(false);
+  });
+
+  it('captures live login QR via direct data URL, capturePage rect/full fallback, and wakes hibernated views', async () => {
+    const config = createDefaultConfig();
+    const contentView = {
+      addChildView: jest.fn(),
+      removeChildView: jest.fn(),
+    };
+    const mainWindow = {
+      isDestroyed: () => false,
+      contentView,
+    } as unknown as BrowserWindow;
+
+    const bridge = new ClipboardBridge(tmpDir);
+    const vmgr = new ViewManager({
+      mainWindow,
+      servicePreloadPath: '/preload/service.js',
+      getConfig: () => config,
+      clipboardBridge: bridge,
+      downloadsDir: tmpDir,
+    });
+
+    expect(buildLoginQrInspectionScript()).toContain('data-link-code');
+
+    // Missing service returns schema-valid error snapshot
+    const missing = await vmgr.captureServiceLoginQr('svc-nonexistent');
+    expect(DesktopLoginQrSnapshotSchema.parse(missing)).toMatchObject({
+      ok: false,
+      serviceId: 'svc-nonexistent',
+      recipeId: 'custom',
+      error: 'Service not found.',
+    });
+
+    // Hibernated service is woken automatically and captured
+    vmgr.activate('svc-zalo-work');
+    vmgr.hibernate('svc-zalo-work');
+    expect(vmgr.isLoaded('svc-zalo-work')).toBe(false);
+
+    const wokeSnap = await vmgr.captureServiceLoginQr('svc-zalo-work');
+    const recreated = createdViews[createdViews.length - 1];
+    expect(vmgr.isLoaded('svc-zalo-work')).toBe(true);
+    expect(DesktopLoginQrSnapshotSchema.parse(wokeSnap)).toMatchObject({
+      ok: true,
+      serviceId: 'svc-zalo-work',
+      recipeId: 'zalo',
+      serviceName: 'Zalo',
+    });
+
+    // Explicit direct data URL + pairingCode capture
+    recreated.webContents.executeJavaScript.mockResolvedValueOnce({
+      directDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      pairingCode: 'WXYZ-9876',
+      pageUrl: 'https://chat.zalo.me/login',
+    });
+    const directSnap = await vmgr.captureServiceLoginQr('svc-zalo-work');
+    expect(DesktopLoginQrSnapshotSchema.parse(directSnap)).toMatchObject({
+      ok: true,
+      qrImageDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      pairingCode: 'WXYZ-9876',
+      pageUrl: 'https://chat.zalo.me/login',
+    });
+
+    // Rect capturePage path when no directDataUrl is returned
+    recreated.webContents.executeJavaScript.mockResolvedValueOnce({
+      rect: {
+        x: 20,
+        y: 30,
+        width: 240,
+        height: 240,
+      },
+      pageUrl: 'https://chat.zalo.me/',
+    });
+    const rectSnap = await vmgr.captureServiceLoginQr('svc-zalo-work');
+    expect(recreated.webContents.capturePage).toHaveBeenCalledWith({
+      x: 20,
+      y: 30,
+      width: 240,
+      height: 240,
+    });
+    expect(rectSnap.ok).toBe(true);
+    expect(rectSnap.qrImageDataUrl).toMatch(/^data:image\/png;base64,/);
+
+    // Fallback to full capturePage when cropped rect capture is empty
+    recreated.webContents.executeJavaScript.mockResolvedValueOnce({
+      rect: {
+        x: 5,
+        y: 5,
+        width: 200,
+        height: 200,
+      },
+    });
+    recreated.webContents.capturePage
+      .mockResolvedValueOnce({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) })
+      .mockResolvedValueOnce({ isEmpty: () => false, toPNG: () => Buffer.from('full-png') });
+    const fullSnap = await vmgr.captureServiceLoginQr('svc-zalo-work');
+    expect(fullSnap.ok).toBe(true);
+    expect(fullSnap.qrImageDataUrl).toBe(
+      `data:image/png;base64,${Buffer.from('full-png').toString('base64')}`,
+    );
+
+    // Graceful failure when both script and capturePage yield nothing
+    recreated.webContents.executeJavaScript.mockRejectedValueOnce(new Error('exec failed'));
+    recreated.webContents.capturePage.mockResolvedValueOnce({
+      isEmpty: () => true,
+      toPNG: () => Buffer.alloc(0),
+    });
+    const emptySnap = await vmgr.captureServiceLoginQr('svc-zalo-work');
+    expect(DesktopLoginQrSnapshotSchema.parse(emptySnap).ok).toBe(false);
+
+    vmgr.destroyAll();
+  });
+
+  it('calculates exact non-overlapping tile bounds for all 6 TileLayoutPreset modes', () => {
+    const vp = {
+      x: 10,
+      y: 20,
+      width: 1008,
+      height: 604,
+    };
+
+    const single = calculateTileBounds(vp, 'single', 0.5);
+    expect(single.primary).toEqual(vp);
+    expect(single.secondary).toBeNull();
+    expect(single.tertiary).toBeNull();
+
+    const twoCol = calculateTileBounds(vp, '2-col', 0.5);
+    expect(twoCol.primary).toEqual({
+      x: 10,
+      y: 20,
+      width: 502,
+      height: 604,
+    });
+    expect(twoCol.secondary).toEqual({
+      x: 10 + 502 + SPLIT_DIVIDER_PX,
+      y: 20,
+      width: 502,
+      height: 604,
+    });
+    expect(twoCol.tertiary).toBeNull();
+
+    const twoRow = calculateTileBounds(vp, '2-row', 0.5);
+    expect(twoRow.primary).toEqual({
+      x: 10,
+      y: 20,
+      width: 1008,
+      height: 300,
+    });
+    expect(twoRow.secondary).toEqual({
+      x: 10,
+      y: 20 + 300 + SPLIT_DIVIDER_PX,
+      width: 1008,
+      height: 300,
+    });
+    expect(twoRow.tertiary).toBeNull();
+
+    const threeCol = calculateTileBounds(vp, '3-col', 0.4, 0.5);
+    expect(threeCol.primary).toEqual({
+      x: 10,
+      y: 20,
+      width: 400,
+      height: 604,
+    });
+    expect(threeCol.secondary).toEqual({
+      x: 10 + 400 + SPLIT_DIVIDER_PX,
+      y: 20,
+      width: 300,
+      height: 604,
+    });
+    expect(threeCol.tertiary).toEqual({
+      x: 10 + 400 + SPLIT_DIVIDER_PX + 300 + SPLIT_DIVIDER_PX,
+      y: 20,
+      width: 300,
+      height: 604,
+    });
+
+    const mainLeft = calculateTileBounds(vp, 'main-left-2', 0.6, 0.5);
+    expect(mainLeft.primary).toEqual({
+      x: 10,
+      y: 20,
+      width: 602,
+      height: 604,
+    });
+    expect(mainLeft.secondary).toEqual({
+      x: 10 + 602 + SPLIT_DIVIDER_PX,
+      y: 20,
+      width: 402,
+      height: 300,
+    });
+    expect(mainLeft.tertiary).toEqual({
+      x: 10 + 602 + SPLIT_DIVIDER_PX,
+      y: 20 + 300 + SPLIT_DIVIDER_PX,
+      width: 402,
+      height: 300,
+    });
+
+    const mainRight = calculateTileBounds(vp, 'main-right-2', 0.6, 0.5);
+    expect(mainRight.secondary).toEqual({
+      x: 10,
+      y: 20,
+      width: 402,
+      height: 300,
+    });
+    expect(mainRight.tertiary).toEqual({
+      x: 10,
+      y: 20 + 300 + SPLIT_DIVIDER_PX,
+      width: 402,
+      height: 300,
+    });
+    expect(mainRight.primary).toEqual({
+      x: 10 + 402 + SPLIT_DIVIDER_PX,
+      y: 20,
+      width: 602,
+      height: 604,
+    });
+  });
+
+  it('supports 3-pane tiling, shared partition lifecycle, proxy sync, and internal URL routing', () => {
+    const config = createDefaultConfig();
+    config.workspaces[0].tileLayout = 'main-left-2';
+    config.workspaces[0].splitRatio = 0.5;
+    config.workspaces[0].secondarySplitRatio = 0.5;
+    config.services[0].profileMode = 'workspace-shared';
+    config.services[1].profileMode = 'workspace-shared';
+    config.profiles = [
+      {
+        id: 'prof-vpn',
+        name: 'VPN',
+        proxy: {
+          mode: 'custom',
+          protocol: 'socks5',
+          host: '127.0.0.1',
+          port: 1080,
+        },
+      },
+    ];
+
+    const contentView = {
+      addChildView: jest.fn(),
+      removeChildView: jest.fn(),
+    };
+    const mainWindow = {
+      isDestroyed: () => false,
+      contentView,
+    } as unknown as BrowserWindow;
+
+    const mockProxyManager = {
+      applyToSession: jest.fn(() => Promise.resolve()),
+    } as unknown as ProxyManager;
+    const onInternalUrlRouted = jest.fn();
+    const bridge = new ClipboardBridge(tmpDir);
+
+    const vmgr = new ViewManager({
+      mainWindow,
+      servicePreloadPath: '/preload/service.js',
+      getConfig: () => config,
+      clipboardBridge: bridge,
+      downloadsDir: tmpDir,
+      proxyManager: mockProxyManager,
+      onInternalUrlRouted,
+    });
+
+    vmgr.setBounds({
+      x: 0,
+      y: 0,
+      width: 1004,
+      height: 604,
+    });
+    vmgr.activate('svc-zalo-work', 'svc-telegram-work', 'svc-teams-work');
+
+    expect(createdViews).toHaveLength(3);
+    const [zaloView, tgView, teamsView] = createdViews;
+    expect((zaloView.options.webPreferences as Record<string, unknown>).partition).toBe(
+      'persist:profile_ws_ws-work',
+    );
+    expect((tgView.options.webPreferences as Record<string, unknown>).partition).toBe(
+      'persist:profile_ws_ws-work',
+    );
+    expect((teamsView.options.webPreferences as Record<string, unknown>).partition).toBe(
+      'persist:service_svc-teams-work',
+    );
+    expect(zaloView.visible).toBe(true);
+    expect(tgView.visible).toBe(true);
+    expect(teamsView.visible).toBe(true);
+    expect(vmgr.getActiveServiceIds()).toEqual([
+      'svc-zalo-work',
+      'svc-telegram-work',
+      'svc-teams-work',
+    ]);
+    expect(zaloView.bounds).toEqual({ x: 0, y: 0, width: 500, height: 604 });
+    expect(tgView.bounds).toEqual({ x: 504, y: 0, width: 500, height: 300 });
+    expect(teamsView.bounds).toEqual({ x: 504, y: 304, width: 500, height: 300 });
+
+    // Explicit 3-pane bounds
+    vmgr.setBounds(
+      { x: 0, y: 0, width: 300, height: 600 },
+      { x: 304, y: 0, width: 300, height: 600 },
+      { x: 608, y: 0, width: 300, height: 600 },
+    );
+    expect(teamsView.bounds).toEqual({ x: 608, y: 0, width: 300, height: 600 });
+
+    // Internal URL routing: Teams link inside Zalo wakes hibernated Teams & routes internally
+    vmgr.hibernate('svc-teams-work');
+    expect(vmgr.isLoaded('svc-teams-work')).toBe(false);
+    const openHandler = zaloView.webContents.setWindowOpenHandler.mock.calls[0][0] as (details: {
+      url: string;
+    }) => { action: string };
+    const openDecision = openHandler({ url: 'https://teams.microsoft.com/l/chat/19' });
+    expect(openDecision).toEqual({ action: 'deny' });
+    expect(vmgr.isLoaded('svc-teams-work')).toBe(true);
+    const wokenTeamsView = createdViews[createdViews.length - 1];
+    expect(wokenTeamsView.webContents.loadURL).toHaveBeenCalledWith(
+      'https://teams.microsoft.com/l/chat/19',
+    );
+    expect(onInternalUrlRouted).toHaveBeenCalledWith({
+      targetServiceId: 'svc-teams-work',
+      targetWorkspaceId: 'ws-work',
+      url: 'https://teams.microsoft.com/l/chat/19',
+    });
+
+    // Removing one service sharing `persist:profile_ws_ws-work` must NOT clear shared storage
+    mockSessionClearStorage.mockClear();
+    config.services = config.services.filter((s) => s.id !== 'svc-telegram-work');
+    vmgr.syncWithConfig(config);
+    expect(mockSessionClearStorage).not.toHaveBeenCalled();
+
+    // Migrating Zalo to custom-profile recreates view on new partition without wiping old storage
+    config.services[0].profileMode = 'custom-profile';
+    config.services[0].profileId = 'prof-vpn';
+    vmgr.syncWithConfig(config);
+    expect(mockSessionClearStorage).not.toHaveBeenCalled();
+    const migratedZaloView = createdViews[createdViews.length - 1];
+    expect((migratedZaloView.options.webPreferences as Record<string, unknown>).partition).toBe(
+      'persist:profile_prof-vpn',
+    );
+    expect(mockProxyManager.applyToSession).toHaveBeenCalledWith(
+      expect.anything(),
+      config.profiles[0].proxy,
+    );
+
+    // Removing the last remaining service on `persist:profile_prof-vpn` DOES clear storage
+    config.services = config.services.filter((s) => s.id !== 'svc-zalo-work');
+    vmgr.syncWithConfig(config);
+    expect(mockSessionClearStorage).toHaveBeenCalledTimes(1);
+
+    vmgr.destroyAll();
   });
 });

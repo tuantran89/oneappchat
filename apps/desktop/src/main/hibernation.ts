@@ -15,8 +15,9 @@ export const DEFAULT_HIBERNATION_INTERVAL_MS = 60_000;
 
 /**
  * Periodically sweeps loaded background services and hibernates any inactive view
- * whose idle duration exceeds its configured `hibernationMinutes`, while protecting
- * visible panes and services currently playing audio/calls.
+ * whose idle duration exceeds its configured `hibernationMinutes`, while enforcing
+ * global Smart Hibernation toggles, recipe/service exemptions, unread direct message
+ * protection, visible pane protection, and active audio/call protection.
  */
 export class HibernationManager {
   private readonly getConfig: () => AppConfig;
@@ -24,6 +25,8 @@ export class HibernationManager {
   private readonly viewManager: HibernationViewAdapter;
 
   private readonly intervalMs: number;
+
+  private readonly getDirectUnreadCount?: (serviceId: string) => number;
 
   private timer: NodeJS.Timeout | null = null;
 
@@ -33,15 +36,18 @@ export class HibernationManager {
    * @param getConfig - Callback returning the latest AppConfig.
    * @param viewManager - Adapter exposing view activity and hibernation controls.
    * @param intervalMs - Sweep interval in milliseconds (defaults to 60s).
+   * @param getDirectUnreadCount - Optional callback returning direct unread count for a service.
    */
   constructor(
     getConfig: () => AppConfig,
     viewManager: HibernationViewAdapter,
     intervalMs: number = DEFAULT_HIBERNATION_INTERVAL_MS,
+    getDirectUnreadCount?: (serviceId: string) => number,
   ) {
     this.getConfig = getConfig;
     this.viewManager = viewManager;
     this.intervalMs = intervalMs;
+    this.getDirectUnreadCount = getDirectUnreadCount;
   }
 
   /** Starts the periodic idle-hibernation sweep timer. */
@@ -74,6 +80,15 @@ export class HibernationManager {
    */
   public checkNow(nowMs: number = Date.now()): string[] {
     const config = this.getConfig();
+    const smart = config.settings.smartHibernation;
+    if (smart && smart.enabled === false) {
+      return [];
+    }
+
+    const exemptRecipes = new Set(smart?.exemptRecipeIds ?? []);
+    const exemptServices = new Set(smart?.exemptServiceIds ?? []);
+    const protectUnreadDirect = Boolean(smart?.protectUnreadDirect);
+
     const activeIds = new Set(this.viewManager.getActiveServiceIds());
     const sleepingIds = new Set(this.viewManager.getSleepingIds());
     const audioIds = new Set(this.viewManager.getActiveAudioIds());
@@ -83,7 +98,13 @@ export class HibernationManager {
       if (service.hibernationMinutes <= 0) {
         return;
       }
+      if (exemptServices.has(service.id) || exemptRecipes.has(service.recipeId)) {
+        return;
+      }
       if (activeIds.has(service.id) || sleepingIds.has(service.id) || audioIds.has(service.id)) {
+        return;
+      }
+      if (protectUnreadDirect && (this.getDirectUnreadCount?.(service.id) ?? 0) > 0) {
         return;
       }
       if (!this.viewManager.isLoaded(service.id)) {

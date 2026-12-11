@@ -79,7 +79,7 @@ export function HelpModal(): React.ReactElement {
           <div className="flex items-center gap-2">
             <HelpCircle className="h-4 w-4 text-blue-500" />
             <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              OneChatApp Help &amp; Quick Guide (v1.0.3)
+              OneChatApp Help &amp; Quick Guide (v1.1.2)
             </h2>
           </div>
           <button
@@ -137,9 +137,9 @@ export function HelpModal(): React.ReactElement {
                 <span>PC ↔ Android LAN QR Sync</span>
               </div>
               <p className="text-slate-600 dark:text-slate-400">
-                Open the <strong>Shared Media Shelf</strong> and click{' '}
-                <strong>Start LAN QR Pairing</strong> to sync workspaces and transfer files with
-                OneChatApp Android over encrypted local Wi-Fi.
+                Click <strong>📱 Link Phone</strong> on the Context Toolbar or open the{' '}
+                <strong>Shared Media Shelf</strong> to pair OneChatApp Android over encrypted local
+                Wi-Fi for 1-tap Desktop login approval, workspace sync, and file transfer.
               </p>
             </div>
           </div>

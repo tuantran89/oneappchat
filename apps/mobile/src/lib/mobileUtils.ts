@@ -1,3 +1,4 @@
+import jsQR from 'jsqr';
 import {
   LanPairingPayloadSchema,
   type BadgeCount,
@@ -152,4 +153,111 @@ export function parseLanPairingInput(
     };
   }
   return { ok: true, payload: parsed.data };
+}
+
+type QrDecoderFn = (dataUrl: string) => Promise<string | null>;
+
+let qrDecoderOverride: QrDecoderFn | null = null;
+
+/**
+ * Overrides the offscreen-canvas `jsQR` decoder during automated Jest tests so
+ * login QR decoding flows (`tg://login?token=...`, Discord `/ra/...`) can be
+ * exercised deterministically without a real HTML5 Canvas backend.
+ *
+ * @param fn - Custom async decoder override or `null` to restore default decoding.
+ */
+export function setQrDecoderForTests(fn: QrDecoderFn | null): void {
+  qrDecoderOverride = fn;
+}
+
+/**
+ * Returns `true` when automated tests have installed a custom QR decoder override.
+ *
+ * @returns Whether `setQrDecoderForTests` currently has an active override.
+ */
+export function hasQrDecoderOverride(): boolean {
+  return qrDecoderOverride !== null;
+}
+
+/**
+ * Decodes a QR code contained inside a `data:image/...` URI using an offscreen
+ * `<canvas>` and `jsQR`. Safely returns `null` when Canvas/Image decoding is
+ * unavailable (e.g. jsdom) or no readable QR code is present.
+ *
+ * @param dataUrl - Base64 `data:image/...` URI captured from a service WebView or Desktop LAN.
+ * @returns Decoded QR text payload, or `null` if decoding failed or found no QR code.
+ */
+export async function decodeQrDataUrl(dataUrl: string): Promise<string | null> {
+  if (qrDecoderOverride) {
+    return qrDecoderOverride(dataUrl);
+  }
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+    return null;
+  }
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return null;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return null;
+    }
+    const img = await new Promise<HTMLImageElement | null>((resolve) => {
+      let settled = false;
+      const done = (val: HTMLImageElement | null): void => {
+        if (!settled) {
+          settled = true;
+          resolve(val);
+        }
+      };
+      const timer = setTimeout(() => done(null), 2000);
+      const image = new Image();
+      image.onload = () => {
+        clearTimeout(timer);
+        done(image);
+      };
+      image.onerror = () => {
+        clearTimeout(timer);
+        done(null);
+      };
+      image.src = dataUrl;
+    });
+    if (!img) {
+      return null;
+    }
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (width <= 0 || height <= 0) {
+      return null;
+    }
+
+    const maxNaturalDim = 720;
+    const scale =
+      Math.max(width, height) > maxNaturalDim ? maxNaturalDim / Math.max(width, height) : 1;
+    const firstWidth = Math.max(1, Math.round(width * scale));
+    const firstHeight = Math.max(1, Math.round(height * scale));
+
+    canvas.width = firstWidth;
+    canvas.height = firstHeight;
+    ctx.drawImage(img, 0, 0, firstWidth, firstHeight);
+    const firstImageData = ctx.getImageData(0, 0, firstWidth, firstHeight);
+    const firstDecoded = jsQR(firstImageData.data, firstImageData.width, firstImageData.height);
+    const firstTrimmed = firstDecoded?.data?.trim();
+    if (firstTrimmed && firstTrimmed.length > 0) {
+      return firstTrimmed;
+    }
+
+    const retrySize = 360;
+    canvas.width = retrySize;
+    canvas.height = retrySize;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, 0, 0, retrySize, retrySize);
+    const retryImageData = ctx.getImageData(0, 0, retrySize, retrySize);
+    const retryDecoded = jsQR(retryImageData.data, retryImageData.width, retryImageData.height);
+    const retryTrimmed = retryDecoded?.data?.trim();
+    return retryTrimmed && retryTrimmed.length > 0 ? retryTrimmed : null;
+  } catch {
+    return null;
+  }
 }

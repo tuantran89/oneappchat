@@ -5,8 +5,10 @@ import path from 'path';
 import type { Session, WebContents } from 'electron';
 import {
   ALLOWED_SERVICE_PERMISSIONS,
+  BASELINE_SERVICE_PERMISSIONS,
   attachWebContentsGuards,
   configureSessionSecurity,
+  createDefaultPermissionPrompt,
   extractChromeClientHints,
   isAllowedInternalNavigation,
   isHttpsOrigin,
@@ -14,12 +16,19 @@ import {
   sanitizeFolderName,
   sanitizeUserAgent,
 } from '../security';
+import { PermissionStore } from '../permission-store';
 
 const mockOpenExternal = jest.fn<Promise<void>, unknown[]>(() => Promise.resolve());
+const mockShowMessageBox = jest.fn<Promise<{ response: number }>, unknown[]>(() =>
+  Promise.resolve({ response: 2 }),
+);
 
 jest.mock('electron', () => ({
   shell: {
     openExternal: (...args: unknown[]) => mockOpenExternal(...args),
+  },
+  dialog: {
+    showMessageBox: (...args: unknown[]) => mockShowMessageBox(...args),
   },
 }));
 
@@ -205,9 +214,14 @@ describe('security module', () => {
     });
     expect(cb).toHaveBeenLastCalledWith(false);
 
-    expect(handlers.check?.(fakeWc, 'clipboard-read', 'https://chat.zalo.me')).toBe(true);
-    expect(handlers.check?.(fakeWc, 'clipboard-read', '')).toBe(true);
+    expect(handlers.check?.(fakeWc, 'notifications', 'https://chat.zalo.me')).toBe(true);
+    expect(handlers.check?.(fakeWc, 'notifications', '')).toBe(true);
+    // Sensitive permissions fail closed when no PermissionStore allow decision exists
+    expect(handlers.check?.(fakeWc, 'clipboard-read', 'https://chat.zalo.me')).toBe(false);
+    expect(handlers.check?.(fakeWc, 'media', 'https://chat.zalo.me')).toBe(false);
     expect(handlers.check?.(fakeWc, 'usb', 'https://chat.zalo.me')).toBe(false);
+    expect(BASELINE_SERVICE_PERMISSIONS.has('notifications')).toBe(true);
+    expect(BASELINE_SERVICE_PERMISSIONS.has('media')).toBe(false);
 
     // Pre-create report.pdf to exercise filename collision counter
     const targetDir = path.join(tmpDir, 'OneChat', 'Zalo Work');
@@ -342,5 +356,178 @@ describe('security module', () => {
     });
     wcEmitter.emit('did-create-window', { webContents: childWc });
     expect(childUa).not.toContain('Electron/');
+  });
+
+  it('prompts for sensitive permissions, coalesces concurrent requests, and persists allow/deny decisions', async () => {
+    const sessEmitter = new EventEmitter();
+    const handlers: {
+      request?: (...args: unknown[]) => void;
+      check?: (...args: unknown[]) => boolean;
+    } = {};
+
+    const mockSession = Object.assign(sessEmitter, {
+      getUserAgent: () => 'Chrome/131.0',
+      setUserAgent: jest.fn(),
+      setPermissionRequestHandler: jest.fn((fn: (...args: unknown[]) => void) => {
+        handlers.request = fn;
+      }),
+      setPermissionCheckHandler: jest.fn((fn: (...args: unknown[]) => boolean) => {
+        handlers.check = fn;
+      }),
+    }) as unknown as Session;
+
+    const permissionStore = new PermissionStore(tmpDir);
+    let resolvePrompt!: (choice: 'allow-remember' | 'allow-once' | 'deny-remember') => void;
+    const promptPermission = jest.fn(
+      () =>
+        new Promise<'allow-remember' | 'allow-once' | 'deny-remember'>((resolve) => {
+          resolvePrompt = resolve;
+        }),
+    );
+
+    configureSessionSecurity(mockSession, {
+      serviceId: 'svc-zalo',
+      serviceName: 'Zalo',
+      stripElectronFromUA: false,
+      getAutoSubfolderDownloads: () => false,
+      permissionStore,
+      promptPermission,
+    });
+
+    const fakeWc = { getURL: () => 'https://chat.zalo.me' };
+
+    // Two concurrent requests for (origin, media) coalesce into a single prompt
+    const cb1 = jest.fn();
+    const cb2 = jest.fn();
+    handlers.request?.(fakeWc, 'media', cb1, { requestingUrl: 'https://chat.zalo.me/call' });
+    handlers.request?.(fakeWc, 'media', cb2, { requestingUrl: 'https://chat.zalo.me/call' });
+    expect(promptPermission).toHaveBeenCalledTimes(1);
+
+    resolvePrompt('allow-remember');
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    expect(cb1).toHaveBeenCalledWith(true);
+    expect(cb2).toHaveBeenCalledWith(true);
+    expect(permissionStore.getDecision('https://chat.zalo.me', 'media')).toBe('allow');
+    expect(handlers.check?.(fakeWc, 'media', 'https://chat.zalo.me')).toBe(true);
+
+    // Cached allow does not prompt again
+    const cb3 = jest.fn();
+    handlers.request?.(fakeWc, 'media', cb3, { requestingUrl: 'https://chat.zalo.me' });
+    expect(cb3).toHaveBeenCalledWith(true);
+    expect(promptPermission).toHaveBeenCalledTimes(1);
+
+    // Allow once permits without persisting
+    promptPermission.mockResolvedValueOnce('allow-once');
+    const cbOnce = jest.fn();
+    handlers.request?.(fakeWc, 'clipboard-read', cbOnce, { requestingUrl: 'https://chat.zalo.me' });
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    expect(cbOnce).toHaveBeenCalledWith(true);
+    expect(permissionStore.getDecision('https://chat.zalo.me', 'clipboard-read')).toBeNull();
+    expect(handlers.check?.(fakeWc, 'clipboard-read', 'https://chat.zalo.me')).toBe(false);
+
+    // Deny & Remember persists deny and blocks subsequent checks/requests
+    promptPermission.mockResolvedValueOnce('deny-remember');
+    const cbDeny = jest.fn();
+    handlers.request?.(fakeWc, 'display-capture', cbDeny, {
+      requestingUrl: 'https://chat.zalo.me',
+    });
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    expect(cbDeny).toHaveBeenCalledWith(false);
+    expect(permissionStore.getDecision('https://chat.zalo.me', 'display-capture')).toBe('deny');
+
+    const cbDenyCached = jest.fn();
+    handlers.request?.(fakeWc, 'display-capture', cbDenyCached, {
+      requestingUrl: 'https://chat.zalo.me',
+    });
+    expect(cbDenyCached).toHaveBeenCalledWith(false);
+    expect(promptPermission).toHaveBeenCalledTimes(3);
+
+    // Prompt handler throws -> fail closed
+    promptPermission.mockRejectedValueOnce(new Error('Dialog failed'));
+    const cbFail = jest.fn();
+    handlers.request?.(fakeWc, 'clipboard-read', cbFail, {
+      requestingUrl: 'https://chat.zalo.me',
+    });
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    expect(cbFail).toHaveBeenCalledWith(false);
+
+    // Verify default Electron dialog prompt mapping
+    const defaultPrompt = createDefaultPermissionPrompt(() => null);
+    mockShowMessageBox.mockResolvedValueOnce({ response: 0 });
+    expect(
+      await defaultPrompt({
+        origin: 'https://chat.zalo.me',
+        permission: 'media',
+        serviceName: 'Zalo',
+      }),
+    ).toBe('allow-remember');
+    mockShowMessageBox.mockResolvedValueOnce({ response: 1 });
+    expect(
+      await defaultPrompt({
+        origin: 'https://chat.zalo.me',
+        permission: 'clipboard-read',
+        serviceName: 'Zalo',
+      }),
+    ).toBe('allow-once');
+    mockShowMessageBox.mockResolvedValueOnce({ response: 2 });
+    expect(
+      await defaultPrompt({
+        origin: 'https://chat.zalo.me',
+        permission: 'display-capture',
+        serviceName: 'Zalo',
+      }),
+    ).toBe('deny-remember');
+  });
+
+  it('delegates external links to onRouteExternalUrl before shell.openExternal and intercepts cross-service will-navigate', () => {
+    const wcEmitter = new EventEmitter();
+    let windowOpenHandler: ((details: { url: string }) => { action: string }) | undefined;
+    const fakeWc = Object.assign(wcEmitter, {
+      setWindowOpenHandler: jest.fn((fn: (details: { url: string }) => { action: string }) => {
+        windowOpenHandler = fn;
+      }),
+      getUserAgent: () => 'Chrome/131.0.0.0',
+      setUserAgent: jest.fn(),
+    }) as unknown as WebContents;
+
+    const onRouteExternalUrl = jest.fn((url: string) => url.includes('teams.microsoft.com'));
+
+    attachWebContentsGuards(fakeWc, {
+      serviceUrl: 'https://chat.zalo.me',
+      allowedAuthHosts: ['id.zalo.me'],
+      partition: 'persist:service_svc-zalo',
+      onRouteExternalUrl,
+    });
+
+    // Routed external popup skips shell.openExternal
+    expect(windowOpenHandler?.({ url: 'https://teams.microsoft.com/l/chat/1' })).toEqual({
+      action: 'deny',
+    });
+    expect(onRouteExternalUrl).toHaveBeenCalledWith('https://teams.microsoft.com/l/chat/1');
+    expect(mockOpenExternal).not.toHaveBeenCalled();
+
+    // Unrouted external popup falls back to shell.openExternal
+    expect(windowOpenHandler?.({ url: 'https://news.example.com/post' })).toEqual({
+      action: 'deny',
+    });
+    expect(mockOpenExternal).toHaveBeenCalledWith('https://news.example.com/post');
+
+    // Cross-service top-level will-navigate is prevented when routed internally
+    const routedNavEvent = { preventDefault: jest.fn() };
+    wcEmitter.emit('will-navigate', routedNavEvent, 'https://teams.microsoft.com/l/meetup');
+    expect(routedNavEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    // Non-routed HTTPS redirect (e.g. corporate SAML/ADFS) is NOT prevented
+    const ssoNavEvent = { preventDefault: jest.fn() };
+    wcEmitter.emit('will-navigate', ssoNavEvent, 'https://adfs.corp.example.com/ls/idp');
+    expect(ssoNavEvent.preventDefault).not.toHaveBeenCalled();
   });
 });

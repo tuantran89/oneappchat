@@ -1,19 +1,33 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Notification } from 'electron';
 import {
   AppConfig,
   AppSettings,
   BadgeCount,
   NotificationRecord,
+  NotificationRecordSchema,
   ServiceInstance,
   Workspace,
+  isWorkspaceInQuietHours,
 } from '@onechat/shared';
 
-/** Maximum number of chronological notifications kept in memory. */
-export const MAX_NOTIFICATION_HISTORY = 100;
+/** Maximum number of chronological notifications retained in memory and on disk. */
+export const MAX_NOTIFICATION_HISTORY = 200;
 
-/** Callbacks invoked by NotificationManager when badges, history, or focus change. */
+/** Maximum serialized UTF-8 byte size (256 KB) persisted for notification history. */
+export const MAX_NOTIFICATION_BYTES = 262_144;
+
+/** Default debounce window (ms) for persisting notification history after new arrivals. */
+export const DEFAULT_PERSIST_DEBOUNCE_MS = 300;
+
+const NOTIFICATION_HISTORY_FILENAME = 'notifications-history.json';
+
+/** Callbacks and persistence options for NotificationManager. */
 export interface NotificationManagerOptions {
+  userDataDir?: string;
+  persistDebounceMs?: number;
   onBadgesUpdated?: (badges: Record<string, BadgeCount>) => void;
   onNotificationNew?: (record: NotificationRecord) => void;
   onFocusService?: (workspaceId: string, serviceId: string) => void;
@@ -57,15 +71,45 @@ export function isNotificationSuppressed(
     return true;
   }
 
+  if (
+    workspace &&
+    isWorkspaceInQuietHours(workspace, new Date(nowMs)) &&
+    workspace.workSchedule?.suppressNotifications !== false
+  ) {
+    return true;
+  }
+
   return false;
 }
 
 /**
- * Aggregates per-service unread badges, maintains a 100-item chronological notification
- * history, enforces Workspace/Service Mute and Global/Timed DND suppression, and shows
- * click-to-focus Electron desktop notifications.
+ * Enforces `MAX_NOTIFICATION_HISTORY` count and `MAX_NOTIFICATION_BYTES` serialized JSON size
+ * caps by trimming the oldest records from the tail.
+ *
+ * @param records - Chronological (newest-first) notification list.
+ * @returns Trimmed array guaranteed to satisfy count and byte-size bounds.
+ */
+function trimNotificationHistory(records: NotificationRecord[]): NotificationRecord[] {
+  const trimmed = records.slice(0, MAX_NOTIFICATION_HISTORY);
+  while (
+    trimmed.length > 0 &&
+    Buffer.byteLength(JSON.stringify(trimmed), 'utf8') > MAX_NOTIFICATION_BYTES
+  ) {
+    trimmed.pop();
+  }
+  return trimmed;
+}
+
+/**
+ * Aggregates per-service unread badges, maintains a persistent 200-item / 256 KB chronological
+ * notification history, enforces Workspace/Service Mute and Global/Timed DND suppression, and
+ * shows click-to-focus Electron desktop notifications.
  */
 export class NotificationManager {
+  private readonly historyFilePath: string | null;
+
+  private readonly persistDebounceMs: number;
+
   private readonly onBadgesUpdated?: (badges: Record<string, BadgeCount>) => void;
 
   private readonly onNotificationNew?: (record: NotificationRecord) => void;
@@ -76,15 +120,25 @@ export class NotificationManager {
 
   private history: NotificationRecord[] = [];
 
+  private persistTimer: NodeJS.Timeout | null = null;
+
   /**
-   * Creates a new NotificationManager.
+   * Creates a new NotificationManager and loads persisted history when `userDataDir` is provided.
    *
-   * @param options - Optional event emitter and click-to-focus callbacks.
+   * @param options - Optional persistence directory, debounce interval, and event callbacks.
    */
   constructor(options: NotificationManagerOptions = {}) {
+    this.historyFilePath = options.userDataDir
+      ? path.join(options.userDataDir, NOTIFICATION_HISTORY_FILENAME)
+      : null;
+    this.persistDebounceMs = options.persistDebounceMs ?? DEFAULT_PERSIST_DEBOUNCE_MS;
     this.onBadgesUpdated = options.onBadgesUpdated;
     this.onNotificationNew = options.onNotificationNew;
     this.onFocusService = options.onFocusService;
+
+    if (this.historyFilePath) {
+      this.loadFromDisk();
+    }
   }
 
   /**
@@ -141,20 +195,43 @@ export class NotificationManager {
   }
 
   /**
-   * Computes total direct unread count across all configured services.
+   * Returns the direct unread count for a single service ID.
+   *
+   * @param serviceId - Target service ID.
+   * @returns Direct unread count (0 if none recorded).
+   */
+  public getDirectUnreadCount(serviceId: string): number {
+    return this.badges[serviceId]?.direct ?? 0;
+  }
+
+  /**
+   * Computes total direct unread count across all configured services, excluding services
+   * belonging to workspaces currently in quiet hours with `hideBadges` enabled.
    *
    * @param config - Current AppConfig.
-   * @returns Sum of `direct` badge counts.
+   * @param nowMs - Optional timestamp override for deterministic quiet-hours evaluation.
+   * @returns Sum of visible `direct` badge counts.
    */
-  public getTotalDirectUnread(config: AppConfig): number {
+  public getTotalDirectUnread(config: AppConfig, nowMs: number = Date.now()): number {
+    const now = new Date(nowMs);
+    const hiddenWorkspaceIds = new Set<string>();
+    config.workspaces.forEach((ws) => {
+      if (isWorkspaceInQuietHours(ws, now) && ws.workSchedule?.hideBadges !== false) {
+        hiddenWorkspaceIds.add(ws.id);
+      }
+    });
+
     return config.services.reduce((sum, service) => {
+      if (hiddenWorkspaceIds.has(service.workspaceId)) {
+        return sum;
+      }
       const badge = this.badges[service.id];
       return sum + (badge ? badge.direct : 0);
     }, 0);
   }
 
   /**
-   * Records an incoming notification into the 100-item history and displays a native
+   * Records an incoming notification into the persistent history and displays a native
    * click-to-focus desktop Notification unless suppressed by Mute or DND.
    *
    * @param input - Incoming notification payload.
@@ -173,8 +250,8 @@ export class NotificationManager {
     }
 
     const workspace = config.workspaces.find((w) => w.id === service.workspaceId);
-    const title = input.title.trim() || service.name;
-    const body = input.body.trim();
+    const title = (input.title.trim() || service.name).slice(0, 200);
+    const body = input.body.trim().slice(0, 500);
 
     const record: NotificationRecord = {
       id: crypto.randomUUID(),
@@ -187,7 +264,8 @@ export class NotificationManager {
       read: false,
     };
 
-    this.history = [record, ...this.history].slice(0, MAX_NOTIFICATION_HISTORY);
+    this.history = trimNotificationHistory([record, ...this.history]);
+    this.schedulePersist();
     this.onNotificationNew?.({ ...record });
 
     const suppressed = isNotificationSuppressed(service, workspace, config.settings, nowMs);
@@ -215,17 +293,88 @@ export class NotificationManager {
   }
 
   /**
-   * Marks every notification in history as read.
+   * Marks every notification in history as read and immediately flushes to disk.
    *
    * @returns Updated list of NotificationRecords.
    */
   public markAllRead(): NotificationRecord[] {
     this.history = this.history.map((item) => ({ ...item, read: true }));
+    this.flushSync();
     return this.list();
   }
 
-  /** Clears all recorded notifications from history. */
+  /** Clears all recorded notifications from history and immediately flushes to disk. */
   public clear(): void {
     this.history = [];
+    this.flushSync();
+  }
+
+  /**
+   * Cancels any pending debounced write and atomically persists history via `.tmp` + rename.
+   */
+  public flushSync(): void {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    if (!this.historyFilePath) {
+      return;
+    }
+
+    try {
+      const dir = path.dirname(this.historyFilePath);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmpPath = `${this.historyFilePath}.tmp`;
+      const payload = JSON.stringify(trimNotificationHistory(this.history), null, 2);
+      fs.writeFileSync(tmpPath, payload, 'utf8');
+      fs.renameSync(tmpPath, this.historyFilePath);
+    } catch {
+      // Non-fatal: retain in-memory history even if disk write fails.
+    }
+  }
+
+  /** Schedules a debounced disk write when persistence is enabled. */
+  private schedulePersist(): void {
+    if (!this.historyFilePath) {
+      return;
+    }
+    if (this.persistDebounceMs <= 0) {
+      this.flushSync();
+      return;
+    }
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+    }
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.flushSync();
+    }, this.persistDebounceMs);
+    if (typeof this.persistTimer.unref === 'function') {
+      this.persistTimer.unref();
+    }
+  }
+
+  /** Loads and validates persisted notification records from disk on startup. */
+  private loadFromDisk(): void {
+    if (!this.historyFilePath || !fs.existsSync(this.historyFilePath)) {
+      return;
+    }
+    try {
+      const raw = fs.readFileSync(this.historyFilePath, 'utf8');
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return;
+      }
+      const valid: NotificationRecord[] = [];
+      parsed.forEach((entry) => {
+        const result = NotificationRecordSchema.safeParse(entry);
+        if (result.success) {
+          valid.push(result.data);
+        }
+      });
+      this.history = trimNotificationHistory(valid);
+    } catch {
+      this.history = [];
+    }
   }
 }

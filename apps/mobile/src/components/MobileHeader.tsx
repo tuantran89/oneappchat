@@ -5,6 +5,7 @@ import {
   Columns2,
   FolderOpen,
   HelpCircle,
+  Link2,
   Lock,
   MessageSquareText,
   Moon,
@@ -20,7 +21,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { resolveMobileDisplayMode } from '@onechat/shared';
+import { resolveEffectiveRecipe, resolveMobileDisplayMode } from '@onechat/shared';
 import { computeWorkspaceBadges, getDisplayModeLabel } from '../lib/mobileUtils';
 import {
   getActiveMobileWorkspace,
@@ -44,6 +45,7 @@ export function MobileHeader(): React.ReactElement {
   const armedShelfItemId = useMobileStore((s) => s.armedShelfItemId);
   const showFocusChatList = useMobileStore((s) => s.showFocusChatList);
   const lanConnected = useMobileStore((s) => s.lanSession.connected);
+  const installedApps = useMobileStore((s) => s.installedApps);
   const overflowMenuOpen = useMobileStore((s) => s.overflowMenuOpen);
 
   const toggleSheet = useMobileStore((s) => s.toggleSheet);
@@ -70,6 +72,11 @@ export function MobileHeader(): React.ReactElement {
     ? resolveMobileDisplayMode(activeService)
     : 'mobile-responsive';
   const modeLabel = getDisplayModeLabel(resolvedMode);
+  const effectiveRecipe = activeService ? resolveEffectiveRecipe(activeService) : null;
+  const nativeAppInstalled = Boolean(
+    effectiveRecipe &&
+    installedApps.some((app) => app.recipeId === effectiveRecipe.id && app.installed),
+  );
   const isSleeping = activeService ? Boolean(hibernatedMap[activeService.id]) : false;
   const unreadNotifs = notifications.filter((item) => !item.read).length;
 
@@ -144,6 +151,28 @@ export function MobileHeader(): React.ReactElement {
             >
               <Smartphone className="h-3.5 w-3.5" />
               <span>{modeLabel}</span>
+            </button>
+          )}
+
+          {activeService && (
+            <button
+              type="button"
+              onClick={() => toggleSheet('phonelink')}
+              aria-label="Link installed phone app account"
+              data-testid="btn-phone-link"
+              className="relative inline-flex items-center gap-1 rounded-lg border
+                border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 text-[11px] font-semibold
+                text-emerald-700 active:scale-95 dark:text-emerald-300"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span>Link</span>
+              {nativeAppInstalled && (
+                <span
+                  data-testid="phone-link-installed-dot"
+                  className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500
+                    ring-2 ring-white dark:ring-slate-900"
+                />
+              )}
             </button>
           )}
 

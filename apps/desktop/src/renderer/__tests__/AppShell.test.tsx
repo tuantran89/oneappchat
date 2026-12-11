@@ -35,6 +35,15 @@ function setupBridgeWithSpies(): {
     notifications: [],
     shelfItems: [],
     downloads: [],
+    serviceMetrics: {},
+    originPermissions: [],
+    updaterStatus: null,
+    ftsHits: [],
+    broadcastShelfItem: null,
+    connectorStatuses: [],
+    nativeThreads: [],
+    activeNativeChatId: null,
+    nativeMessages: [],
     isLocked: false,
     isPrivacyBlurred: false,
     activeDrawer: null,
@@ -404,5 +413,179 @@ describe('AppShell, Sidebar, ContextToolbar, ChatViewport & DownloadStatusBar', 
     await user.click(screen.getByTestId('btn-modal-delete-service'));
     await user.click(screen.getByTestId('btn-confirm-delete-service'));
     expect(screen.queryByTestId('service-icon-svc-telegram-work')).not.toBeInTheDocument();
+  });
+
+  test('displays live per-service RAM badge, Sidebar tooltip, and HibernationCard freed MB', async () => {
+    const user = userEvent.setup();
+    setupBridgeWithSpies();
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    const activeWs = getActiveWorkspace(useAppStore.getState().config);
+    expect(activeWs).toBeDefined();
+    if (!activeWs?.activeServiceId) return;
+    const primaryId = activeWs.activeServiceId;
+
+    // Without metrics, no RAM pill is shown
+    expect(screen.queryByTestId('active-service-ram')).not.toBeInTheDocument();
+
+    // Populate live RAM metrics for active service
+    act(() => {
+      useAppStore.setState({
+        serviceMetrics: {
+          [primaryId]: {
+            serviceId: primaryId,
+            pid: 4242,
+            memoryMb: 142,
+            lastKnownMemoryMb: 142,
+            cpuPercent: 1.5,
+            sharedProcessCount: 1,
+          },
+        },
+      });
+    });
+
+    expect(screen.getByTestId('active-service-ram')).toHaveTextContent('142 MB');
+    expect(screen.getByTestId(`service-icon-${primaryId}`)).toHaveAttribute(
+      'title',
+      expect.stringContaining('· 142 MB'),
+    );
+
+    // Hibernate service: RAM pill hides, Sidebar shows freed MB, card shows 142 MB
+    await user.click(screen.getByTestId('btn-service-sleep'));
+    expect(screen.queryByTestId('active-service-ram')).not.toBeInTheDocument();
+    expect(screen.getByTestId(`service-icon-${primaryId}`)).toHaveAttribute(
+      'title',
+      expect.stringContaining('· Freed 142 MB'),
+    );
+    expect(screen.getByTestId(`hibernation-card-${primaryId}`)).toHaveTextContent(
+      'save 142 MB of RAM',
+    );
+  });
+
+  test('activates 2-row and 3-pane tile layouts, renders tertiary pane & updates partition bar', async () => {
+    const user = userEvent.setup();
+    const { setBoundsSpy } = setupBridgeWithSpies();
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    // Mock viewport rect so 3-pane bounds are non-zero
+    const viewport = screen.getByTestId('chat-viewport');
+    jest.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1200,
+      bottom: 600,
+      width: 1200,
+      height: 600,
+      toJSON: () => ({}),
+    });
+
+    // Work workspace has 3 default services (Zalo, Telegram, Teams)
+    const layoutSelect = screen.getByTestId('select-tile-layout');
+    fireEvent.change(layoutSelect, { target: { value: '2-row' } });
+    await waitFor(() => {
+      expect(getActiveWorkspace(useAppStore.getState().config)?.tileLayout).toBe('2-row');
+    });
+    expect(screen.getByTestId('split-pane')).toBeInTheDocument();
+    expect(screen.queryByTestId('tertiary-pane')).not.toBeInTheDocument();
+
+    // Activate 3-col layout -> renders tertiary pane and tertiary service dropdown
+    fireEvent.change(layoutSelect, { target: { value: '3-col' } });
+    await waitFor(() => {
+      expect(screen.getByTestId('tertiary-pane')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('select-tertiary-service')).toBeInTheDocument();
+    expect(setBoundsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: expect.any(Number) }),
+      expect.objectContaining({ width: expect.any(Number) }),
+      expect.objectContaining({ width: expect.any(Number) }),
+    );
+
+    // Resize secondary divider via keyboard and switch to main-left-2 and main-right-2
+    fireEvent.keyDown(screen.getByTestId('secondary-split-divider'), { key: 'ArrowRight' });
+    expect(getActiveWorkspace(useAppStore.getState().config)?.secondarySplitRatio).toBeCloseTo(
+      0.55,
+      2,
+    );
+
+    fireEvent.change(layoutSelect, { target: { value: 'main-left-2' } });
+    await waitFor(() => {
+      expect(getActiveWorkspace(useAppStore.getState().config)?.tileLayout).toBe('main-left-2');
+    });
+    expect(screen.getByTestId('tertiary-pane')).toBeInTheDocument();
+
+    fireEvent.change(layoutSelect, { target: { value: 'main-right-2' } });
+    await waitFor(() => {
+      expect(getActiveWorkspace(useAppStore.getState().config)?.tileLayout).toBe('main-right-2');
+    });
+
+    // Hibernating tertiary service renders HibernationCard inside tertiary-pane
+    const tertiaryId = getActiveWorkspace(useAppStore.getState().config)?.tertiaryServiceId;
+    expect(tertiaryId).toBeTruthy();
+    if (tertiaryId) {
+      await act(async () => {
+        await useAppStore.getState().hibernateService(tertiaryId);
+      });
+      expect(screen.getByTestId(`hibernation-card-${tertiaryId}`)).toBeInTheDocument();
+      await user.click(screen.getByTestId(`btn-wake-${tertiaryId}`));
+      expect(screen.queryByTestId(`hibernation-card-${tertiaryId}`)).not.toBeInTheDocument();
+    }
+
+    // DownloadStatusBar uses resolveServicePartition for workspace-shared mode
+    const activeServiceId = getActiveWorkspace(useAppStore.getState().config)?.activeServiceId;
+    expect(activeServiceId).toBeTruthy();
+    if (activeServiceId) {
+      await act(async () => {
+        await useAppStore
+          .getState()
+          .updateService(activeServiceId, { profileMode: 'workspace-shared' });
+      });
+      expect(screen.getByTestId('partition-label')).toHaveTextContent('persist:profile_ws_ws-work');
+    }
+
+    // Switch back to single layout
+    fireEvent.change(layoutSelect, { target: { value: 'single' } });
+    await waitFor(() => {
+      expect(screen.queryByTestId('tertiary-pane')).not.toBeInTheDocument();
+    });
+  });
+
+  test('renders quiet-hours moon indicator and hides unread badges in Sidebar during quiet hours', async () => {
+    setupBridgeWithSpies();
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    const workWs = useAppStore.getState().config.workspaces[0];
+    const workSvc = getWorkspaceServices(useAppStore.getState().config, workWs.id)[0];
+
+    act(() => {
+      useAppStore.setState({
+        badges: {
+          [workSvc.id]: { direct: 7, indirect: 0 },
+        },
+      });
+    });
+
+    expect(screen.getByTestId(`ws-badge-direct-${workWs.id}`)).toHaveTextContent('7');
+    expect(screen.queryByTestId(`ws-quiet-indicator-${workWs.id}`)).not.toBeInTheDocument();
+
+    // Force quiet hours on workspace -> moon indicator appears and badges hide
+    await act(async () => {
+      await useAppStore.getState().setWorkspaceFocusOverride(workWs.id, 'force-quiet');
+    });
+
+    expect(screen.getByTestId(`ws-quiet-indicator-${workWs.id}`)).toHaveTextContent('🌙');
+    expect(screen.queryByTestId(`ws-badge-direct-${workWs.id}`)).not.toBeInTheDocument();
+
+    // Force active restores unread badges and removes moon indicator
+    await act(async () => {
+      await useAppStore.getState().setWorkspaceFocusOverride(workWs.id, 'force-active');
+    });
+
+    expect(screen.queryByTestId(`ws-quiet-indicator-${workWs.id}`)).not.toBeInTheDocument();
+    expect(screen.getByTestId(`ws-badge-direct-${workWs.id}`)).toHaveTextContent('7');
   });
 });

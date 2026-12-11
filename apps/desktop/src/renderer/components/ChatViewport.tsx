@@ -1,15 +1,32 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { BedDouble, Plus, Sparkles } from 'lucide-react';
-import { getRecipe, type ServiceInstance } from '@onechat/shared';
-import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
+import {
+  getRecipe,
+  type ServiceInstance,
+  type TileLayoutPreset,
+  type ViewportBounds,
+} from '@onechat/shared';
+import {
+  getActiveWorkspace,
+  getWorkspaceServices,
+  isThreePaneLayout,
+  resolveEffectiveTileLayout,
+  useAppStore,
+} from '../stores/useAppStore';
 
 interface HibernationCardProps {
   service: ServiceInstance;
+  lastKnownMemoryMb?: number;
   onWake: (serviceId: string) => void;
 }
 
-function HibernationCard({ service, onWake }: HibernationCardProps): React.ReactElement {
+function HibernationCard({
+  service,
+  lastKnownMemoryMb = 0,
+  onWake,
+}: HibernationCardProps): React.ReactElement {
   const recipe = getRecipe(service.recipeId);
+  const savedMbLabel = lastKnownMemoryMb > 0 ? `${Math.round(lastKnownMemoryMb)} MB` : '~185 MB';
   return (
     <div
       className="flex h-full w-full flex-col items-center justify-center bg-slate-50/95 p-6
@@ -26,7 +43,7 @@ function HibernationCard({ service, onWake }: HibernationCardProps): React.React
         {`${service.name} is Hibernating`}
       </h2>
       <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
-        This chat service was put to sleep to save ~185 MB of RAM while idle.
+        {`This chat service was put to sleep to save ${savedMbLabel} of RAM while idle.`}
       </p>
       <button
         type="button"
@@ -42,10 +59,102 @@ function HibernationCard({ service, onWake }: HibernationCardProps): React.React
   );
 }
 
+interface ComputedTileBounds {
+  primary: ViewportBounds | null;
+  secondary: ViewportBounds | null;
+  tertiary: ViewportBounds | null;
+}
+
+const DIVIDER_GAP = 4;
+
+/**
+ * Computes exact 1-, 2-, or 3-pane DIP viewport rectangles for the active TileLayoutPreset.
+ */
+export function computeTileBounds(
+  rect: { x: number; y: number; width: number; height: number },
+  layout: TileLayoutPreset,
+  hasPrimary: boolean,
+  hasSecondary: boolean,
+  hasTertiary: boolean,
+  primaryRatio: number,
+  secondaryRatio: number,
+): ComputedTileBounds {
+  const { x, y, width, height } = rect;
+  if (!hasPrimary) {
+    return { primary: null, secondary: null, tertiary: null };
+  }
+  if (layout === 'single' || !hasSecondary) {
+    return { primary: { x, y, width, height }, secondary: null, tertiary: null };
+  }
+
+  if (layout === '2-row') {
+    const primaryHeight = Math.max(0, Math.round(height * primaryRatio) - DIVIDER_GAP / 2);
+    const secondaryY = y + primaryHeight + DIVIDER_GAP;
+    const secondaryHeight = Math.max(0, height - primaryHeight - DIVIDER_GAP);
+    return {
+      primary: { x, y, width, height: primaryHeight },
+      secondary: { x, y: secondaryY, width, height: secondaryHeight },
+      tertiary: null,
+    };
+  }
+
+  if (layout === '3-col' && hasTertiary) {
+    const availWidth = Math.max(0, width - DIVIDER_GAP * 2);
+    const firstFraction = Math.min(0.6, Math.max(0.2, (primaryRatio * 2) / 3));
+    const w1 = Math.max(0, Math.round(availWidth * firstFraction));
+    const remWidth = Math.max(0, availWidth - w1);
+    const w2 = Math.max(0, Math.round(remWidth * secondaryRatio));
+    const w3 = Math.max(0, remWidth - w2);
+    return {
+      primary: { x, y, width: w1, height },
+      secondary: { x: x + w1 + DIVIDER_GAP, y, width: w2, height },
+      tertiary: { x: x + w1 + DIVIDER_GAP + w2 + DIVIDER_GAP, y, width: w3, height },
+    };
+  }
+
+  if (layout === 'main-left-2' && hasTertiary) {
+    const primaryWidth = Math.max(0, Math.round(width * primaryRatio) - DIVIDER_GAP / 2);
+    const rightX = x + primaryWidth + DIVIDER_GAP;
+    const rightWidth = Math.max(0, width - primaryWidth - DIVIDER_GAP);
+    const topHeight = Math.max(0, Math.round(height * secondaryRatio) - DIVIDER_GAP / 2);
+    const bottomY = y + topHeight + DIVIDER_GAP;
+    const bottomHeight = Math.max(0, height - topHeight - DIVIDER_GAP);
+    return {
+      primary: { x, y, width: primaryWidth, height },
+      secondary: { x: rightX, y, width: rightWidth, height: topHeight },
+      tertiary: { x: rightX, y: bottomY, width: rightWidth, height: bottomHeight },
+    };
+  }
+
+  if (layout === 'main-right-2' && hasTertiary) {
+    const leftWidth = Math.max(0, Math.round(width * (1 - primaryRatio)) - DIVIDER_GAP / 2);
+    const rightX = x + leftWidth + DIVIDER_GAP;
+    const rightWidth = Math.max(0, width - leftWidth - DIVIDER_GAP);
+    const topHeight = Math.max(0, Math.round(height * secondaryRatio) - DIVIDER_GAP / 2);
+    const bottomY = y + topHeight + DIVIDER_GAP;
+    const bottomHeight = Math.max(0, height - topHeight - DIVIDER_GAP);
+    return {
+      primary: { x: rightX, y, width: rightWidth, height },
+      secondary: { x, y, width: leftWidth, height: topHeight },
+      tertiary: { x, y: bottomY, width: leftWidth, height: bottomHeight },
+    };
+  }
+
+  // Default 2-col layout (also fallback when a 3-pane preset lacks a 3rd service)
+  const primaryWidth = Math.max(0, Math.round(width * primaryRatio) - DIVIDER_GAP / 2);
+  const secondaryX = x + primaryWidth + DIVIDER_GAP;
+  const secondaryWidth = Math.max(0, width - primaryWidth - DIVIDER_GAP);
+  return {
+    primary: { x, y, width: primaryWidth, height },
+    secondary: { x: secondaryX, y, width: secondaryWidth, height },
+    tertiary: null,
+  };
+}
+
 /**
  * Center chat viewport container. Observes its bounding box via ResizeObserver
- * to position native Electron WebContentsViews, renders the 4px draggable
- * SplitViewDivider when split mode is active, and displays hibernation cards.
+ * to position 1-to-3 native Electron WebContentsViews, renders draggable 4px
+ * dividers matching the active TileLayoutPreset, and displays hibernation cards.
  */
 export function ChatViewport(): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -53,19 +162,30 @@ export function ChatViewport(): React.ReactElement {
 
   const config = useAppStore((s) => s.config);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
+  const serviceMetrics = useAppStore((s) => s.serviceMetrics);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const findBarOpen = useAppStore((s) => s.findBarOpen);
   const syncViewportBounds = useAppStore((s) => s.syncViewportBounds);
   const setSplitRatio = useAppStore((s) => s.setSplitRatio);
+  const setSecondarySplitRatio = useAppStore((s) => s.setSecondarySplitRatio);
   const wakeService = useAppStore((s) => s.wakeService);
   const openModal = useAppStore((s) => s.openModal);
 
   const activeWorkspace = getActiveWorkspace(config);
   const wsServices = activeWorkspace ? getWorkspaceServices(config, activeWorkspace.id) : [];
+  const effectiveLayout = resolveEffectiveTileLayout(activeWorkspace);
   const primaryService =
     wsServices.find((svc) => svc.id === activeWorkspace?.activeServiceId) ?? null;
-  const splitService = wsServices.find((svc) => svc.id === activeWorkspace?.splitServiceId) ?? null;
-  const splitRatio = activeWorkspace?.splitRatio ?? 0.5;
+  const splitService =
+    effectiveLayout !== 'single'
+      ? (wsServices.find((svc) => svc.id === activeWorkspace?.splitServiceId) ?? null)
+      : null;
+  const tertiaryService = isThreePaneLayout(effectiveLayout)
+    ? (wsServices.find((svc) => svc.id === activeWorkspace?.tertiaryServiceId) ?? null)
+    : null;
+
+  const primaryRatio = activeWorkspace?.splitRatio ?? 0.5;
+  const secondaryRatio = activeWorkspace?.secondarySplitRatio ?? 0.5;
 
   const publishBounds = useCallback((): void => {
     const el = containerRef.current;
@@ -73,30 +193,30 @@ export function ChatViewport(): React.ReactElement {
       return;
     }
     const rect = el.getBoundingClientRect();
-    const x = Math.round(rect.x);
-    const y = Math.round(rect.y);
-    const width = Math.max(0, Math.round(rect.width));
-    const height = Math.max(0, Math.round(rect.height));
-
-    if (!primaryService) {
-      syncViewportBounds(null, null);
-      return;
-    }
-
-    if (splitService) {
-      const dividerWidth = 4;
-      const primaryWidth = Math.max(0, Math.round(width * splitRatio) - dividerWidth / 2);
-      const secondaryX = x + primaryWidth + dividerWidth;
-      const secondaryWidth = Math.max(0, width - primaryWidth - dividerWidth);
-      syncViewportBounds(
-        { x, y, width: primaryWidth, height },
-        { x: secondaryX, y, width: secondaryWidth, height },
-      );
-      return;
-    }
-
-    syncViewportBounds({ x, y, width, height }, null);
-  }, [syncViewportBounds, primaryService, splitService, splitRatio]);
+    const bounds = computeTileBounds(
+      {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.max(0, Math.round(rect.width)),
+        height: Math.max(0, Math.round(rect.height)),
+      },
+      effectiveLayout,
+      Boolean(primaryService),
+      Boolean(splitService),
+      Boolean(tertiaryService),
+      primaryRatio,
+      secondaryRatio,
+    );
+    syncViewportBounds(bounds.primary, bounds.secondary, bounds.tertiary);
+  }, [
+    syncViewportBounds,
+    effectiveLayout,
+    primaryService,
+    splitService,
+    tertiaryService,
+    primaryRatio,
+    secondaryRatio,
+  ]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -120,9 +240,21 @@ export function ChatViewport(): React.ReactElement {
     return () => {
       window.removeEventListener('resize', handleResize);
     };
-  }, [publishBounds, activeDrawer, findBarOpen, splitService?.id]);
+  }, [
+    publishBounds,
+    activeDrawer,
+    findBarOpen,
+    effectiveLayout,
+    splitService?.id,
+    tertiaryService?.id,
+  ]);
 
-  const handleDividerMouseDown = (event: React.MouseEvent): void => {
+  const startDragResize = (
+    event: React.MouseEvent,
+    axis: 'horizontal' | 'vertical',
+    target: 'primary' | 'secondary',
+    invert = false,
+  ): void => {
     event.preventDefault();
     draggingRef.current = true;
 
@@ -131,11 +263,24 @@ export function ChatViewport(): React.ReactElement {
         return;
       }
       const rect = containerRef.current.getBoundingClientRect();
-      if (rect.width <= 0) {
-        return;
+      if (axis === 'horizontal') {
+        if (rect.width <= 0) return;
+        const raw = (moveEvent.clientX - rect.left) / rect.width;
+        const ratio = invert ? 1 - raw : raw;
+        if (target === 'primary') {
+          setSplitRatio(ratio);
+        } else {
+          setSecondarySplitRatio(ratio);
+        }
+      } else {
+        if (rect.height <= 0) return;
+        const ratio = (moveEvent.clientY - rect.top) / rect.height;
+        if (target === 'primary') {
+          setSplitRatio(ratio);
+        } else {
+          setSecondarySplitRatio(ratio);
+        }
       }
-      const nextRatio = (moveEvent.clientX - rect.left) / rect.width;
-      setSplitRatio(nextRatio);
     };
 
     const handleMouseUp = (): void => {
@@ -148,17 +293,22 @@ export function ChatViewport(): React.ReactElement {
     window.addEventListener('mouseup', handleMouseUp);
   };
 
-  const primarySleeping = primaryService ? sleepingIds.includes(primaryService.id) : false;
-  const splitSleeping = splitService ? sleepingIds.includes(splitService.id) : false;
+  const renderHibernationIfNeeded = (service: ServiceInstance): React.ReactElement | null => {
+    if (!sleepingIds.includes(service.id)) {
+      return null;
+    }
+    return (
+      <HibernationCard
+        service={service}
+        lastKnownMemoryMb={serviceMetrics[service.id]?.lastKnownMemoryMb ?? 0}
+        onWake={(id) => wakeService(id)}
+      />
+    );
+  };
 
-  return (
-    <main
-      id="chat-viewport"
-      ref={containerRef}
-      data-testid="chat-viewport"
-      className="relative flex flex-1 overflow-hidden bg-slate-50 dark:bg-slate-950"
-    >
-      {!primaryService ? (
+  const renderPanes = (): React.ReactElement => {
+    if (!primaryService) {
+      return (
         <div
           className="flex h-full w-full flex-col items-center justify-center p-8 text-center"
           data-testid="empty-workspace-state"
@@ -179,48 +329,239 @@ export function ChatViewport(): React.ReactElement {
             <span>Add First Service</span>
           </button>
         </div>
-      ) : (
-        <>
-          {/* Primary Pane */}
+      );
+    }
+
+    if (effectiveLayout === 'single' || !splitService) {
+      return (
+        <div className="relative h-full w-full shrink-0" data-testid="primary-pane">
+          {renderHibernationIfNeeded(primaryService)}
+        </div>
+      );
+    }
+
+    if (effectiveLayout === '2-row') {
+      return (
+        <div className="flex h-full w-full flex-col">
           <div
-            style={{ width: splitService ? `${splitRatio * 100}%` : '100%' }}
+            style={{ height: `${primaryRatio * 100}%` }}
+            className="relative w-full shrink-0"
+            data-testid="primary-pane"
+          >
+            {renderHibernationIfNeeded(primaryService)}
+          </div>
+          <button
+            type="button"
+            aria-label="Resize split view panes"
+            data-testid="split-view-divider"
+            onMouseDown={(event) => startDragResize(event, 'vertical', 'primary')}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+                setSplitRatio(primaryRatio - 0.05);
+              } else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+                setSplitRatio(primaryRatio + 0.05);
+              }
+            }}
+            className="z-10 h-1 w-full shrink-0 cursor-row-resize bg-slate-300 p-0 transition
+              hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
+          />
+          <div className="relative w-full flex-1" data-testid="split-pane">
+            {renderHibernationIfNeeded(splitService)}
+          </div>
+        </div>
+      );
+    }
+
+    if (effectiveLayout === '3-col' && tertiaryService) {
+      const firstPct = Math.min(60, Math.max(20, (primaryRatio * 200) / 3));
+      const remPct = 100 - firstPct;
+      const secondPct = remPct * secondaryRatio;
+      return (
+        <>
+          <div
+            style={{ width: `${firstPct}%` }}
             className="relative h-full shrink-0"
             data-testid="primary-pane"
           >
-            {primarySleeping && (
-              <HibernationCard service={primaryService} onWake={(id) => wakeService(id)} />
-            )}
+            {renderHibernationIfNeeded(primaryService)}
           </div>
+          <button
+            type="button"
+            aria-label="Resize split view panes"
+            data-testid="split-view-divider"
+            onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') setSplitRatio(primaryRatio - 0.05);
+              if (event.key === 'ArrowRight') setSplitRatio(primaryRatio + 0.05);
+            }}
+            className="z-10 h-full w-1 shrink-0 cursor-col-resize bg-slate-300 p-0 transition
+              hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
+          />
+          <div
+            style={{ width: `${secondPct}%` }}
+            className="relative h-full shrink-0"
+            data-testid="split-pane"
+          >
+            {renderHibernationIfNeeded(splitService)}
+          </div>
+          <button
+            type="button"
+            aria-label="Resize tertiary pane"
+            data-testid="secondary-split-divider"
+            onMouseDown={(event) => startDragResize(event, 'horizontal', 'secondary')}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') setSecondarySplitRatio(secondaryRatio - 0.05);
+              if (event.key === 'ArrowRight') setSecondarySplitRatio(secondaryRatio + 0.05);
+            }}
+            className="z-10 h-full w-1 shrink-0 cursor-col-resize bg-slate-300 p-0 transition
+              hover:bg-emerald-500 focus:bg-emerald-500 focus:outline-none dark:bg-slate-700"
+          />
+          <div className="relative h-full flex-1" data-testid="tertiary-pane">
+            {renderHibernationIfNeeded(tertiaryService)}
+          </div>
+        </>
+      );
+    }
 
-          {/* 4px Draggable Split View Divider */}
-          {splitService && (
+    if (effectiveLayout === 'main-left-2' && tertiaryService) {
+      return (
+        <>
+          <div
+            style={{ width: `${primaryRatio * 100}%` }}
+            className="relative h-full shrink-0"
+            data-testid="primary-pane"
+          >
+            {renderHibernationIfNeeded(primaryService)}
+          </div>
+          <button
+            type="button"
+            aria-label="Resize split view panes"
+            data-testid="split-view-divider"
+            onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') setSplitRatio(primaryRatio - 0.05);
+              if (event.key === 'ArrowRight') setSplitRatio(primaryRatio + 0.05);
+            }}
+            className="z-10 h-full w-1 shrink-0 cursor-col-resize bg-slate-300 p-0 transition
+              hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
+          />
+          <div className="flex h-full flex-1 flex-col">
+            <div
+              style={{ height: `${secondaryRatio * 100}%` }}
+              className="relative w-full shrink-0"
+              data-testid="split-pane"
+            >
+              {renderHibernationIfNeeded(splitService)}
+            </div>
             <button
               type="button"
-              aria-label="Resize split view panes"
-              data-testid="split-view-divider"
-              onMouseDown={handleDividerMouseDown}
+              aria-label="Resize stacked panes"
+              data-testid="secondary-split-divider"
+              onMouseDown={(event) => startDragResize(event, 'vertical', 'secondary')}
               onKeyDown={(event) => {
-                if (event.key === 'ArrowLeft') {
-                  setSplitRatio(splitRatio - 0.05);
-                } else if (event.key === 'ArrowRight') {
-                  setSplitRatio(splitRatio + 0.05);
-                }
+                if (event.key === 'ArrowUp') setSecondarySplitRatio(secondaryRatio - 0.05);
+                if (event.key === 'ArrowDown') setSecondarySplitRatio(secondaryRatio + 0.05);
               }}
-              className="z-10 h-full w-1 shrink-0 cursor-col-resize bg-slate-300 p-0 transition
-                hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
+              className="z-10 h-1 w-full shrink-0 cursor-row-resize bg-slate-300 p-0 transition
+                hover:bg-emerald-500 focus:bg-emerald-500 focus:outline-none dark:bg-slate-700"
             />
-          )}
-
-          {/* Right Split Pane */}
-          {splitService && (
-            <div className="relative h-full flex-1" data-testid="split-pane">
-              {splitSleeping && (
-                <HibernationCard service={splitService} onWake={(id) => wakeService(id)} />
-              )}
+            <div className="relative w-full flex-1" data-testid="tertiary-pane">
+              {renderHibernationIfNeeded(tertiaryService)}
             </div>
-          )}
+          </div>
         </>
-      )}
+      );
+    }
+
+    if (effectiveLayout === 'main-right-2' && tertiaryService) {
+      return (
+        <>
+          <div
+            style={{ width: `${(1 - primaryRatio) * 100}%` }}
+            className="flex h-full shrink-0 flex-col"
+          >
+            <div
+              style={{ height: `${secondaryRatio * 100}%` }}
+              className="relative w-full shrink-0"
+              data-testid="split-pane"
+            >
+              {renderHibernationIfNeeded(splitService)}
+            </div>
+            <button
+              type="button"
+              aria-label="Resize stacked panes"
+              data-testid="secondary-split-divider"
+              onMouseDown={(event) => startDragResize(event, 'vertical', 'secondary')}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowUp') setSecondarySplitRatio(secondaryRatio - 0.05);
+                if (event.key === 'ArrowDown') setSecondarySplitRatio(secondaryRatio + 0.05);
+              }}
+              className="z-10 h-1 w-full shrink-0 cursor-row-resize bg-slate-300 p-0 transition
+                hover:bg-emerald-500 focus:bg-emerald-500 focus:outline-none dark:bg-slate-700"
+            />
+            <div className="relative w-full flex-1" data-testid="tertiary-pane">
+              {renderHibernationIfNeeded(tertiaryService)}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Resize split view panes"
+            data-testid="split-view-divider"
+            onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary', true)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') setSplitRatio(primaryRatio + 0.05);
+              if (event.key === 'ArrowRight') setSplitRatio(primaryRatio - 0.05);
+            }}
+            className="z-10 h-full w-1 shrink-0 cursor-col-resize bg-slate-300 p-0 transition
+              hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
+          />
+          <div className="relative h-full flex-1" data-testid="primary-pane">
+            {renderHibernationIfNeeded(primaryService)}
+          </div>
+        </>
+      );
+    }
+
+    // Default 2-col layout
+    return (
+      <>
+        <div
+          style={{ width: `${primaryRatio * 100}%` }}
+          className="relative h-full shrink-0"
+          data-testid="primary-pane"
+        >
+          {renderHibernationIfNeeded(primaryService)}
+        </div>
+        <button
+          type="button"
+          aria-label="Resize split view panes"
+          data-testid="split-view-divider"
+          onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') {
+              setSplitRatio(primaryRatio - 0.05);
+            } else if (event.key === 'ArrowRight') {
+              setSplitRatio(primaryRatio + 0.05);
+            }
+          }}
+          className="z-10 h-full w-1 shrink-0 cursor-col-resize bg-slate-300 p-0 transition
+            hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
+        />
+        <div className="relative h-full flex-1" data-testid="split-pane">
+          {renderHibernationIfNeeded(splitService)}
+        </div>
+      </>
+    );
+  };
+
+  return (
+    <main
+      id="chat-viewport"
+      ref={containerRef}
+      data-testid="chat-viewport"
+      className="relative flex flex-1 overflow-hidden bg-slate-50 dark:bg-slate-950"
+    >
+      {renderPanes()}
     </main>
   );
 }

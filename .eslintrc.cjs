@@ -19,6 +19,7 @@ module.exports = {
       './packages/shared/tsconfig.json',
       './apps/desktop/tsconfig.json',
       './apps/mobile/tsconfig.json',
+      './scripts/tsconfig.json',
     ],
     tsconfigRootDir: __dirname,
   },
@@ -76,6 +77,7 @@ module.exports = {
         devDependencies: [
           'apps/desktop/src/**',
           'apps/mobile/src/**',
+          'scripts/**',
           '**/*.test.ts',
           '**/*.test.tsx',
           '**/__tests__/**',
@@ -89,4 +91,19 @@ module.exports = {
       },
     ],
   },
+  overrides: [
+    {
+      files: ['scripts/**/*.ts'],
+      rules: {
+        'no-console': 'off',
+        'import/extensions': [
+          'error',
+          'ignorePackages',
+          {
+            ts: 'always',
+          },
+        ],
+      },
+    },
+  ],
 };

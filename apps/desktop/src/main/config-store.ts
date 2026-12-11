@@ -83,6 +83,35 @@ function omitLockSecrets(config: AppConfig): AppConfig {
 }
 
 /**
+ * Strips lock secrets (`lockHash`, `lockSalt`) and proxy passwords from a backup export copy.
+ *
+ * @param config - Source AppConfig.
+ * @returns Sanitized AppConfig safe for portable backup export.
+ */
+function omitBackupSecrets(config: AppConfig): AppConfig {
+  const copy = omitLockSecrets(config);
+  copy.settings.appLockEnabled = false;
+  copy.services = copy.services.map((service) => {
+    if (!service.proxy || service.proxy.password === undefined) {
+      return service;
+    }
+    const nextProxy = { ...service.proxy };
+    delete nextProxy.password;
+    return { ...service, proxy: nextProxy };
+  });
+  if (copy.profiles) {
+    copy.profiles = copy.profiles.map((profile) => {
+      if (!profile.proxy || profile.proxy.password === undefined) {
+        return profile;
+      }
+      const nextProxy = { ...profile.proxy };
+      delete nextProxy.password;
+      return { ...profile, proxy: nextProxy };
+    });
+  }
+  return copy;
+}
+/**
  * Persistent JSON configuration store with atomic writes, backup export/import,
  * and scrypt-backed App Lock PIN management.
  */
@@ -219,13 +248,12 @@ export class ConfigStore {
 
   /**
    * Exports the current configuration wrapped in a schema-valid `BackupPayload` JSON string
-   * with `lockHash` and `lockSalt` omitted.
+   * with `lockHash`, `lockSalt`, and proxy passwords omitted.
    *
    * @returns Serialized JSON backup payload.
    */
   public exportBackup(): string {
-    const sanitized = omitLockSecrets(this.config);
-    sanitized.settings.appLockEnabled = false;
+    const sanitized = omitBackupSecrets(this.config);
     const envelope = BackupPayloadSchema.parse({
       format: 'onechat-backup',
       version: 1,
@@ -237,7 +265,8 @@ export class ConfigStore {
 
   /**
    * Imports a JSON backup after validating it with `BackupPayloadSchema`, preserving
-   * the local device's existing App Lock hash, salt, and enabled state.
+   * the local device's existing App Lock hash, salt, enabled state, and local proxy
+   * passwords whenever matching service/profile IDs omit `proxy.password`.
    *
    * @param rawJson - Raw JSON string from a backup file.
    * @returns Sanitized copy of the newly active configuration.
@@ -269,8 +298,58 @@ export class ConfigStore {
       delete importedSettings.lockSalt;
     }
 
+    const localServicePasswords = new Map<string, string>();
+    this.config.services.forEach((svc) => {
+      if (svc.proxy?.password) {
+        localServicePasswords.set(svc.id, svc.proxy.password);
+      }
+    });
+
+    const mergedServices = validated.config.services.map((svc) => {
+      if (!svc.proxy || svc.proxy.password) {
+        return svc;
+      }
+      const localPassword = localServicePasswords.get(svc.id);
+      if (!localPassword) {
+        return svc;
+      }
+      return {
+        ...svc,
+        proxy: {
+          ...svc.proxy,
+          password: localPassword,
+        },
+      };
+    });
+
+    const localProfilePasswords = new Map<string, string>();
+    (this.config.profiles ?? []).forEach((prof) => {
+      if (prof.proxy?.password) {
+        localProfilePasswords.set(prof.id, prof.proxy.password);
+      }
+    });
+
+    const mergedProfiles = validated.config.profiles?.map((prof) => {
+      if (!prof.proxy || prof.proxy.password) {
+        return prof;
+      }
+      const localPassword = localProfilePasswords.get(prof.id);
+      if (!localPassword) {
+        return prof;
+      }
+      return {
+        ...prof,
+        proxy: {
+          ...prof.proxy,
+          password: localPassword,
+        },
+      };
+    });
+
     const merged: AppConfig = AppConfigSchema.parse({
       ...validated.config,
+      services: mergedServices,
+      ...(mergedProfiles ? { profiles: mergedProfiles } : {}),
       settings: importedSettings,
     });
 

@@ -1,4 +1,5 @@
 export {
+  RECIPE_BADGE_TARGETS,
   detectBadgeCount,
   detectCustomBadge,
   detectDiscordBadge,

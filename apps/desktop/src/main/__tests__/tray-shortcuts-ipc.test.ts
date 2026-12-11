@@ -239,6 +239,16 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       stopFindInPage: jest.fn(),
       insertText: jest.fn(() => Promise.resolve(true)),
       syncWithConfig: jest.fn(),
+      captureServiceLoginQr: jest.fn((serviceId: string) =>
+        Promise.resolve({
+          ok: true,
+          serviceId,
+          recipeId: 'zalo' as const,
+          serviceName: 'Zalo',
+          qrImageDataUrl: 'data:image/png;base64,AA==',
+          capturedAt: new Date().toISOString(),
+        }),
+      ),
       getWebContents: jest.fn((id: string) => (id === 'svc-zalo-work' ? mockTargetWc : null)),
       isSenderForService: jest.fn(
         (senderId: number, serviceId: string) => senderId === 42 && serviceId === 'svc-zalo-work',
@@ -474,39 +484,97 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     cleanup();
     expect(ipcHandlers.size).toBe(0);
 
-    // Verify LAN Sync delegation when lanSyncServer is provided
+    // Verify LAN Sync gating & delegation when lanSyncServer is provided
+    let lanRunning = false;
+    const stoppedStatus = () => ({
+      running: false,
+      port: null,
+      hosts: [] as string[],
+      pairingPayload: null,
+      qrSvg: null,
+      pairedClientsCount: 0,
+      expiresAt: null,
+    });
+    const runningStatus = () => ({
+      running: true,
+      port: 49152,
+      hosts: ['127.0.0.1'],
+      pairingPayload: null,
+      qrSvg: '<svg/>',
+      pairedClientsCount: 1,
+      expiresAt: '2026-12-31T00:00:00.000Z',
+    });
+
     const mockLanServer = {
-      start: jest.fn(() =>
-        Promise.resolve({
-          running: true,
-          port: 49152,
-          hosts: ['127.0.0.1'],
-          pairingPayload: null,
-          qrSvg: '<svg/>',
-          pairedClientsCount: 0,
-          expiresAt: '2026-12-31T00:00:00.000Z',
-        }),
-      ),
-      stop: jest.fn(() =>
-        Promise.resolve({
-          running: false,
-          port: null,
-          hosts: [],
-          pairingPayload: null,
-          qrSvg: null,
-          pairedClientsCount: 0,
-          expiresAt: null,
-        }),
-      ),
-      getStatus: jest.fn(() => ({
-        running: true,
-        port: 49152,
-        hosts: ['127.0.0.1'],
-        pairingPayload: null,
-        qrSvg: '<svg/>',
-        pairedClientsCount: 1,
-        expiresAt: '2026-12-31T00:00:00.000Z',
+      start: jest.fn(() => {
+        lanRunning = true;
+        return Promise.resolve(runningStatus());
+      }),
+      stop: jest.fn(() => {
+        lanRunning = false;
+        return Promise.resolve(stoppedStatus());
+      }),
+      getStatus: jest.fn(() => (lanRunning ? runningStatus() : stoppedStatus())),
+    };
+
+    const mockMetricsMonitor = {
+      getSnapshot: jest.fn(() => ({
+        'svc-zalo-work': {
+          serviceId: 'svc-zalo-work',
+          pid: 1234,
+          memoryMb: 180,
+          lastKnownMemoryMb: 180,
+          cpuPercent: 2.1,
+          sharedProcessCount: 1,
+        },
       })),
+    };
+    const mockPermissionStore = {
+      list: jest.fn(() => [
+        {
+          origin: 'https://chat.zalo.me',
+          permission: 'media' as const,
+          decision: 'allow' as const,
+          updatedAt: '2026-06-01T10:00:00.000Z',
+        },
+      ]),
+      revoke: jest.fn(() => []),
+      clear: jest.fn(),
+    };
+    const mockUpdateManager = {
+      getStatus: jest.fn(() => ({
+        state: 'idle' as const,
+        currentVersion: '1.1.2',
+        availableVersion: null,
+        progressPercent: null,
+        message: null,
+        checkedAt: null,
+      })),
+      checkForUpdates: jest.fn(() =>
+        Promise.resolve({
+          state: 'available' as const,
+          currentVersion: '1.1.2',
+          availableVersion: '1.2.0',
+          progressPercent: null,
+          message: 'Version 1.2.0 is available.',
+          checkedAt: '2026-06-01T10:00:00.000Z',
+        }),
+      ),
+      downloadUpdate: jest.fn(() =>
+        Promise.resolve({
+          state: 'downloaded' as const,
+          currentVersion: '1.1.2',
+          availableVersion: '1.2.0',
+          progressPercent: 100,
+          message: 'Ready',
+          checkedAt: '2026-06-01T10:00:00.000Z',
+        }),
+      ),
+      quitAndInstall: jest.fn(),
+    };
+
+    const mockProxyManager = {
+      testConnection: jest.fn(() => Promise.resolve({ ok: true, latencyMs: 42, statusCode: 200 })),
     };
 
     const cleanupWithLan = registerIpcHandlers({
@@ -521,7 +589,29 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       },
       getDownloads: () => downloads,
       lanSyncServer: mockLanServer,
+      metricsMonitor: mockMetricsMonitor,
+      permissionStore: mockPermissionStore,
+      updateManager: mockUpdateManager,
+      proxyManager: mockProxyManager,
     });
+
+    // Blocked when lanSyncEnabled is false (default)
+    const blockedFalse = (await invoke(IPC_CHANNELS.LAN_START)) as { running: boolean };
+    expect(blockedFalse.running).toBe(false);
+    expect(mockLanServer.start).not.toHaveBeenCalled();
+
+    // Blocked when lanSyncEnabled is undefined (legacy config)
+    const legacyCfg = createDefaultConfig();
+    delete legacyCfg.settings.lanSyncEnabled;
+    await invoke(IPC_CHANNELS.CONFIG_SAVE, legacyCfg);
+    const blockedUndefined = (await invoke(IPC_CHANNELS.LAN_START)) as { running: boolean };
+    expect(blockedUndefined.running).toBe(false);
+    expect(mockLanServer.start).not.toHaveBeenCalled();
+
+    // Enabled via settings allows LAN_START and reports running status
+    const enabledCfg = createDefaultConfig();
+    enabledCfg.settings.lanSyncEnabled = true;
+    await invoke(IPC_CHANNELS.CONFIG_SAVE, enabledCfg);
 
     await invoke(IPC_CHANNELS.LAN_START);
     expect(mockLanServer.start).toHaveBeenCalledTimes(1);
@@ -529,10 +619,247 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       running: true,
       pairedClientsCount: 1,
     });
-    await invoke(IPC_CHANNELS.LAN_STOP);
+
+    // Turning lanSyncEnabled off via CONFIG_SAVE immediately stops the running server
+    const disabledCfg = createDefaultConfig();
+    disabledCfg.settings.lanSyncEnabled = false;
+    await invoke(IPC_CHANNELS.CONFIG_SAVE, disabledCfg);
     expect(mockLanServer.stop).toHaveBeenCalledTimes(1);
+    expect(await invoke(IPC_CHANNELS.LAN_STATUS)).toMatchObject({ running: false });
+
+    // Re-enable, start, then import backup with lanSyncEnabled: false to verify stop on import
+    await invoke(IPC_CHANNELS.CONFIG_SAVE, enabledCfg);
+    await invoke(IPC_CHANNELS.LAN_START);
+    expect(mockLanServer.start).toHaveBeenCalledTimes(2);
+    mockShowOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [backupPath] });
+    const importedOff = (await invoke(IPC_CHANNELS.CONFIG_IMPORT_BACKUP)) as { ok: boolean };
+    expect(importedOff.ok).toBe(true);
+    expect(mockLanServer.stop).toHaveBeenCalledTimes(2);
+
+    // Explicit LAN_STOP delegates to server
+    await invoke(IPC_CHANNELS.LAN_STOP);
+    expect(mockLanServer.stop).toHaveBeenCalledTimes(3);
+
+    const qrSnapshot = await invoke(IPC_CHANNELS.LAN_CAPTURE_LOGIN_QR, 'svc-zalo-work');
+    expect(mockViewManager.captureServiceLoginQr).toHaveBeenCalledWith('svc-zalo-work');
+    expect(qrSnapshot).toMatchObject({ ok: true, serviceId: 'svc-zalo-work', recipeId: 'zalo' });
+
+    // Metrics, Permissions, and Auto-Updater IPC handlers
+    expect(await invoke(IPC_CHANNELS.METRICS_GET)).toMatchObject({
+      'svc-zalo-work': { memoryMb: 180 },
+    });
+    expect(await invoke(IPC_CHANNELS.PERMISSIONS_LIST)).toHaveLength(1);
+    expect(await invoke(IPC_CHANNELS.PERMISSIONS_REVOKE, 'https://chat.zalo.me', 'media')).toEqual(
+      [],
+    );
+    expect(mockPermissionStore.revoke).toHaveBeenCalledWith('https://chat.zalo.me', 'media');
+    await invoke(IPC_CHANNELS.PERMISSIONS_CLEAR);
+    expect(mockPermissionStore.clear).toHaveBeenCalledTimes(1);
+
+    expect(await invoke(IPC_CHANNELS.UPDATER_STATUS)).toMatchObject({ state: 'idle' });
+    expect(await invoke(IPC_CHANNELS.UPDATER_CHECK)).toMatchObject({
+      state: 'available',
+      availableVersion: '1.2.0',
+    });
+    expect(await invoke(IPC_CHANNELS.UPDATER_DOWNLOAD)).toMatchObject({ state: 'downloaded' });
+    await invoke(IPC_CHANNELS.UPDATER_INSTALL);
+    expect(mockUpdateManager.quitAndInstall).toHaveBeenCalledTimes(1);
+
+    // 3-pane views bounds & activate forwarding
+    const rectA = { x: 0, y: 0, width: 300, height: 600 };
+    const rectB = { x: 304, y: 0, width: 300, height: 600 };
+    const rectC = { x: 608, y: 0, width: 300, height: 600 };
+    await invoke(IPC_CHANNELS.VIEWS_SET_BOUNDS, rectA, rectB, rectC);
+    expect(mockViewManager.setBounds).toHaveBeenCalledWith(rectA, rectB, rectC);
+    await invoke(
+      IPC_CHANNELS.VIEWS_ACTIVATE,
+      'svc-zalo-work',
+      'svc-telegram-work',
+      'svc-teams-work',
+    );
+    expect(mockViewManager.activate).toHaveBeenCalledWith(
+      'svc-zalo-work',
+      'svc-telegram-work',
+      'svc-teams-work',
+    );
+
+    // Proxy test IPC handler
+    const sampleProxy = {
+      mode: 'custom' as const,
+      protocol: 'socks5' as const,
+      host: '127.0.0.1',
+      port: 1080,
+    };
+    const proxyRes = await invoke(IPC_CHANNELS.PROXY_TEST, sampleProxy, 'https://example.com');
+    expect(proxyRes).toEqual({ ok: true, latencyMs: 42, statusCode: 200 });
+    expect(mockProxyManager.testConnection).toHaveBeenCalledWith(
+      sampleProxy,
+      'https://example.com',
+    );
 
     cleanupWithLan();
     expect(ipcHandlers.size).toBe(0);
+  });
+
+  it('routes Phase 3A search, broadcast, global-capture sync, and native connector IPC channels', async () => {
+    const configStore = new ConfigStore(tmpDir);
+    const clipboardBridge = new ClipboardBridge(tmpDir);
+    const notificationManager = new NotificationManager();
+    const mockMainWindow = { isDestroyed: () => false } as unknown as BrowserWindow;
+    const mockTargetWc = {
+      isDestroyed: () => false,
+      focus: jest.fn(),
+      paste: jest.fn(),
+    } as unknown as WebContents;
+    const mockViewManager = {
+      syncWithConfig: jest.fn(),
+      getWebContents: jest.fn((id: string) => (id === 'svc-zalo-work' ? mockTargetWc : null)),
+    } as unknown as ViewManager;
+
+    const invoke = async (channel: string, ...args: unknown[]) => {
+      const handler = ipcHandlers.get(channel);
+      if (!handler) {
+        throw new Error(`Missing handler for ${channel}`);
+      }
+      return handler({} as never, ...args);
+    };
+
+    // Uninitialized optional deps return safe fallbacks
+    const cleanupFallback = registerIpcHandlers({
+      mainWindow: mockMainWindow,
+      configStore,
+      viewManager: mockViewManager,
+      clipboardBridge,
+      notificationManager,
+      lockController: { isLocked: () => false, setLocked: jest.fn() },
+      getDownloads: () => [],
+    });
+
+    expect(await invoke(IPC_CHANNELS.SEARCH_QUERY, 'bao cao')).toEqual([]);
+    expect(await invoke(IPC_CHANNELS.SHELF_CAPTURE_CLIPBOARD)).toBeNull();
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_STATUS)).toEqual([]);
+    expect(
+      await invoke(IPC_CHANNELS.CONNECTORS_CONNECT_TELEGRAM, { botToken: '1:a' }),
+    ).toMatchObject({ connectorId: 'telegram', state: 'error' });
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_DISCONNECT, 'telegram')).toMatchObject({
+      connectorId: 'telegram',
+      state: 'disconnected',
+    });
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_THREADS, 'telegram')).toEqual([]);
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_MESSAGES, 'telegram', '100', 20)).toEqual([]);
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_SEND_MESSAGE, 'telegram', '100', 'hi')).toEqual({
+      ok: false,
+      error: 'Connector registry is not initialized.',
+    });
+    cleanupFallback();
+
+    // Wired Phase 3A deps
+    const mockSearchStore = {
+      search: jest.fn(() => [
+        {
+          entityType: 'snippet' as const,
+          entityId: 'snip-1',
+          serviceId: null,
+          title: 'Báo cáo',
+          preview: 'Nội dung',
+          sourceLabel: 'Snippet',
+          timestamp: '2026-12-11T00:00:00.000Z',
+          score: 1,
+        },
+      ]),
+      syncSnippets: jest.fn(),
+      clearNotifications: jest.fn(),
+    };
+    const mockGlobalCapture = { syncWithSettings: jest.fn(() => true) };
+    const mockConnectorRegistry = {
+      getStatuses: jest.fn(() => [
+        {
+          connectorId: 'telegram' as const,
+          state: 'connected' as const,
+          accountLabel: 'Bot',
+          username: '@bot',
+          linkedServiceId: null,
+          lastSyncAt: '2026-12-11T00:00:00.000Z',
+          error: null,
+        },
+      ]),
+      connectTelegram: jest.fn(async () => ({
+        connectorId: 'telegram' as const,
+        state: 'connected' as const,
+        accountLabel: 'Bot',
+        username: '@bot',
+        linkedServiceId: null,
+        lastSyncAt: '2026-12-11T00:00:00.000Z',
+        error: null,
+      })),
+      disconnect: jest.fn(async () => ({
+        connectorId: 'telegram' as const,
+        state: 'disconnected' as const,
+        accountLabel: null,
+        username: null,
+        linkedServiceId: null,
+        lastSyncAt: null,
+        error: null,
+      })),
+      listThreads: jest.fn(() => []),
+      listMessages: jest.fn(() => []),
+      sendMessage: jest.fn(async () => ({ ok: true })),
+    };
+
+    const cleanupWired = registerIpcHandlers({
+      mainWindow: mockMainWindow,
+      configStore,
+      viewManager: mockViewManager,
+      clipboardBridge,
+      notificationManager,
+      lockController: { isLocked: () => false, setLocked: jest.fn() },
+      getDownloads: () => [],
+      searchStore: mockSearchStore,
+      globalCaptureManager: mockGlobalCapture,
+      connectorRegistry: mockConnectorRegistry,
+    });
+
+    const sampleFile = path.join(tmpDir, 'shot.png');
+    fs.writeFileSync(sampleFile, Buffer.from([1, 2, 3]));
+    const [shelfItem] = clipboardBridge.addLocalFiles([sampleFile]);
+
+    const broadcastRes = await invoke(IPC_CHANNELS.SHELF_BROADCAST, shelfItem.id, [
+      'svc-zalo-work',
+      'svc-missing',
+    ]);
+    expect(broadcastRes).toEqual({
+      ok: true,
+      deliveredServiceIds: ['svc-zalo-work'],
+      failedServiceIds: ['svc-missing'],
+    });
+
+    expect(await invoke(IPC_CHANNELS.SEARCH_QUERY, 'bao cao', 10)).toHaveLength(1);
+    expect(mockSearchStore.search).toHaveBeenCalledWith('bao cao', 10);
+
+    await invoke(IPC_CHANNELS.NOTIFICATIONS_CLEAR);
+    expect(mockSearchStore.clearNotifications).toHaveBeenCalledTimes(1);
+
+    const cfg = createDefaultConfig();
+    await invoke(IPC_CHANNELS.CONFIG_SAVE, {
+      ...cfg,
+      settings: { ...cfg.settings, globalCaptureEnabled: true },
+    });
+    expect(mockSearchStore.syncSnippets).toHaveBeenCalledWith(cfg.snippets);
+    expect(mockGlobalCapture.syncWithSettings).toHaveBeenCalled();
+
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_STATUS)).toHaveLength(1);
+    expect(
+      await invoke(IPC_CHANNELS.CONNECTORS_CONNECT_TELEGRAM, { botToken: '123:abc' }),
+    ).toMatchObject({ state: 'connected' });
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_THREADS, 'telegram')).toEqual([]);
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_MESSAGES, 'telegram', '42', 15)).toEqual([]);
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_SEND_MESSAGE, 'telegram', '42', 'Hi')).toEqual({
+      ok: true,
+    });
+    expect(await invoke(IPC_CHANNELS.CONNECTORS_DISCONNECT, 'telegram')).toMatchObject({
+      state: 'disconnected',
+    });
+
+    cleanupWired();
   });
 });

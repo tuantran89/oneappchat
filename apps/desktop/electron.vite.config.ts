@@ -14,7 +14,7 @@ export default defineConfig({
     },
     build: {
       rollupOptions: {
-        external: ['electron'],
+        external: ['electron', 'electron-updater', 'node-sqlite3-wasm'],
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
         },

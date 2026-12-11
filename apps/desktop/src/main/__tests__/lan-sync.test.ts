@@ -4,7 +4,13 @@ import https from 'https';
 import os from 'os';
 import path from 'path';
 import type { TLSSocket } from 'tls';
-import { AppConfig, LanRemoteShelfItem, LanSyncStatus } from '@onechat/shared';
+import {
+  AppConfig,
+  DesktopLoginQrSnapshot,
+  DesktopLoginQrSnapshotSchema,
+  LanRemoteShelfItem,
+  LanSyncStatus,
+} from '@onechat/shared';
 import { ClipboardBridge } from '../clipboard-bridge';
 import { ConfigStore } from '../config-store';
 import {
@@ -34,6 +40,7 @@ jest.mock('electron', () => ({
 
 interface JsonHttpResponse<T = Record<string, unknown>> {
   statusCode: number;
+  headers: Record<string, string | string[] | undefined>;
   body: T;
   peerFingerprintSha256: string;
 }
@@ -47,12 +54,16 @@ function requestLanHttps<T = Record<string, unknown>>(options: {
   method?: 'GET' | 'POST' | 'OPTIONS';
   path: string;
   token?: string;
+  origin?: string;
   rawBody?: string;
 }): Promise<JsonHttpResponse<T>> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {};
     if (options.token !== undefined) {
       headers.Authorization = `Bearer ${options.token}`;
+    }
+    if (options.origin !== undefined) {
+      headers.Origin = options.origin;
     }
     if (options.rawBody !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -83,6 +94,7 @@ function requestLanHttps<T = Record<string, unknown>>(options: {
           const parsed = text.length > 0 ? (JSON.parse(text) as T) : ({} as T);
           resolve({
             statusCode: res.statusCode ?? 0,
+            headers: res.headers,
             body: parsed,
             peerFingerprintSha256,
           });
@@ -198,10 +210,22 @@ describe('LanSyncServer and pure-TS X.509 ECDSA certificate generator', () => {
     const localItem = clipboardBridge.addFile(samplePath, { sourceName: 'Desktop Test' });
 
     const statusEvents: LanSyncStatus[] = [];
+    const captureLoginQr = jest.fn(async (serviceId: string): Promise<DesktopLoginQrSnapshot> => ({
+      ok: true,
+      serviceId,
+      recipeId: 'telegram',
+      serviceName: 'Telegram',
+      qrImageDataUrl:
+        'data:image/png;base64,' +
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkWPjfDwAEfQHzbpFsPDAAAAAElFTkSuQmCC',
+      pageUrl: 'https://web.telegram.org/a/',
+      capturedAt: new Date().toISOString(),
+    }));
     activeServer = new LanSyncServer({
       userDataDir: tmpDir,
       configStore,
       clipboardBridge,
+      captureLoginQr,
       bindHost: '127.0.0.1',
       hostsOverride: ['127.0.0.1'],
       onStatusChanged: (st) => statusEvents.push(st),
@@ -384,6 +408,41 @@ describe('LanSyncServer and pure-TS X.509 ECDSA certificate generator', () => {
     });
     expect(badBase64Res.statusCode).toBe(400);
 
+    // GET /api/lan/login-qr/:serviceId (401 unauthorized + 200 valid snapshot + 400/404 guards)
+    const unauthQrRes = await requestLanHttps({
+      port,
+      path: '/api/lan/login-qr/svc-telegram-work',
+    });
+    expect(unauthQrRes.statusCode).toBe(401);
+
+    const qrRes = await requestLanHttps<DesktopLoginQrSnapshot>({
+      port,
+      path: `/api/lan/login-qr/${encodeURIComponent('svc-telegram-work')}`,
+      token,
+    });
+    expect(qrRes.statusCode).toBe(200);
+    expect(captureLoginQr).toHaveBeenCalledWith('svc-telegram-work');
+    expect(DesktopLoginQrSnapshotSchema.parse(qrRes.body)).toMatchObject({
+      ok: true,
+      serviceId: 'svc-telegram-work',
+      recipeId: 'telegram',
+      serviceName: 'Telegram',
+    });
+
+    const emptyQrIdRes = await requestLanHttps({
+      port,
+      path: '/api/lan/login-qr/',
+      token,
+    });
+    expect(emptyQrIdRes.statusCode).toBe(404);
+
+    const malformedQrIdRes = await requestLanHttps({
+      port,
+      path: '/api/lan/login-qr/%E0%A4%A',
+      token,
+    });
+    expect(malformedQrIdRes.statusCode).toBe(400);
+
     // Unknown route returns 404
     const unknownRouteRes = await requestLanHttps({
       port,
@@ -433,5 +492,74 @@ describe('LanSyncServer and pure-TS X.509 ECDSA certificate generator', () => {
     // Calling start() when expired restarts and rotates token
     const rotated = await activeServer.start();
     expect(rotated.pairingPayload!.token).not.toBe(expiredStart.pairingPayload!.token);
+  });
+
+  it('returns 501 for /api/lan/login-qr/:serviceId when captureLoginQr callback is omitted', async () => {
+    const configStore = new ConfigStore(tmpDir);
+    const clipboardBridge = new ClipboardBridge(tmpDir);
+
+    activeServer = new LanSyncServer({
+      userDataDir: tmpDir,
+      configStore,
+      clipboardBridge,
+      bindHost: '127.0.0.1',
+      hostsOverride: ['127.0.0.1'],
+    });
+
+    const started = await activeServer.start();
+    const res = await requestLanHttps({
+      port: started.port!,
+      path: '/api/lan/login-qr/svc-zalo-work',
+      token: started.pairingPayload!.token,
+    });
+    expect(res.statusCode).toBe(501);
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('rejects cross-origin browser requests with 403 and omits wildcard CORS headers', async () => {
+    const configStore = new ConfigStore(tmpDir);
+    const clipboardBridge = new ClipboardBridge(tmpDir);
+
+    activeServer = new LanSyncServer({
+      userDataDir: tmpDir,
+      configStore,
+      clipboardBridge,
+      bindHost: '127.0.0.1',
+      hostsOverride: ['127.0.0.1'],
+    });
+
+    const started = await activeServer.start();
+    const port = started.port!;
+    const { token } = started.pairingPayload!;
+
+    const crossOriginGet = await requestLanHttps({
+      port,
+      path: '/api/lan/ping',
+      token,
+      origin: 'https://evil.example.com',
+    });
+    expect(crossOriginGet.statusCode).toBe(403);
+    expect(crossOriginGet.body).toEqual({
+      ok: false,
+      error: 'Cross-origin browser requests are not allowed',
+    });
+    expect(crossOriginGet.headers['access-control-allow-origin']).toBeUndefined();
+
+    const crossOriginOptions = await requestLanHttps({
+      port,
+      method: 'OPTIONS',
+      path: '/api/lan/ping',
+      origin: 'https://evil.example.com',
+    });
+    expect(crossOriginOptions.statusCode).toBe(403);
+    expect(crossOriginOptions.headers['access-control-allow-origin']).toBeUndefined();
+
+    const plainOptions = await requestLanHttps({
+      port,
+      method: 'OPTIONS',
+      path: '/api/lan/ping',
+    });
+    expect(plainOptions.statusCode).toBe(204);
+    expect(plainOptions.headers['access-control-allow-origin']).toBeUndefined();
   });
 });

@@ -13,6 +13,12 @@ const DESKTOP_ROOT = path.resolve(__dirname, '..');
 const MAIN_ENTRY = path.join(DESKTOP_ROOT, 'out', 'main', 'index.js');
 const DEFAULT_SCREENSHOT_PATH = path.join(os.tmpdir(), 'onechat-e2e-verified.png');
 const SCREENSHOT_PATH = process.env.ONECHAT_E2E_SCREENSHOT_PATH || DEFAULT_SCREENSHOT_PATH;
+const CMD_SCREENSHOT_PATH =
+  process.env.ONECHAT_E2E_CMD_SCREENSHOT_PATH ||
+  path.join(os.tmpdir(), 'desktop-v2-command-center.png');
+const INBOX_SCREENSHOT_PATH =
+  process.env.ONECHAT_E2E_INBOX_SCREENSHOT_PATH ||
+  path.join(os.tmpdir(), 'desktop-v2-hybrid-inbox.png');
 
 /** Valid 1x1 blue PNG pixel used to verify photo staging & thumbnail rendering on the shelf. */
 const SAMPLE_PNG_BASE64 =
@@ -221,5 +227,73 @@ test.describe('OneChatApp Electron E2E', () => {
 
     await page.getByTestId('btn-close-settings').click();
     await expect(page.getByTestId('modal-settings')).toBeHidden();
+
+    // Open Link Phone modal from ContextToolbar and confirm opt-in LAN gate + QR spotlight render.
+    await page.getByTestId('btn-toolbar-link-phone').click();
+    await expect(page.getByTestId('modal-phone-link')).toBeVisible();
+    await expect(page.getByTestId('phone-link-lan-disabled-notice')).toBeVisible();
+    await expect(page.getByTestId('btn-refresh-login-qr')).toBeVisible();
+    await page.getByTestId('btn-close-phone-link').click();
+    await expect(page.getByTestId('modal-phone-link')).toBeHidden();
+  });
+
+  test('e) verifies 3-pane tiling, upgraded Ctrl+K FTS5 Command Center, and Unified Native Inbox', async () => {
+    // Resize window to crisp 1360x860 full-window dimensions in dark theme for verification shots.
+    await electronApp.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      if (win) {
+        win.setContentSize(1360, 860);
+        win.center();
+      }
+    });
+
+    // Switch to 3-pane tile layout via ContextToolbar layout selector.
+    await page.getByTestId('select-tile-layout').selectOption('3-col');
+    await expect(page.getByTestId('select-tile-layout')).toHaveValue('3-col');
+    await expect(page.getByTestId('split-pane')).toBeVisible();
+    await expect(page.getByTestId('tertiary-pane')).toBeVisible();
+
+    // Open Ctrl+K Command Center, verify Search & category filter pills, and query FTS5 index.
+    await page.keyboard.press('Control+k');
+    await expect(page.getByTestId('modal-quick-switcher')).toBeVisible();
+    await expect(page.getByTestId('cmd-filter-all')).toBeVisible();
+    await expect(page.getByTestId('cmd-filter-search')).toBeVisible();
+    await expect(page.getByTestId('cmd-filter-service')).toBeVisible();
+    await expect(page.getByTestId('cmd-filter-snippet')).toBeVisible();
+    await expect(page.getByTestId('cmd-filter-file')).toBeVisible();
+    await expect(page.getByTestId('cmd-filter-command')).toBeVisible();
+
+    // Verify SQLite FTS5 Search pill returns live indexed results from onechat-local.sqlite.
+    await page.getByTestId('cmd-filter-search').click();
+    await page.getByTestId('input-quick-switcher').fill('E2E');
+    await expect(page.getByTestId('modal-quick-switcher')).toContainText('E2E Greeting');
+
+    // Switch back to All filter with empty query so the Command Center screenshot shows rich items.
+    await page.getByTestId('cmd-filter-all').click();
+    await page.getByTestId('input-quick-switcher').fill('');
+    await expect(page.getByTestId('modal-quick-switcher')).toContainText('Telegram');
+
+    // Capture full-window screenshot #1: Upgraded Ctrl+K Command Center over 3-pane layout.
+    fs.mkdirSync(path.dirname(CMD_SCREENSHOT_PATH), { recursive: true });
+    await page.screenshot({ path: CMD_SCREENSHOT_PATH, fullPage: false });
+    expect(fs.existsSync(CMD_SCREENSHOT_PATH)).toBe(true);
+    expect(fs.statSync(CMD_SCREENSHOT_PATH).size).toBeGreaterThan(5_000);
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('modal-quick-switcher')).toBeHidden();
+
+    // Open Unified Native Inbox (Telegram Hybrid) drawer and verify controls.
+    await page.getByTestId('btn-drawer-native-inbox').click();
+    await expect(page.getByTestId('drawer-native-inbox')).toBeVisible();
+    await expect(page.getByTestId('telegram-connector-form')).toBeVisible();
+    await expect(page.getByTestId('input-telegram-token')).toBeVisible();
+    await expect(page.getByTestId('btn-connect-telegram')).toBeVisible();
+    await expect(page.getByTestId('btn-native-open-webview')).toBeVisible();
+
+    // Capture full-window screenshot #2: 3-pane tiling + Unified Native Inbox drawer.
+    fs.mkdirSync(path.dirname(INBOX_SCREENSHOT_PATH), { recursive: true });
+    await page.screenshot({ path: INBOX_SCREENSHOT_PATH, fullPage: false });
+    expect(fs.existsSync(INBOX_SCREENSHOT_PATH)).toBe(true);
+    expect(fs.statSync(INBOX_SCREENSHOT_PATH).size).toBeGreaterThan(5_000);
   });
 });

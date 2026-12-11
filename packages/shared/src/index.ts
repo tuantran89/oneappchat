@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IPC_CHANNELS } from './channels';
 import {
+  RECIPE_BADGE_TARGETS,
   detectBadgeCount,
   detectCustomBadge,
   detectDiscordBadge,
@@ -13,9 +14,11 @@ import {
   parsePositiveInt,
   parseTitleBadgeCount,
 } from './detectors';
+import type { RecipeBadgeTarget } from './detectors';
 
 export {
   IPC_CHANNELS,
+  RECIPE_BADGE_TARGETS,
   detectBadgeCount,
   detectCustomBadge,
   detectDiscordBadge,
@@ -28,6 +31,7 @@ export {
   parsePositiveInt,
   parseTitleBadgeCount,
 };
+export type { RecipeBadgeTarget };
 
 /**
  * Supported built-in messaging recipe identifiers plus generic custom web apps.
@@ -61,6 +65,81 @@ export interface ServiceRecipe {
 }
 
 /**
+ * Session partition isolation mode for a service instance.
+ */
+export type ServiceProfileMode = 'private' | 'workspace-shared' | 'custom-profile';
+
+/**
+ * Supported network proxy protocols for per-service or per-profile routing.
+ */
+export type ProxyProtocol = 'http' | 'https' | 'socks4' | 'socks5';
+
+/**
+ * Network proxy configuration applied to an Electron session partition.
+ */
+export interface ProxyConfig {
+  mode: 'direct' | 'custom';
+  protocol: ProxyProtocol;
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  bypassList?: string;
+}
+
+/**
+ * Result returned after testing connectivity through a candidate proxy configuration.
+ */
+export interface ProxyTestResult {
+  ok: boolean;
+  latencyMs?: number;
+  statusCode?: number;
+  error?: string;
+}
+
+/**
+ * Reusable named session profile enabling shared cookies/storage and proxy settings.
+ */
+export interface SessionProfile {
+  id: string;
+  name: string;
+  color?: string;
+  proxy?: ProxyConfig;
+}
+
+/**
+ * Recurring weekly work-hours schedule controlling quiet hours for a workspace.
+ */
+export interface WorkspaceSchedule {
+  enabled: boolean;
+  days: number[];
+  startTime: string;
+  endTime: string;
+  suppressNotifications: boolean;
+  hideBadges: boolean;
+}
+
+/**
+ * Manual focus mode override for a workspace's quiet-hours evaluation.
+ */
+export type WorkspaceFocusOverride = 'auto' | 'force-active' | 'force-quiet';
+
+/**
+ * Supported 1-to-3 pane tiling presets for a workspace viewport.
+ */
+export type TileLayoutPreset =
+  'single' | '2-col' | '2-row' | '3-col' | 'main-left-2' | 'main-right-2';
+
+/**
+ * Payload emitted when an external link is internally routed to an already-configured service.
+ */
+export interface InternalUrlRoutedPayload {
+  targetServiceId: string;
+  targetWorkspaceId: string;
+  url: string;
+}
+
+/**
  * User-configured instance of a messaging service inside a workspace.
  */
 export interface ServiceInstance {
@@ -75,12 +154,16 @@ export interface ServiceInstance {
   zoomFactor: number;
   hibernationMinutes: number;
   mobileDisplayMode?: MobileDisplayMode;
+  profileMode?: ServiceProfileMode;
+  profileId?: string | null;
+  proxy?: ProxyConfig;
+  disableInternalRouting?: boolean;
   order: number;
   createdAt: string;
 }
 
 /**
- * Logical grouping of messaging services with independent split-view state.
+ * Logical grouping of messaging services with independent split-view and tiling state.
  */
 export interface Workspace {
   id: string;
@@ -91,6 +174,11 @@ export interface Workspace {
   activeServiceId: string | null;
   splitServiceId: string | null;
   splitRatio: number;
+  tileLayout?: TileLayoutPreset;
+  tertiaryServiceId?: string | null;
+  secondarySplitRatio?: number;
+  workSchedule?: WorkspaceSchedule;
+  focusOverride?: WorkspaceFocusOverride;
 }
 
 /**
@@ -156,6 +244,17 @@ export interface DownloadRecord {
 }
 
 /**
+ * Global smart hibernation policy controlling background RAM reclamation and exemptions.
+ */
+export interface SmartHibernationSettings {
+  enabled: boolean;
+  defaultIdleMinutes: number;
+  exemptRecipeIds: RecipeId[];
+  exemptServiceIds: string[];
+  protectUnreadDirect: boolean;
+}
+
+/**
  * Global application settings persisted inside AppConfig.
  */
 export interface AppSettings {
@@ -170,6 +269,12 @@ export interface AppSettings {
   lockHash?: string;
   lockSalt?: string;
   autoLockMinutes: number;
+  lanSyncEnabled?: boolean;
+  smartHibernation?: SmartHibernationSettings;
+  autoCheckUpdates?: boolean;
+  internalUrlRoutingEnabled?: boolean;
+  globalCaptureEnabled?: boolean;
+  globalCaptureHotkey?: string;
 }
 
 /**
@@ -180,6 +285,7 @@ export interface AppConfig {
   activeWorkspaceId: string;
   workspaces: Workspace[];
   services: ServiceInstance[];
+  profiles?: SessionProfile[];
   snippets: Snippet[];
   settings: AppSettings;
 }
@@ -246,6 +352,63 @@ export type HibernationMap = Record<string, boolean>;
  * Map of service IDs to current media state.
  */
 export type MediaStateMap = Record<string, ServiceMediaState>;
+
+/**
+ * Live and cached OS process resource utilization metrics for a service instance.
+ */
+export interface ServiceProcessMetric {
+  serviceId: string;
+  pid: number | null;
+  memoryMb: number;
+  lastKnownMemoryMb: number;
+  cpuPercent: number;
+  sharedProcessCount: number;
+}
+
+/**
+ * Map of service IDs to their sampled process metrics.
+ */
+export type ServiceMetricsMap = Record<string, ServiceProcessMetric>;
+
+/**
+ * Sensitive Chromium permissions that require explicit per-origin user consent.
+ */
+export type SensitivePermissionType = 'media' | 'clipboard-read' | 'display-capture';
+
+/**
+ * Persisted user decision for a sensitive permission on a specific origin.
+ */
+export type OriginPermissionDecision = 'allow' | 'deny';
+
+/**
+ * Persisted record binding an origin and sensitive permission to an allow/deny decision.
+ */
+export interface OriginPermissionRecord {
+  origin: string;
+  permission: SensitivePermissionType;
+  decision: OriginPermissionDecision;
+  updatedAt: string;
+}
+
+/**
+ * Lifecycle state snapshot reported by the desktop auto-updater.
+ */
+export interface UpdaterStatus {
+  state:
+    | 'idle'
+    | 'checking'
+    | 'available'
+    | 'not-available'
+    | 'downloading'
+    | 'downloaded'
+    | 'unsupported'
+    | 'error';
+  currentVersion: string;
+  availableVersion: string | null;
+  progressPercent: number | null;
+  message: string | null;
+  checkedAt: string | null;
+}
 
 /**
  * Options passed to Electron's in-page search API.
@@ -360,6 +523,132 @@ export interface LanUploadPayload {
 }
 
 /**
+ * Metadata describing a native messaging app detected on the Android phone.
+ */
+export interface InstalledNativeAppInfo {
+  recipeId: RecipeId;
+  packageName: string;
+  appName: string;
+  installed: boolean;
+  supportsInstantQrDeepLink: boolean;
+  supportsGalleryQrScan: boolean;
+  supportsPhoneCodeLink: boolean;
+}
+
+/**
+ * Live login QR / pairing-code snapshot captured from a Desktop or Mobile service view.
+ */
+export interface DesktopLoginQrSnapshot {
+  ok: boolean;
+  serviceId: string;
+  recipeId: RecipeId;
+  serviceName: string;
+  qrImageDataUrl?: string;
+  pairingCode?: string;
+  pageUrl?: string;
+  capturedAt: string;
+  error?: string;
+}
+
+/**
+ * Result returned after executing a Same-Phone or Desktop-to-Phone native app linking action.
+ */
+export interface PhoneLinkActionOutcome {
+  ok: boolean;
+  actionTaken:
+    'deep-link' | 'gallery-saved' | 'code-copied' | 'opened-app' | 'captured-only' | 'failed';
+  qrText?: string;
+  qrImageDataUrl?: string;
+  pairingCode?: string;
+  message: string;
+}
+
+/**
+ * Entity categories indexed by the local SQLite FTS5 full-text search engine.
+ */
+export type LocalSearchEntityType = 'notification' | 'snippet' | 'shelf' | 'message';
+
+/**
+ * Ranked full-text search result returned from the local SQLite FTS5 index.
+ */
+export interface LocalSearchHit {
+  entityType: LocalSearchEntityType;
+  entityId: string;
+  serviceId: string | null;
+  title: string;
+  preview: string;
+  sourceLabel: string;
+  timestamp: string;
+  score: number;
+}
+
+/**
+ * Result returned after broadcasting a Shared Shelf item across multiple services.
+ */
+export interface BroadcastShelfResult {
+  ok: boolean;
+  deliveredServiceIds: string[];
+  failedServiceIds: string[];
+  error?: string;
+}
+
+/**
+ * Supported native protocol connector identifiers (closed platforms stay on WebView).
+ */
+export type NativeConnectorId = 'telegram';
+
+/**
+ * Connection lifecycle snapshot for a native protocol connector.
+ */
+export interface NativeConnectorStatus {
+  connectorId: NativeConnectorId;
+  state: 'disconnected' | 'connecting' | 'connected' | 'error';
+  accountLabel: string | null;
+  username: string | null;
+  linkedServiceId: string | null;
+  lastSyncAt: string | null;
+  error: string | null;
+}
+
+/**
+ * Configuration input for connecting the native Telegram connector (Bot API or MTProto hook).
+ */
+export interface TelegramConnectorConfigInput {
+  botToken?: string;
+  apiBaseUrl?: string;
+  linkedServiceId?: string | null;
+  apiId?: number;
+  apiHash?: string;
+  sessionString?: string;
+}
+
+/**
+ * Aggregated conversation thread summary persisted from a native connector.
+ */
+export interface NativeChatThread {
+  chatId: string;
+  connectorId: NativeConnectorId;
+  title: string;
+  unreadCount: number;
+  lastMessagePreview: string;
+  lastTimestamp: string;
+}
+
+/**
+ * Individual normalized message persisted and emitted by a native connector.
+ */
+export interface NativeChatMessage {
+  id: string;
+  connectorId: NativeConnectorId;
+  chatId: string;
+  chatTitle: string;
+  senderName: string;
+  text: string;
+  timestamp: string;
+  outgoing: boolean;
+}
+
+/**
  * Cleanup callback returned by event subscription APIs.
  */
 export type Unsubscribe = () => void;
@@ -375,11 +664,16 @@ export interface OneChatApi {
     importBackup: () => Promise<ImportBackupResult>;
   };
   views: {
-    setBounds: (primary: ViewportBounds | null, secondary?: ViewportBounds | null) => Promise<void>;
+    setBounds: (
+      primary: ViewportBounds | null,
+      secondary?: ViewportBounds | null,
+      tertiary?: ViewportBounds | null,
+    ) => Promise<void>;
     setOverlayActive: (active: boolean) => Promise<void>;
     activate: (
       primaryServiceId: string | null,
       secondaryServiceId?: string | null,
+      tertiaryServiceId?: string | null,
     ) => Promise<void>;
     reload: (serviceId: string, hard?: boolean) => Promise<void>;
     resetSession: (serviceId: string) => Promise<void>;
@@ -405,6 +699,27 @@ export interface OneChatApi {
     removeItem: (itemId: string) => Promise<SharedShelfItem[]>;
     clear: () => Promise<void>;
     startDrag: (itemId: string) => void;
+    captureClipboard?: () => Promise<SharedShelfItem | null>;
+    broadcastToServices?: (itemId: string, serviceIds: string[]) => Promise<BroadcastShelfResult>;
+  };
+  search?: {
+    query: (q: string, limit?: number) => Promise<LocalSearchHit[]>;
+  };
+  connectors?: {
+    getStatuses: () => Promise<NativeConnectorStatus[]>;
+    connectTelegram: (input: TelegramConnectorConfigInput) => Promise<NativeConnectorStatus>;
+    disconnect: (connectorId: NativeConnectorId) => Promise<NativeConnectorStatus>;
+    listThreads: (connectorId?: NativeConnectorId) => Promise<NativeChatThread[]>;
+    listMessages: (
+      connectorId: NativeConnectorId,
+      chatId: string,
+      limit?: number,
+    ) => Promise<NativeChatMessage[]>;
+    sendMessage: (
+      connectorId: NativeConnectorId,
+      chatId: string,
+      text: string,
+    ) => Promise<ActionResult>;
   };
   notifications: {
     list: () => Promise<NotificationRecord[]>;
@@ -427,6 +742,27 @@ export interface OneChatApi {
     start: () => Promise<LanSyncStatus>;
     stop: () => Promise<LanSyncStatus>;
     getStatus: () => Promise<LanSyncStatus>;
+    captureLoginQr?: (serviceId: string) => Promise<DesktopLoginQrSnapshot>;
+  };
+  metrics?: {
+    get: () => Promise<ServiceMetricsMap>;
+  };
+  permissions?: {
+    list: () => Promise<OriginPermissionRecord[]>;
+    revoke: (
+      origin: string,
+      permission: SensitivePermissionType,
+    ) => Promise<OriginPermissionRecord[]>;
+    clear: () => Promise<void>;
+  };
+  updater?: {
+    getStatus: () => Promise<UpdaterStatus>;
+    check: () => Promise<UpdaterStatus>;
+    download: () => Promise<UpdaterStatus>;
+    install: () => Promise<void>;
+  };
+  proxy?: {
+    test: (proxy: ProxyConfig, targetUrl?: string) => Promise<ProxyTestResult>;
   };
   events: {
     onBadgesUpdated: (listener: (badges: BadgeMap) => void) => Unsubscribe;
@@ -437,6 +773,12 @@ export interface OneChatApi {
     onDownloadUpdated: (listener: (downloads: DownloadRecord[]) => void) => Unsubscribe;
     onShortcutCommand: (listener: (command: ShortcutCommand) => void) => Unsubscribe;
     onLanStatusChanged?: (listener: (status: LanSyncStatus) => void) => Unsubscribe;
+    onMetricsUpdated?: (listener: (metrics: ServiceMetricsMap) => void) => Unsubscribe;
+    onUpdaterStatusChanged?: (listener: (status: UpdaterStatus) => void) => Unsubscribe;
+    onInternalUrlRouted?: (listener: (payload: InternalUrlRoutedPayload) => void) => Unsubscribe;
+    onBroadcastMediaPrompt?: (listener: (item: SharedShelfItem) => void) => Unsubscribe;
+    onConnectorStatusChanged?: (listener: (status: NativeConnectorStatus) => void) => Unsubscribe;
+    onConnectorMessageNew?: (listener: (message: NativeChatMessage) => void) => Unsubscribe;
   };
 }
 
@@ -479,7 +821,7 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     accentColor: '#0068FF',
     allowedAuthHosts: ['chat.zalo.me', 'id.zalo.me', 'zalo.me', 'accounts.zalo.me'],
     stripElectronFromUA: true,
-    defaultHibernationMinutes: 0,
+    defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
   },
   telegram: {
@@ -519,7 +861,7 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     accentColor: '#25D366',
     allowedAuthHosts: ['web.whatsapp.com', 'whatsapp.com'],
     stripElectronFromUA: true,
-    defaultHibernationMinutes: 0,
+    defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
   },
   discord: {
@@ -597,6 +939,92 @@ export const SERVICE_CATALOG: readonly ServiceRecipe[] = [
   BUILT_IN_RECIPES.slack,
   BUILT_IN_RECIPES.custom,
 ];
+
+/**
+ * Official Android package IDs queried via Play-Store-compliant `<queries>` declarations
+ * for same-phone native account discovery and linking.
+ */
+export const NATIVE_ANDROID_PACKAGES: Record<Exclude<RecipeId, 'custom'>, readonly string[]> = {
+  zalo: ['com.zing.zalo'],
+  telegram: [
+    'org.telegram.messenger',
+    'org.telegram.messenger.web',
+    'org.thunderdog.challegram',
+    'org.telegram.plus',
+    'tw.nekomimi.nekogram',
+  ],
+  messenger: ['com.facebook.orca', 'com.facebook.katana'],
+  whatsapp: ['com.whatsapp', 'com.whatsapp.w4b'],
+  teams: ['com.microsoft.teams', 'com.azure.authenticator'],
+  discord: ['com.discord'],
+  slack: ['com.Slack'],
+};
+
+/**
+ * Validate whether a decoded QR string or redirect URI is an allowlisted native authentication
+ * deep link safe to dispatch to an installed Android messenger or authenticator app.
+ *
+ * @param rawUri - Candidate deep-link or HTTPS remote-auth URL string.
+ * @returns `true` if the URI matches an allowlisted native auth scheme or remote-auth endpoint.
+ */
+export function isAllowedNativeAuthDeepLink(rawUri: string): boolean {
+  if (typeof rawUri !== 'string') {
+    return false;
+  }
+  const trimmed = rawUri.trim();
+  if (trimmed.length === 0 || trimmed.length > 4096) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+
+    if (protocol === 'tg:') {
+      return host === 'login' || path.startsWith('/login') || trimmed.startsWith('tg://login');
+    }
+    if (
+      protocol === 'zalo:' ||
+      protocol === 'msauth:' ||
+      protocol === 'msteams:' ||
+      protocol === 'whatsapp:' ||
+      protocol === 'fb-messenger:' ||
+      protocol === 'slack:'
+    ) {
+      return true;
+    }
+    if (protocol === 'http:') {
+      if ((host === 'zaloapp.com' || host.endsWith('.zaloapp.com')) && path.startsWith('/qr')) {
+        return true;
+      }
+      return false;
+    }
+    if (protocol === 'https:') {
+      if ((host === 'discord.com' || host === 'discordapp.com') && path.startsWith('/ra/')) {
+        return true;
+      }
+      if (
+        (host === 'zaloapp.com' || host.endsWith('.zaloapp.com')) &&
+        (path.startsWith('/qr') || path.includes('qr'))
+      ) {
+        return true;
+      }
+      if (host === 'zalo.me' && (path.startsWith('/qr/') || path.startsWith('/s/'))) {
+        return true;
+      }
+      if (host === 'id.zalo.me' && (path.includes('qr') || path.includes('loginqr'))) {
+        return true;
+      }
+      if (host === 'wa.me' && path.startsWith('/settings/linked_devices')) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Resolve a recipe by ID, safely falling back to the `custom` recipe for unknown IDs.
@@ -686,6 +1114,127 @@ export function resolveMobileDisplayMode(
 }
 
 /**
+ * Sanitizes an identifier for safe inclusion in an Electron session partition name.
+ *
+ * @param rawId - Raw workspace or session profile identifier.
+ * @returns Partition-safe identifier string.
+ */
+function safePartitionId(rawId: string): string {
+  const cleaned = rawId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+  return cleaned.length > 0 ? cleaned : 'default';
+}
+
+/**
+ * Resolves the Electron session partition string for a service instance based on its
+ * `profileMode` and optional `profileId`, staying 100% backward-compatible with
+ * `persist:service_<id>` for private/default services.
+ *
+ * @param service - Service descriptor containing id, workspaceId, and optional profile fields.
+ * @returns Persistent Electron partition string.
+ */
+export function resolveServicePartition(
+  service: Pick<ServiceInstance, 'id' | 'workspaceId' | 'profileMode' | 'profileId'>,
+): string {
+  if (service.profileMode === 'workspace-shared') {
+    return `persist:profile_ws_${safePartitionId(service.workspaceId)}`;
+  }
+  if (
+    service.profileMode === 'custom-profile' &&
+    typeof service.profileId === 'string' &&
+    service.profileId.trim().length > 0
+  ) {
+    return `persist:profile_${safePartitionId(service.profileId)}`;
+  }
+  return `persist:service_${service.id}`;
+}
+
+/**
+ * Resolves the effective ProxyConfig for a service instance, delegating to its assigned
+ * `SessionProfile` when using `custom-profile` mode.
+ *
+ * @param service - Service descriptor containing profile and direct proxy settings.
+ * @param profiles - Configured session profiles list from AppConfig.
+ * @returns Effective ProxyConfig or undefined when direct/unconfigured.
+ */
+export function resolveEffectiveProxy(
+  service: Pick<ServiceInstance, 'profileMode' | 'profileId' | 'proxy'>,
+  profiles?: readonly SessionProfile[],
+): ProxyConfig | undefined {
+  if (service.profileMode === 'custom-profile' && service.profileId) {
+    return profiles?.find((profile) => profile.id === service.profileId)?.proxy;
+  }
+  return service.proxy;
+}
+
+const TIME_HH_MM_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/**
+ * Parses a strict `HH:mm` 24-hour time string into minutes since midnight.
+ *
+ * @param value - Candidate time string.
+ * @returns Minutes since midnight (`0..1439`), or `null` if malformed.
+ */
+function parseTimeToMinutes(value: string): number | null {
+  const match = TIME_HH_MM_REGEX.exec(value);
+  if (!match) {
+    return null;
+  }
+  return Number.parseInt(match[1], 10) * 60 + Number.parseInt(match[2], 10);
+}
+
+/**
+ * Evaluates whether a workspace is currently in quiet hours based on its manual focus
+ * override and optional recurring weekly work schedule. Supports both daytime spans
+ * (`08:30`–`18:00`) and overnight spans (`22:00`–`06:00`). Returns `true` when outside
+ * active work hours.
+ *
+ * @param workspace - Workspace with optional `workSchedule` and `focusOverride`.
+ * @param now - Optional current Date override for deterministic evaluation.
+ * @returns `true` if the workspace is in quiet hours; `false` when active.
+ */
+export function isWorkspaceInQuietHours(
+  workspace: Pick<Workspace, 'workSchedule' | 'focusOverride'>,
+  now: Date = new Date(),
+): boolean {
+  if (workspace.focusOverride === 'force-active') {
+    return false;
+  }
+  if (workspace.focusOverride === 'force-quiet') {
+    return true;
+  }
+  const schedule = workspace.workSchedule;
+  if (!schedule?.enabled) {
+    return false;
+  }
+
+  const startMin = parseTimeToMinutes(schedule.startTime);
+  const endMin = parseTimeToMinutes(schedule.endTime);
+  if (startMin === null || endMin === null) {
+    return false;
+  }
+
+  const activeDays = new Set(schedule.days);
+  const day = now.getDay();
+  const curMin = now.getHours() * 60 + now.getMinutes();
+
+  if (startMin === endMin) {
+    return !activeDays.has(day);
+  }
+
+  if (startMin < endMin) {
+    const isActive = activeDays.has(day) && curMin >= startMin && curMin < endMin;
+    return !isActive;
+  }
+
+  // Overnight span (e.g. 22:00 -> 06:00): active on `day` at/after startTime,
+  // or before endTime when the previous day was an active workday.
+  const prevDay = (day + 6) % 7;
+  const isActive =
+    (activeDays.has(day) && curMin >= startMin) || (activeDays.has(prevDay) && curMin < endMin);
+  return !isActive;
+}
+
+/**
  * Zod schema validating RecipeId literals.
  */
 export const RecipeIdSchema = z.enum([
@@ -720,6 +1269,94 @@ export const ViewportBoundsSchema = z.object({
 });
 
 /**
+ * Zod schema validating ServiceProfileMode values.
+ */
+export const ServiceProfileModeSchema = z.enum(['private', 'workspace-shared', 'custom-profile']);
+
+/**
+ * Zod schema validating ProxyProtocol values.
+ */
+export const ProxyProtocolSchema = z.enum(['http', 'https', 'socks4', 'socks5']);
+
+/**
+ * Zod schema validating ProxyConfig definitions.
+ */
+export const ProxyConfigSchema = z
+  .object({
+    mode: z.enum(['direct', 'custom']),
+    protocol: ProxyProtocolSchema,
+    host: z.string().trim().max(255),
+    port: z.number().int().min(0).max(65535),
+    username: z.string().max(256).optional(),
+    password: z.string().max(256).optional(),
+    bypassList: z.string().max(2048).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.mode === 'custom') {
+      if (val.host.length === 0 || /[\s;,\r\n]/.test(val.host)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['host'],
+          message: 'Custom proxy host must be non-empty without whitespace or semicolons',
+        });
+      }
+      if (val.port < 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['port'],
+          message: 'Custom proxy port must be between 1 and 65535',
+        });
+      }
+    }
+    if (val.bypassList && /[\r\n]/.test(val.bypassList)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['bypassList'],
+        message: 'Proxy bypass list must not contain newlines',
+      });
+    }
+  });
+
+/**
+ * Zod schema validating a reusable SessionProfile.
+ */
+export const SessionProfileSchema = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().trim().min(1).max(64),
+  color: z.string().trim().min(1).max(32).optional(),
+  proxy: ProxyConfigSchema.optional(),
+});
+
+/**
+ * Zod schema validating a WorkspaceSchedule.
+ */
+export const WorkspaceScheduleSchema = z.object({
+  enabled: z.boolean(),
+  days: z.array(z.number().int().min(0).max(6)),
+  startTime: z.string().regex(TIME_HH_MM_REGEX, 'startTime must be HH:mm'),
+  endTime: z.string().regex(TIME_HH_MM_REGEX, 'endTime must be HH:mm'),
+  suppressNotifications: z.boolean(),
+  hideBadges: z.boolean(),
+});
+
+/**
+ * Zod schema validating WorkspaceFocusOverride values.
+ */
+export const WorkspaceFocusOverrideSchema = z.enum(['auto', 'force-active', 'force-quiet']);
+
+/**
+ * Zod schema validating TileLayoutPreset values.
+ */
+export const TileLayoutPresetSchema = z.enum([
+  'single',
+  '2-col',
+  '2-row',
+  '3-col',
+  'main-left-2',
+  'main-right-2',
+]);
+
+/**
  * Zod schema validating a configured messaging ServiceInstance.
  */
 export const ServiceInstanceSchema = z.object({
@@ -736,6 +1373,10 @@ export const ServiceInstanceSchema = z.object({
   zoomFactor: z.number().finite().min(0.5).max(2.5),
   hibernationMinutes: z.number().int().min(0).max(1440),
   mobileDisplayMode: MobileDisplayModeSchema.optional(),
+  profileMode: ServiceProfileModeSchema.optional(),
+  profileId: z.string().min(1).max(128).nullable().optional(),
+  proxy: ProxyConfigSchema.optional(),
+  disableInternalRouting: z.boolean().optional(),
   order: z.number().int().min(0),
   createdAt: z.string().min(1),
 });
@@ -752,6 +1393,11 @@ export const WorkspaceSchema = z.object({
   activeServiceId: z.string().min(1).nullable(),
   splitServiceId: z.string().min(1).nullable(),
   splitRatio: z.number().finite().min(0.2).max(0.8),
+  tileLayout: TileLayoutPresetSchema.optional(),
+  tertiaryServiceId: z.string().min(1).nullable().optional(),
+  secondarySplitRatio: z.number().finite().min(0.2).max(0.8).optional(),
+  workSchedule: WorkspaceScheduleSchema.optional(),
+  focusOverride: WorkspaceFocusOverrideSchema.optional(),
 });
 
 /**
@@ -781,6 +1427,53 @@ export const SharedShelfItemSchema = z.object({
 });
 
 /**
+ * Zod schema validating persisted NotificationRecord entries.
+ */
+export const NotificationRecordSchema = z.object({
+  id: z.string().min(1).max(128),
+  serviceId: z.string().min(1).max(128),
+  workspaceId: z.string().min(1).max(128),
+  serviceName: z.string().min(1).max(100),
+  title: z.string().min(1).max(200),
+  body: z.string().max(500),
+  timestamp: z.string().min(1),
+  read: z.boolean(),
+});
+
+/**
+ * Zod schema validating SensitivePermissionType literals.
+ */
+export const SensitivePermissionTypeSchema = z.enum(['media', 'clipboard-read', 'display-capture']);
+
+/**
+ * Zod schema validating OriginPermissionDecision literals.
+ */
+export const OriginPermissionDecisionSchema = z.enum(['allow', 'deny']);
+
+/**
+ * Zod schema validating persisted per-origin sensitive permission records.
+ */
+export const OriginPermissionRecordSchema = z.object({
+  origin: z.string().refine(isSafeHttpUrl, {
+    message: 'Permission origin must be a valid HTTP(S) URL origin',
+  }),
+  permission: SensitivePermissionTypeSchema,
+  decision: OriginPermissionDecisionSchema,
+  updatedAt: z.string().min(1),
+});
+
+/**
+ * Zod schema validating SmartHibernationSettings.
+ */
+export const SmartHibernationSettingsSchema = z.object({
+  enabled: z.boolean(),
+  defaultIdleMinutes: z.number().int().min(1).max(1440),
+  exemptRecipeIds: z.array(RecipeIdSchema),
+  exemptServiceIds: z.array(z.string().min(1).max(128)),
+  protectUnreadDirect: z.boolean(),
+});
+
+/**
  * Zod schema validating AppSettings.
  */
 export const AppSettingsSchema = z.object({
@@ -795,6 +1488,12 @@ export const AppSettingsSchema = z.object({
   lockHash: z.string().min(1).optional(),
   lockSalt: z.string().min(1).optional(),
   autoLockMinutes: z.number().int().min(0).max(1440),
+  lanSyncEnabled: z.boolean().optional(),
+  smartHibernation: SmartHibernationSettingsSchema.optional(),
+  autoCheckUpdates: z.boolean().optional(),
+  internalUrlRoutingEnabled: z.boolean().optional(),
+  globalCaptureEnabled: z.boolean().optional(),
+  globalCaptureHotkey: z.string().trim().min(1).max(64).optional(),
 });
 
 /**
@@ -805,6 +1504,7 @@ export const AppConfigSchema = z.object({
   activeWorkspaceId: z.string().min(1),
   workspaces: z.array(WorkspaceSchema).min(1),
   services: z.array(ServiceInstanceSchema),
+  profiles: z.array(SessionProfileSchema).optional(),
   snippets: z.array(SnippetSchema),
   settings: AppSettingsSchema,
 });
@@ -889,6 +1589,116 @@ export const LanUploadPayloadSchema = z.object({
   mimeType: z.string().trim().min(1).max(128),
   dataBase64: z.string().min(1).max(36_000_000),
   sourceName: z.string().trim().min(1).max(100).optional(),
+});
+
+/**
+ * Zod schema validating live login QR / pairing-code snapshots relayed over LAN Sync.
+ */
+export const DesktopLoginQrSnapshotSchema = z.object({
+  ok: z.boolean(),
+  serviceId: z.string().min(1).max(128),
+  recipeId: RecipeIdSchema,
+  serviceName: z.string().trim().min(1).max(100),
+  qrImageDataUrl: z
+    .string()
+    .max(12_000_000)
+    .refine((val) => val.startsWith('data:image/'), {
+      message: 'qrImageDataUrl must be a data:image/ URI',
+    })
+    .optional(),
+  pairingCode: z.string().trim().min(1).max(32).optional(),
+  pageUrl: z.string().refine(isSafeHttpUrl).optional(),
+  capturedAt: z.string().min(1),
+  error: z.string().max(500).optional(),
+});
+
+/**
+ * Zod schema validating LocalSearchEntityType literals.
+ */
+export const LocalSearchEntityTypeSchema = z.enum(['notification', 'snippet', 'shelf', 'message']);
+
+/**
+ * Zod schema validating LocalSearchHit items returned by SQLite FTS5 queries.
+ */
+export const LocalSearchHitSchema = z.object({
+  entityType: LocalSearchEntityTypeSchema,
+  entityId: z.string().min(1).max(256),
+  serviceId: z.string().min(1).max(128).nullable(),
+  title: z.string().max(300),
+  preview: z.string().max(1000),
+  sourceLabel: z.string().max(128),
+  timestamp: z.string().min(1),
+  score: z.number().finite(),
+});
+
+/**
+ * Zod schema validating BroadcastShelfResult payloads.
+ */
+export const BroadcastShelfResultSchema = z.object({
+  ok: z.boolean(),
+  deliveredServiceIds: z.array(z.string().min(1).max(128)),
+  failedServiceIds: z.array(z.string().min(1).max(128)),
+  error: z.string().max(500).optional(),
+});
+
+/**
+ * Zod schema validating supported NativeConnectorId literals.
+ */
+export const NativeConnectorIdSchema = z.enum(['telegram']);
+
+/**
+ * Zod schema validating NativeConnectorStatus snapshots.
+ */
+export const NativeConnectorStatusSchema = z.object({
+  connectorId: NativeConnectorIdSchema,
+  state: z.enum(['disconnected', 'connecting', 'connected', 'error']),
+  accountLabel: z.string().min(1).max(200).nullable(),
+  username: z.string().min(1).max(100).nullable(),
+  linkedServiceId: z.string().min(1).max(128).nullable(),
+  lastSyncAt: z.string().min(1).nullable(),
+  error: z.string().max(500).nullable(),
+});
+
+/**
+ * Zod schema validating Telegram connector connection input.
+ */
+export const TelegramConnectorConfigInputSchema = z.object({
+  botToken: z.string().trim().min(1).max(256).optional(),
+  apiBaseUrl: z
+    .string()
+    .trim()
+    .refine(isSafeHttpUrl, { message: 'Telegram apiBaseUrl must be a valid HTTP(S) URL' })
+    .optional(),
+  linkedServiceId: z.string().trim().min(1).max(128).nullable().optional(),
+  apiId: z.number().int().positive().optional(),
+  apiHash: z.string().trim().min(1).max(128).optional(),
+  sessionString: z.string().trim().min(1).max(4096).optional(),
+});
+
+/**
+ * Zod schema validating NativeChatThread summaries.
+ */
+export const NativeChatThreadSchema = z.object({
+  chatId: z.string().min(1).max(128),
+  connectorId: NativeConnectorIdSchema,
+  title: z.string().min(1).max(200),
+  unreadCount: z.number().int().min(0),
+  lastMessagePreview: z.string().max(500),
+  lastTimestamp: z.string().min(1),
+});
+
+/**
+ * Zod schema validating normalized NativeChatMessage entries.
+ */
+export const NativeChatMessageSchema = z.object({
+  id: z.string().min(1).max(256),
+  connectorId: NativeConnectorIdSchema,
+  chatId: z.string().min(1).max(128),
+  chatTitle: z.string().min(1).max(200),
+  senderName: z.string().min(1).max(200),
+  text: z.string().max(10_000),
+  timestamp: z.string().min(1),
+  outgoing: z.boolean(),
 });
 
 /**
@@ -1005,6 +1815,18 @@ export function createDefaultConfig(): AppConfig {
       autoSubfolderDownloads: true,
       appLockEnabled: false,
       autoLockMinutes: 15,
+      lanSyncEnabled: false,
+      smartHibernation: {
+        enabled: true,
+        defaultIdleMinutes: 30,
+        exemptRecipeIds: [],
+        exemptServiceIds: [],
+        protectUnreadDirect: false,
+      },
+      autoCheckUpdates: false,
+      internalUrlRoutingEnabled: true,
+      globalCaptureEnabled: false,
+      globalCaptureHotkey: 'CommandOrControl+Shift+A',
     },
   };
 }

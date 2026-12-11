@@ -1,5 +1,6 @@
 package io.onechatapp.mobile.engine
 
+import android.net.Uri
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -285,6 +286,66 @@ class LanSyncClient {
             )
         }
         return Result.success(Unit)
+    }
+
+    fun fetchLoginQr(pairingJson: JSONObject, serviceId: String): JSONObject {
+        val cleanServiceId = serviceId.trim()
+        if (cleanServiceId.isEmpty()) {
+            return buildLoginQrError(cleanServiceId, "serviceId is required.")
+        }
+
+        val pairing = parseAndValidatePairing(pairingJson).getOrElse { err ->
+            return buildLoginQrError(cleanServiceId, err.message ?: "Invalid LAN pairing payload.")
+        }
+
+        val encodedServiceId = Uri.encode(cleanServiceId)
+        val resp = requestWithHostFallback(
+            pairing = pairing,
+            method = "GET",
+            path = "/api/lan/login-qr/$encodedServiceId",
+            requestBody = null,
+        ).getOrElse { err ->
+            return buildLoginQrError(
+                cleanServiceId,
+                err.message ?: "Could not reach Desktop LAN Sync server.",
+            )
+        }
+
+        if (resp.statusCode !in 200..299) {
+            return buildLoginQrError(
+                cleanServiceId,
+                extractErrorMessage(resp, "Desktop failed to capture login QR"),
+            )
+        }
+
+        return try {
+            val parsed = JSONObject(resp.bodyText)
+            if (!parsed.has("ok")) {
+                parsed.put("ok", true)
+            }
+            if (!parsed.has("serviceId") || parsed.optString("serviceId").isBlank()) {
+                parsed.put("serviceId", cleanServiceId)
+            }
+            if (!parsed.has("capturedAt") || parsed.optString("capturedAt").isBlank()) {
+                parsed.put("capturedAt", Instant.now().toString())
+            }
+            parsed
+        } catch (e: Exception) {
+            buildLoginQrError(
+                cleanServiceId,
+                "Invalid login QR JSON returned by Desktop: ${e.message}",
+            )
+        }
+    }
+
+    private fun buildLoginQrError(serviceId: String, errorMessage: String): JSONObject {
+        return JSONObject()
+            .put("ok", false)
+            .put("serviceId", serviceId)
+            .put("recipeId", "custom")
+            .put("serviceName", "")
+            .put("capturedAt", Instant.now().toString())
+            .put("error", errorMessage)
     }
 
     // -------------------------------------------------------------------------

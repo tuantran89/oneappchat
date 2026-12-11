@@ -6,11 +6,14 @@ import {
   Camera,
   CameraOff,
   Laptop,
+  Link2,
+  MonitorSmartphone,
   RefreshCw,
   Unplug,
   Wifi,
   X,
 } from 'lucide-react';
+import { resolveEffectiveRecipe } from '@onechat/shared';
 import { formatBytes } from '../lib/mobileUtils';
 import { useMobileStore } from '../stores/useMobileStore';
 
@@ -22,11 +25,15 @@ import { useMobileStore } from '../stores/useMobileStore';
  */
 export function MobileLanSyncSheet(): React.ReactElement {
   const lanSession = useMobileStore((s) => s.lanSession);
+  const lanRemoteServices = useMobileStore((s) => s.lanRemoteServices);
+  const phoneLinkBusy = useMobileStore((s) => s.phoneLinkBusy);
   const shelfItems = useMobileStore((s) => s.shelfItems);
   const closeSheet = useMobileStore((s) => s.closeSheet);
   const connectLanPairing = useMobileStore((s) => s.connectLanPairing);
   const disconnectLan = useMobileStore((s) => s.disconnectLan);
   const refreshLanRemoteShelf = useMobileStore((s) => s.refreshLanRemoteShelf);
+  const refreshLanRemoteServices = useMobileStore((s) => s.refreshLanRemoteServices);
+  const approveDesktopLoginFromPhone = useMobileStore((s) => s.approveDesktopLoginFromPhone);
   const syncConfigFromPc = useMobileStore((s) => s.syncConfigFromPc);
   const pullShelfItemFromPc = useMobileStore((s) => s.pullShelfItemFromPc);
   const pushShelfItemToPc = useMobileStore((s) => s.pushShelfItemToPc);
@@ -318,6 +325,78 @@ export function MobileLanSyncSheet(): React.ReactElement {
                 <RefreshCw className="h-4 w-4" />
                 <span>Sync Workspaces & Snippets from PC</span>
               </button>
+
+              {/* Approve Desktop Login from This Phone */}
+              <div
+                data-testid="lan-desktop-login-relay"
+                className="space-y-2.5 rounded-2xl border border-indigo-500/30 bg-indigo-500/5 p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                    <MonitorSmartphone className="h-4 w-4 text-indigo-500" />
+                    <span>Approve Desktop Login from This Phone</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={lanSession.busy}
+                    onClick={() => refreshLanRemoteServices()}
+                    data-testid="btn-lan-load-services"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border
+                      border-indigo-500/30 bg-white px-2.5 py-1 text-[11px] font-semibold
+                      text-indigo-700 active:scale-95 disabled:opacity-50 dark:bg-slate-900
+                      dark:text-indigo-300"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>{lanRemoteServices.length > 0 ? 'Refresh' : 'Load PC Services'}</span>
+                  </button>
+                </div>
+
+                {lanRemoteServices.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Tap <strong>Load PC Services</strong> to fetch Desktop chats and approve PC
+                    logins using the apps installed on this phone.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {lanRemoteServices.map((svc) => {
+                      const recipe = resolveEffectiveRecipe(svc);
+                      return (
+                        <div
+                          key={svc.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border
+                            border-slate-200 bg-white px-2.5 py-2 dark:border-slate-800
+                            dark:bg-slate-950/70"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="flex h-6 w-6 shrink-0 items-center justify-center
+                                rounded-lg text-[10px] font-bold text-white"
+                              style={{ backgroundColor: recipe.accentColor }}
+                            >
+                              {recipe.shortCode}
+                            </span>
+                            <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                              {svc.name}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={lanSession.busy || phoneLinkBusy}
+                            onClick={() => approveDesktopLoginFromPhone(svc)}
+                            data-testid={`btn-lan-approve-login-${svc.id}`}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-xl
+                              bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white
+                              active:scale-95 disabled:opacity-50"
+                          >
+                            <Link2 className="h-3 w-3" />
+                            <span>Link via Phone App</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               {/* PC Remote Shared Shelf */}
               <div>

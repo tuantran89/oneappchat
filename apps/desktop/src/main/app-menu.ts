@@ -6,6 +6,7 @@ export interface AppMenuOptions {
   getMainWindow: () => BrowserWindow | null;
   emitCommand: (command: ShortcutCommand) => void;
   onRepairActiveServiceCache: () => Promise<void>;
+  onCheckForUpdates?: () => Promise<void>;
   onQuit: () => void;
 }
 
@@ -211,6 +212,13 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           label: 'Report an Issue...',
           click: () => {
             shell.openExternal(ISSUES_URL).catch(() => {});
+          },
+        },
+        {
+          label: 'Check for Updates...',
+          click: () => {
+            focusMain();
+            options.onCheckForUpdates?.().catch(() => {});
           },
         },
         { type: 'separator' },

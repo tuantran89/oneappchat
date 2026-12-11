@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Globe, Info, Plus, Save, Trash2, X } from 'lucide-react';
+import { Globe, Info, Link2, Plus, Save, Smartphone, Trash2, X } from 'lucide-react';
 import {
   getRecipe,
   isSafeHttpUrl,
@@ -21,13 +21,17 @@ import {
 export function MobileCatalogModal(): React.ReactElement {
   const config = useMobileStore((s) => s.config);
   const editingServiceId = useMobileStore((s) => s.editingServiceId);
+  const installedApps = useMobileStore((s) => s.installedApps);
   const closeSheet = useMobileStore((s) => s.closeSheet);
+  const openSheet = useMobileStore((s) => s.openSheet);
+  const selectService = useMobileStore((s) => s.selectService);
   const addService = useMobileStore((s) => s.addService);
   const updateService = useMobileStore((s) => s.updateService);
   const deleteService = useMobileStore((s) => s.deleteService);
 
   const activeWs = getActiveMobileWorkspace(config);
   const wsServices = activeWs ? getMobileWorkspaceServices(config, activeWs.id) : [];
+  const detectedInstalledApps = installedApps.filter((app) => app.installed);
 
   const existingService = editingServiceId
     ? (config.services.find((svc) => svc.id === editingServiceId) ?? null)
@@ -91,6 +95,23 @@ export function MobileCatalogModal(): React.ReactElement {
     await closeSheet();
   };
 
+  const handleQuickAddAndLink = async (targetRecipeId: RecipeId): Promise<void> => {
+    const existingInWorkspace = wsServices.find((svc) => svc.recipeId === targetRecipeId);
+    if (existingInWorkspace) {
+      await selectService(existingInWorkspace.id);
+    } else {
+      const recipe = getRecipe(targetRecipeId);
+      await addService({
+        recipeId: targetRecipeId,
+        name: computeSuggestedName(targetRecipeId),
+        url: recipe.defaultUrl,
+        mobileDisplayMode: 'auto',
+        hibernationMinutes: recipe.defaultHibernationMinutes,
+      });
+    }
+    await openSheet('phonelink');
+  };
+
   const handleDelete = async (): Promise<void> => {
     if (!existingService) {
       return;
@@ -140,6 +161,45 @@ export function MobileCatalogModal(): React.ReactElement {
           onSubmit={(event) => handleSubmit(event)}
           className="max-h-[74vh] space-y-3.5 overflow-y-auto p-4 text-xs"
         >
+          {!existingService && detectedInstalledApps.length > 0 && (
+            <div
+              data-testid="installed-apps-strip"
+              className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-3"
+            >
+              <div className="mb-2 flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                <Smartphone className="h-3.5 w-3.5" />
+                <span>Installed on This Phone — Tap to Add &amp; Link</span>
+              </div>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {detectedInstalledApps.map((app) => {
+                  const recipe = getRecipe(app.recipeId);
+                  return (
+                    <button
+                      key={app.recipeId}
+                      type="button"
+                      onClick={() => handleQuickAddAndLink(app.recipeId)}
+                      data-testid={`installed-app-pill-${app.recipeId}`}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border
+                        border-emerald-500/35 bg-white px-3 py-1.5 text-[11px] font-semibold
+                        text-slate-800 shadow-xs active:scale-95 dark:bg-slate-900
+                        dark:text-slate-100"
+                    >
+                      <span
+                        className="flex h-5 w-5 items-center justify-center rounded-full text-[9px]
+                          font-bold text-white"
+                        style={{ backgroundColor: recipe.accentColor }}
+                      >
+                        {recipe.shortCode}
+                      </span>
+                      <span>{app.appName}</span>
+                      <Link2 className="h-3 w-3 text-emerald-500" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {!existingService && (
             <div>
               <p className="mb-2 font-medium text-slate-700 dark:text-slate-300">

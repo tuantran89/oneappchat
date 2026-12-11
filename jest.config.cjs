@@ -1,4 +1,6 @@
 /** @type {import('jest').Config} */
+const includeMobile = process.env.ONECHAT_INCLUDE_MOBILE === '1';
+
 const commonTransform = {
   '^.+\\.tsx?$': [
     'ts-jest',
@@ -26,12 +28,13 @@ module.exports = {
   collectCoverageFrom: [
     'packages/shared/src/**/*.ts',
     'apps/desktop/src/**/*.{ts,tsx}',
-    'apps/mobile/src/**/*.{ts,tsx}',
+    ...(includeMobile ? ['apps/mobile/src/**/*.{ts,tsx}'] : []),
+    'scripts/release-utils.ts',
     '!**/__tests__/**',
     '!**/*.d.ts',
     '!apps/desktop/src/main/index.ts',
     '!apps/desktop/src/renderer/main.tsx',
-    '!apps/mobile/src/main.tsx',
+    ...(includeMobile ? ['!apps/mobile/src/main.tsx'] : []),
   ],
   coverageDirectory: '<rootDir>/coverage',
   coverageReporters: ['text', 'lcov', 'json-summary'],
@@ -72,12 +75,26 @@ module.exports = {
       transform: commonTransform,
       moduleNameMapper: commonMapper,
     },
+    ...(includeMobile
+      ? [
+          {
+            displayName: 'mobile-shell',
+            testEnvironment: 'jsdom',
+            testMatch: ['<rootDir>/apps/mobile/src/**/*.test.{ts,tsx}'],
+            transform: commonTransform,
+            moduleNameMapper: commonMapper,
+          },
+        ]
+      : []),
     {
-      displayName: 'mobile-shell',
-      testEnvironment: 'jsdom',
-      testMatch: ['<rootDir>/apps/mobile/src/**/*.test.{ts,tsx}'],
+      displayName: 'scripts',
+      testEnvironment: 'node',
+      testMatch: ['<rootDir>/scripts/**/*.test.ts'],
       transform: commonTransform,
-      moduleNameMapper: commonMapper,
+      moduleNameMapper: {
+        ...commonMapper,
+        '^(\\.{1,2}/.*)\\.ts$': '$1',
+      },
     },
   ],
 };

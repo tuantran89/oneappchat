@@ -17,10 +17,12 @@ import com.getcapacitor.BridgeActivity
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import io.onechatapp.mobile.engine.LanSyncClient
+import io.onechatapp.mobile.engine.NativeAppLinkManager
 import io.onechatapp.mobile.engine.SecurityAndNotificationManager
 import io.onechatapp.mobile.engine.ServiceWebViewPool
 import io.onechatapp.mobile.engine.ShelfAndChooserManager
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 /**
@@ -38,6 +40,9 @@ class MainActivity : BridgeActivity() {
     lateinit var shelfManager: ShelfAndChooserManager
         private set
 
+    lateinit var appLinkManager: NativeAppLinkManager
+        private set
+
     lateinit var webViewPool: ServiceWebViewPool
         private set
 
@@ -47,6 +52,11 @@ class MainActivity : BridgeActivity() {
     private var pluginInstance: OneChatEnginePlugin? = null
 
     private var lastReportedImeHeightPx: Int = -1
+
+    @Volatile
+    private var isAppInForeground: Boolean = true
+
+    private val previousAuthStates = ConcurrentHashMap<String, Boolean>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(OneChatEnginePlugin::class.java)
@@ -64,9 +74,12 @@ class MainActivity : BridgeActivity() {
         }
         shelfManager.registerActivityLaunchers(this)
 
+        appLinkManager = NativeAppLinkManager(this)
+
         webViewPool = ServiceWebViewPool(
             activity = this,
             shelfManager = shelfManager,
+            appLinkManager = appLinkManager,
             onBadgeReported = { serviceId, direct, indirect ->
                 val updatedMap = securityManager.updateBadge(serviceId, direct, indirect)
                 if (updatedMap != null) {
@@ -93,6 +106,22 @@ class MainActivity : BridgeActivity() {
                 }
                 emitToPlugin("hibernationChanged", payload)
             },
+            onAuthStateChanged = { serviceId, authenticated ->
+                val prevAuth = previousAuthStates.put(serviceId, authenticated)
+                val payload = JSObject().apply {
+                    put("serviceId", serviceId)
+                    put("authenticated", authenticated)
+                }
+                emitToPlugin("serviceAuthChanged", payload)
+                if (
+                    authenticated &&
+                    prevAuth != true &&
+                    (!isAppInForeground || appLinkManager.isRecentlyLinking())
+                ) {
+                    val serviceName = securityManager.getServiceName(serviceId)
+                    appLinkManager.postAccountLinkedReturnNotification(serviceName, serviceId)
+                }
+            },
         )
 
         val initialConfig = securityManager.getConfig()
@@ -117,6 +146,10 @@ class MainActivity : BridgeActivity() {
 
     override fun onResume() {
         super.onResume()
+        isAppInForeground = true
+        if (::appLinkManager.isInitialized) {
+            appLinkManager.cancelAccountLinkedReturnNotification()
+        }
         if (::securityManager.isInitialized && ::webViewPool.isInitialized) {
             val nowLocked = securityManager.onAppForegrounded()
             webViewPool.setLockHidden(nowLocked)
@@ -124,6 +157,7 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onStop() {
+        isAppInForeground = false
         if (::securityManager.isInitialized) {
             securityManager.onAppBackgrounded()
         }

@@ -1,22 +1,44 @@
 import {
   createDefaultConfig,
+  resolveEffectiveRecipe,
   type ActionResult,
   type AppConfig,
   type BadgeMap,
+  type BroadcastShelfResult,
+  type DesktopLoginQrSnapshot,
   type DownloadRecord,
   type ExportBackupResult,
   type FindInPageResult,
   type HibernationMap,
   type ImportBackupResult,
+  type InternalUrlRoutedPayload,
   type LanSyncStatus,
+  type LocalSearchHit,
   type MediaStateMap,
+  type NativeChatMessage,
+  type NativeChatThread,
+  type NativeConnectorId,
+  type NativeConnectorStatus,
   type NotificationRecord,
   type OneChatApi,
+  type OriginPermissionRecord,
+  type ProxyConfig,
+  type ProxyTestResult,
+  type SensitivePermissionType,
+  type ServiceMetricsMap,
   type SharedShelfItem,
   type ShortcutCommand,
+  type TelegramConnectorConfigInput,
   type Unsubscribe,
+  type UpdaterStatus,
+  type ViewportBounds,
 } from '@onechat/shared';
 import { createId } from './utils';
+
+/** Deterministic 1x1 PNG data URI returned by `createMemoryBridge().lan.captureLoginQr`. */
+const MEMORY_QR_PNG_DATA_URL =
+  'data:image/png;base64,' +
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkWPjfDwAEfQHzbpFsPDAAAAAElFTkSuQmCC';
 
 function cloneConfig(value: AppConfig): AppConfig {
   return JSON.parse(JSON.stringify(value)) as AppConfig;
@@ -44,6 +66,28 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
     pairedClientsCount: 0,
     expiresAt: null,
   };
+  let serviceMetrics: ServiceMetricsMap = {};
+  let originPermissions: OriginPermissionRecord[] = [];
+  let updaterStatus: UpdaterStatus = {
+    state: 'idle',
+    currentVersion: '0.1.0',
+    availableVersion: null,
+    progressPercent: null,
+    message: null,
+    checkedAt: null,
+  };
+  let connectorStatuses: NativeConnectorStatus[] = [
+    {
+      connectorId: 'telegram',
+      state: 'disconnected',
+      accountLabel: null,
+      username: null,
+      linkedServiceId: null,
+      lastSyncAt: null,
+      error: null,
+    },
+  ];
+  let nativeMessages: NativeChatMessage[] = [];
 
   const badgeListeners = new Set<(badges: BadgeMap) => void>();
   const hibernationListeners = new Set<(hibernated: HibernationMap) => void>();
@@ -53,6 +97,65 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
   const downloadListeners = new Set<(records: DownloadRecord[]) => void>();
   const shortcutListeners = new Set<(command: ShortcutCommand) => void>();
   const lanListeners = new Set<(status: LanSyncStatus) => void>();
+  const metricsListeners = new Set<(metrics: ServiceMetricsMap) => void>();
+  const updaterListeners = new Set<(status: UpdaterStatus) => void>();
+  const internalUrlRoutedListeners = new Set<(payload: InternalUrlRoutedPayload) => void>();
+  const broadcastMediaListeners = new Set<(item: SharedShelfItem) => void>();
+  const connectorStatusListeners = new Set<(status: NativeConnectorStatus) => void>();
+  const connectorMessageListeners = new Set<(message: NativeChatMessage) => void>();
+
+  const emitConnectorStatus = (status: NativeConnectorStatus): void => {
+    const snapshot: NativeConnectorStatus = { ...status };
+    connectorStatusListeners.forEach((cb) => cb(snapshot));
+  };
+
+  const emitConnectorMessage = (message: NativeChatMessage): void => {
+    const snapshot: NativeChatMessage = { ...message };
+    connectorMessageListeners.forEach((cb) => cb(snapshot));
+  };
+
+  const buildNativeThreads = (connectorId?: NativeConnectorId): NativeChatThread[] => {
+    const filtered = connectorId
+      ? nativeMessages.filter((msg) => msg.connectorId === connectorId)
+      : nativeMessages;
+    const sorted = [...filtered].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    const map = new Map<string, NativeChatThread>();
+    sorted.forEach((msg) => {
+      const key = `${msg.connectorId}:${msg.chatId}`;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          chatId: msg.chatId,
+          connectorId: msg.connectorId,
+          title: msg.chatTitle,
+          unreadCount: msg.outgoing ? 0 : 1,
+          lastMessagePreview: msg.text.slice(0, 160),
+          lastTimestamp: msg.timestamp,
+        });
+      } else if (!msg.outgoing) {
+        existing.unreadCount += 1;
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => b.lastTimestamp.localeCompare(a.lastTimestamp));
+  };
+
+  const cloneMetrics = (): ServiceMetricsMap => {
+    const snapshot: ServiceMetricsMap = {};
+    Object.entries(serviceMetrics).forEach(([id, entry]) => {
+      snapshot[id] = { ...entry };
+    });
+    return snapshot;
+  };
+
+  const emitMetrics = (): void => {
+    const snapshot = cloneMetrics();
+    metricsListeners.forEach((cb) => cb(snapshot));
+  };
+
+  const emitUpdaterStatus = (): void => {
+    const snapshot: UpdaterStatus = { ...updaterStatus };
+    updaterListeners.forEach((cb) => cb(snapshot));
+  };
 
   const cloneLanStatus = (): LanSyncStatus => ({
     ...lanStatus,
@@ -68,6 +171,19 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
   const emitLanStatus = (): void => {
     const snapshot = cloneLanStatus();
     lanListeners.forEach((cb) => cb(snapshot));
+  };
+
+  const resetLanStatus = (): void => {
+    lanStatus = {
+      running: false,
+      port: null,
+      hosts: [],
+      pairingPayload: null,
+      qrSvg: null,
+      pairedClientsCount: 0,
+      expiresAt: null,
+    };
+    emitLanStatus();
   };
 
   const emitHibernation = (): void => {
@@ -87,6 +203,9 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
       },
       async save(nextConfig: AppConfig): Promise<AppConfig> {
         config = cloneConfig(nextConfig);
+        if (config.settings.lanSyncEnabled !== true && lanStatus.running) {
+          resetLanStatus();
+        }
         return cloneConfig(config);
       },
       async exportBackup(): Promise<ExportBackupResult> {
@@ -114,6 +233,9 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
             lockSalt: config.settings.lockSalt,
           },
         };
+        if (config.settings.lanSyncEnabled !== true && lanStatus.running) {
+          resetLanStatus();
+        }
         return {
           ok: true,
           config: cloneConfig(config),
@@ -121,14 +243,26 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
       },
     },
     views: {
-      async setBounds(): Promise<void> {
-        // No-op in memory adapter
+      async setBounds(
+        primary: ViewportBounds | null,
+        secondary: ViewportBounds | null = null,
+        tertiary: ViewportBounds | null = null,
+      ): Promise<void> {
+        if (primary || secondary || tertiary) {
+          // No-op in memory adapter
+        }
       },
       async setOverlayActive(): Promise<void> {
         // No-op in memory adapter
       },
-      async activate(): Promise<void> {
-        // No-op in memory adapter
+      async activate(
+        primaryServiceId: string | null,
+        secondaryServiceId: string | null = null,
+        tertiaryServiceId: string | null = null,
+      ): Promise<void> {
+        if (primaryServiceId || secondaryServiceId || tertiaryServiceId) {
+          // No-op in memory adapter
+        }
       },
       async reload(): Promise<void> {
         // No-op in memory adapter
@@ -138,10 +272,35 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
       },
       async hibernate(serviceId: string): Promise<void> {
         hibernatedMap = { ...hibernatedMap, [serviceId]: true };
+        const existing = serviceMetrics[serviceId];
+        if (existing) {
+          serviceMetrics = {
+            ...serviceMetrics,
+            [serviceId]: {
+              ...existing,
+              pid: null,
+              lastKnownMemoryMb: Math.max(existing.lastKnownMemoryMb, existing.memoryMb),
+              memoryMb: 0,
+              cpuPercent: 0,
+            },
+          };
+          emitMetrics();
+        }
         emitHibernation();
       },
       async wake(serviceId: string): Promise<void> {
         hibernatedMap = { ...hibernatedMap, [serviceId]: false };
+        const existing = serviceMetrics[serviceId];
+        if (existing && existing.lastKnownMemoryMb > 0) {
+          serviceMetrics = {
+            ...serviceMetrics,
+            [serviceId]: {
+              ...existing,
+              memoryMb: existing.lastKnownMemoryMb,
+            },
+          };
+          emitMetrics();
+        }
         emitHibernation();
       },
       async setZoom(serviceId: string, zoomFactor: number): Promise<void> {
@@ -227,6 +386,238 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
       startDrag(): void {
         // Native OS drag handled by Electron main process
       },
+      async captureClipboard(): Promise<SharedShelfItem | null> {
+        const captured: SharedShelfItem = {
+          id: createId('shelf'),
+          kind: 'photo',
+          fileName: 'clipboard-capture.png',
+          filePath: 'clipboard-capture.png',
+          mimeType: 'image/png',
+          sizeBytes: 2048,
+          sourceServiceId: null,
+          sourceName: 'Clipboard',
+          thumbnailDataUrl: MEMORY_QR_PNG_DATA_URL,
+          createdAt: new Date().toISOString(),
+        };
+        shelfItems = [captured, ...shelfItems];
+        emitShelf();
+        return { ...captured };
+      },
+      async broadcastToServices(
+        itemId: string,
+        serviceIds: string[],
+      ): Promise<BroadcastShelfResult> {
+        const exists = shelfItems.some((item) => item.id === itemId);
+        if (!exists) {
+          return {
+            ok: false,
+            deliveredServiceIds: [],
+            failedServiceIds: [...serviceIds],
+            error: 'Shelf item not found.',
+          };
+        }
+        const knownIds = new Set(config.services.map((svc) => svc.id));
+        const deliveredServiceIds: string[] = [];
+        const failedServiceIds: string[] = [];
+        serviceIds.forEach((id) => {
+          if (knownIds.has(id)) {
+            deliveredServiceIds.push(id);
+          } else {
+            failedServiceIds.push(id);
+          }
+        });
+        return {
+          ok: deliveredServiceIds.length > 0,
+          deliveredServiceIds,
+          failedServiceIds,
+          error:
+            deliveredServiceIds.length === 0 ? 'No valid target services selected.' : undefined,
+        };
+      },
+    },
+    search: {
+      async query(q: string, limit = 20): Promise<LocalSearchHit[]> {
+        const needle = q.trim().toLowerCase();
+        if (!needle) {
+          return [];
+        }
+        const matches = (value: string): boolean => value.toLowerCase().includes(needle);
+        const hits: LocalSearchHit[] = [];
+
+        notifications.forEach((record) => {
+          if (matches(record.title) || matches(record.body) || matches(record.serviceName)) {
+            hits.push({
+              entityType: 'notification',
+              entityId: record.id,
+              serviceId: record.serviceId,
+              title: record.title,
+              preview: record.body,
+              sourceLabel: record.serviceName,
+              timestamp: record.timestamp,
+              score: 1,
+            });
+          }
+        });
+
+        config.snippets.forEach((snip) => {
+          if (matches(snip.title) || matches(snip.content)) {
+            hits.push({
+              entityType: 'snippet',
+              entityId: snip.id,
+              serviceId: null,
+              title: snip.title,
+              preview: snip.content,
+              sourceLabel: 'Snippet',
+              timestamp: new Date(0).toISOString(),
+              score: 0.9,
+            });
+          }
+        });
+
+        shelfItems.forEach((item) => {
+          if (matches(item.fileName) || matches(item.sourceName)) {
+            hits.push({
+              entityType: 'shelf',
+              entityId: item.id,
+              serviceId: item.sourceServiceId,
+              title: item.fileName,
+              preview: `${item.kind} · ${item.sourceName}`,
+              sourceLabel: item.sourceName,
+              timestamp: item.createdAt,
+              score: 0.85,
+            });
+          }
+        });
+
+        const telegramSvcId =
+          config.services.find((svc) => svc.recipeId === 'telegram')?.id ?? null;
+        nativeMessages.forEach((msg) => {
+          if (matches(msg.chatTitle) || matches(msg.senderName) || matches(msg.text)) {
+            hits.push({
+              entityType: 'message',
+              entityId: msg.id,
+              serviceId: telegramSvcId,
+              title: msg.chatTitle,
+              preview: `${msg.senderName}: ${msg.text}`,
+              sourceLabel: `${msg.connectorId} · ${msg.senderName}`,
+              timestamp: msg.timestamp,
+              score: 1.1,
+            });
+          }
+        });
+
+        return hits.slice(0, Math.max(1, limit));
+      },
+    },
+    connectors: {
+      async getStatuses(): Promise<NativeConnectorStatus[]> {
+        return connectorStatuses.map((entry) => ({ ...entry }));
+      },
+      async connectTelegram(input: TelegramConnectorConfigInput): Promise<NativeConnectorStatus> {
+        const token = input.botToken?.trim() ?? '';
+        const session = input.sessionString?.trim() ?? '';
+        const linkedServiceId =
+          input.linkedServiceId ??
+          config.services.find((svc) => svc.recipeId === 'telegram')?.id ??
+          null;
+        if (!token && !session) {
+          const failed: NativeConnectorStatus = {
+            connectorId: 'telegram',
+            state: 'error',
+            accountLabel: null,
+            username: null,
+            linkedServiceId,
+            lastSyncAt: null,
+            error: 'Telegram Bot token is required.',
+          };
+          connectorStatuses = [failed];
+          emitConnectorStatus(failed);
+          return { ...failed };
+        }
+        const connected: NativeConnectorStatus = {
+          connectorId: 'telegram',
+          state: 'connected',
+          accountLabel: 'Telegram Bot (@onechat_bot)',
+          username: 'onechat_bot',
+          linkedServiceId,
+          lastSyncAt: new Date().toISOString(),
+          error: null,
+        };
+        connectorStatuses = [connected];
+        if (nativeMessages.length === 0) {
+          const welcomeMsg: NativeChatMessage = {
+            id: createId('tg-msg'),
+            connectorId: 'telegram',
+            chatId: 'tg-chat-1001',
+            chatTitle: 'Product Team',
+            senderName: 'Alex',
+            text: 'Telegram Hybrid Inbox connected and ready.',
+            timestamp: new Date().toISOString(),
+            outgoing: false,
+          };
+          nativeMessages = [welcomeMsg];
+          emitConnectorMessage(welcomeMsg);
+        }
+        emitConnectorStatus(connected);
+        return { ...connected };
+      },
+      async disconnect(connectorId: NativeConnectorId): Promise<NativeConnectorStatus> {
+        const disconnected: NativeConnectorStatus = {
+          connectorId,
+          state: 'disconnected',
+          accountLabel: null,
+          username: null,
+          linkedServiceId: null,
+          lastSyncAt: null,
+          error: null,
+        };
+        connectorStatuses = connectorStatuses.map((entry) =>
+          entry.connectorId === connectorId ? disconnected : entry,
+        );
+        emitConnectorStatus(disconnected);
+        return { ...disconnected };
+      },
+      async listThreads(connectorId?: NativeConnectorId): Promise<NativeChatThread[]> {
+        return buildNativeThreads(connectorId);
+      },
+      async listMessages(
+        connectorId: NativeConnectorId,
+        chatId: string,
+        limit = 50,
+      ): Promise<NativeChatMessage[]> {
+        return nativeMessages
+          .filter((msg) => msg.connectorId === connectorId && msg.chatId === chatId)
+          .slice(-Math.max(1, limit))
+          .map((msg) => ({ ...msg }));
+      },
+      async sendMessage(
+        connectorId: NativeConnectorId,
+        chatId: string,
+        text: string,
+      ): Promise<ActionResult> {
+        const trimmed = text.trim();
+        const status = connectorStatuses.find((entry) => entry.connectorId === connectorId);
+        if (!status || status.state !== 'connected') {
+          return { ok: false, error: 'Connector is not connected.' };
+        }
+        if (!trimmed) {
+          return { ok: false, error: 'Message text cannot be empty.' };
+        }
+        const existingThread = nativeMessages.find((msg) => msg.chatId === chatId);
+        const outgoing: NativeChatMessage = {
+          id: createId('tg-msg'),
+          connectorId,
+          chatId,
+          chatTitle: existingThread?.chatTitle ?? `Chat ${chatId}`,
+          senderName: status.accountLabel ?? 'You',
+          text: trimmed,
+          timestamp: new Date().toISOString(),
+          outgoing: true,
+        };
+        nativeMessages = [...nativeMessages, outgoing];
+        emitConnectorMessage(outgoing);
+        return { ok: true };
+      },
     },
     notifications: {
       async list(): Promise<NotificationRecord[]> {
@@ -299,6 +690,9 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
     },
     lan: {
       async start(): Promise<LanSyncStatus> {
+        if (config.settings.lanSyncEnabled !== true) {
+          return cloneLanStatus();
+        }
         const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
         lanStatus = {
           running: true,
@@ -325,20 +719,104 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
         return cloneLanStatus();
       },
       async stop(): Promise<LanSyncStatus> {
-        lanStatus = {
-          running: false,
-          port: null,
-          hosts: [],
-          pairingPayload: null,
-          qrSvg: null,
-          pairedClientsCount: 0,
-          expiresAt: null,
-        };
-        emitLanStatus();
+        resetLanStatus();
         return cloneLanStatus();
       },
       async getStatus(): Promise<LanSyncStatus> {
         return cloneLanStatus();
+      },
+      async captureLoginQr(serviceId: string): Promise<DesktopLoginQrSnapshot> {
+        const capturedAt = new Date().toISOString();
+        const service = config.services.find((svc) => svc.id === serviceId);
+        if (!service) {
+          return {
+            ok: false,
+            serviceId,
+            recipeId: 'custom',
+            serviceName: 'Unknown',
+            capturedAt,
+            error: 'Service not found.',
+          };
+        }
+        return {
+          ok: true,
+          serviceId: service.id,
+          recipeId: resolveEffectiveRecipe(service).id,
+          serviceName: service.name,
+          qrImageDataUrl: MEMORY_QR_PNG_DATA_URL,
+          pageUrl: service.url,
+          capturedAt,
+        };
+      },
+    },
+    metrics: {
+      async get(): Promise<ServiceMetricsMap> {
+        return cloneMetrics();
+      },
+    },
+    permissions: {
+      async list(): Promise<OriginPermissionRecord[]> {
+        return originPermissions.map((record) => ({ ...record }));
+      },
+      async revoke(
+        origin: string,
+        permission: SensitivePermissionType,
+      ): Promise<OriginPermissionRecord[]> {
+        originPermissions = originPermissions.filter(
+          (record) => !(record.origin === origin && record.permission === permission),
+        );
+        return originPermissions.map((record) => ({ ...record }));
+      },
+      async clear(): Promise<void> {
+        originPermissions = [];
+      },
+    },
+    updater: {
+      async getStatus(): Promise<UpdaterStatus> {
+        return { ...updaterStatus };
+      },
+      async check(): Promise<UpdaterStatus> {
+        updaterStatus = {
+          ...updaterStatus,
+          state: 'not-available',
+          availableVersion: null,
+          progressPercent: null,
+          message: 'You are on the latest version.',
+          checkedAt: new Date().toISOString(),
+        };
+        emitUpdaterStatus();
+        return { ...updaterStatus };
+      },
+      async download(): Promise<UpdaterStatus> {
+        if (updaterStatus.state !== 'available') {
+          return { ...updaterStatus };
+        }
+        updaterStatus = {
+          ...updaterStatus,
+          state: 'downloaded',
+          progressPercent: 100,
+          message: 'Update downloaded and ready to install.',
+        };
+        emitUpdaterStatus();
+        return { ...updaterStatus };
+      },
+      async install(): Promise<void> {
+        if (updaterStatus.state === 'downloaded') {
+          updaterStatus = {
+            ...updaterStatus,
+            state: 'idle',
+            message: 'Restarting to install update...',
+          };
+          emitUpdaterStatus();
+        }
+      },
+    },
+    proxy: {
+      async test(proxy: ProxyConfig): Promise<ProxyTestResult> {
+        if (proxy.mode === 'direct' || (proxy.host.trim().length > 0 && proxy.port > 0)) {
+          return { ok: true, latencyMs: 38, statusCode: 200 };
+        }
+        return { ok: false, error: 'Invalid proxy host or port' };
       },
     },
     events: {
@@ -373,6 +851,30 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
       onLanStatusChanged(cb): Unsubscribe {
         lanListeners.add(cb);
         return () => lanListeners.delete(cb);
+      },
+      onMetricsUpdated(cb): Unsubscribe {
+        metricsListeners.add(cb);
+        return () => metricsListeners.delete(cb);
+      },
+      onUpdaterStatusChanged(cb): Unsubscribe {
+        updaterListeners.add(cb);
+        return () => updaterListeners.delete(cb);
+      },
+      onInternalUrlRouted(cb): Unsubscribe {
+        internalUrlRoutedListeners.add(cb);
+        return () => internalUrlRoutedListeners.delete(cb);
+      },
+      onBroadcastMediaPrompt(cb): Unsubscribe {
+        broadcastMediaListeners.add(cb);
+        return () => broadcastMediaListeners.delete(cb);
+      },
+      onConnectorStatusChanged(cb): Unsubscribe {
+        connectorStatusListeners.add(cb);
+        return () => connectorStatusListeners.delete(cb);
+      },
+      onConnectorMessageNew(cb): Unsubscribe {
+        connectorMessageListeners.add(cb);
+        return () => connectorMessageListeners.delete(cb);
       },
     },
   };

@@ -124,4 +124,46 @@ describe('ConfigStore & App Lock PIN security', () => {
     expect(() => store.importBackup('not json')).toThrow('Backup payload is not valid JSON.');
     expect(() => store.importBackup(JSON.stringify({ format: 'wrong' }))).toThrow();
   });
+
+  it('omits proxy passwords on exportBackup and restores local passwords on importBackup when omitted', () => {
+    const store = new ConfigStore(tmpDir);
+    const cfg = store.get();
+    cfg.services[0].proxy = {
+      mode: 'custom',
+      protocol: 'http',
+      host: 'proxy.local',
+      port: 8080,
+      username: 'svc-user',
+      password: 'svc-secret-password',
+    };
+    cfg.profiles = [
+      {
+        id: 'prof-eu',
+        name: 'EU Proxy',
+        proxy: {
+          mode: 'custom',
+          protocol: 'socks5',
+          host: 'eu.proxy.local',
+          port: 1080,
+          username: 'prof-user',
+          password: 'prof-secret-password',
+        },
+      },
+    ];
+    store.save(cfg);
+
+    const exportedRaw = store.exportBackup();
+    expect(exportedRaw).not.toContain('svc-secret-password');
+    expect(exportedRaw).not.toContain('prof-secret-password');
+
+    const exportedParsed = JSON.parse(exportedRaw);
+    expect(exportedParsed.config.services[0].proxy.password).toBeUndefined();
+    expect(exportedParsed.config.profiles[0].proxy.password).toBeUndefined();
+    expect(exportedParsed.config.services[0].proxy.username).toBe('svc-user');
+
+    // Re-importing the sanitized backup preserves local passwords for matching service/profile IDs
+    const reimported = store.importBackup(exportedRaw);
+    expect(reimported.services[0].proxy?.password).toBe('svc-secret-password');
+    expect(reimported.profiles?.[0].proxy?.password).toBe('prof-secret-password');
+  });
 });

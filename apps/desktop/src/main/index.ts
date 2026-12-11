@@ -1,15 +1,31 @@
 import path from 'path';
-import { BrowserWindow, Menu, app, powerMonitor, session, shell } from 'electron';
-import { DownloadRecord, IPC_CHANNELS, ShortcutCommand, isSafeHttpUrl } from '@onechat/shared';
+import { BrowserWindow, Menu, Notification, app, powerMonitor, session, shell } from 'electron';
+import {
+  DownloadRecord,
+  IPC_CHANNELS,
+  ShortcutCommand,
+  isSafeHttpUrl,
+  resolveServicePartition,
+} from '@onechat/shared';
 import { buildApplicationMenu } from './app-menu';
 import { ClipboardBridge } from './clipboard-bridge';
 import { ConfigStore } from './config-store';
+import { CredentialVault } from './connectors/credential-vault';
+import { ConnectorRegistry } from './connectors/registry';
+import { TelegramNativeConnector } from './connectors/telegram-connector';
+import { GlobalCaptureManager } from './global-capture';
 import { HibernationManager } from './hibernation';
 import { registerIpcHandlers } from './ipc/register';
 import { LanSyncServer } from './lan-sync';
+import { ProcessMetricsMonitor } from './metrics';
 import { NotificationManager } from './notifications';
+import { PermissionStore } from './permission-store';
+import { ProxyManager } from './proxy-manager';
+import { SqliteSearchStore } from './search/sqlite-store';
+import { createDefaultPermissionPrompt } from './security';
 import { attachShortcutListener } from './shortcuts';
 import { TrayManager } from './tray';
+import { UpdateManager } from './updater';
 import { ViewManager } from './view-manager';
 
 /** Maximum number of download entries kept in memory for the status bar. */
@@ -20,6 +36,12 @@ const AUTO_LOCK_CHECK_INTERVAL_MS = 30_000;
 
 let mainWindow: BrowserWindow | null = null;
 let activeLanSyncServer: LanSyncServer | null = null;
+let activeNotificationManager: NotificationManager | null = null;
+let activeMetricsMonitor: ProcessMetricsMonitor | null = null;
+let activeUpdateManager: UpdateManager | null = null;
+let activeSearchStore: SqliteSearchStore | null = null;
+let activeGlobalCaptureManager: GlobalCaptureManager | null = null;
+let activeConnectorRegistry: ConnectorRegistry | null = null;
 let isQuitting = false;
 
 /**
@@ -82,19 +104,35 @@ function createMainWindow(): void {
   const getDownloadsList = (): DownloadRecord[] =>
     Array.from(downloadsMap.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
+  const searchStore = new SqliteSearchStore(userDataDir);
+  activeSearchStore = searchStore;
+  searchStore.syncSnippets(initialConfig.snippets);
+
   const clipboardBridge = new ClipboardBridge(userDataDir, (items) => {
+    searchStore.syncShelfItems(items);
     sendToRenderer(IPC_CHANNELS.EVENT_SHELF_UPDATED, items);
   });
+  searchStore.syncShelfItems(clipboardBridge.list());
 
-  const lanSyncServer = new LanSyncServer({
-    userDataDir,
-    configStore,
+  const restoreMainWindow = (): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  };
+
+  const globalCaptureManager = new GlobalCaptureManager({
     clipboardBridge,
-    onStatusChanged: (status) => {
-      sendToRenderer(IPC_CHANNELS.EVENT_LAN_STATUS_CHANGED, status);
+    restoreWindow: restoreMainWindow,
+    onCaptured: (item) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_BROADCAST_MEDIA_PROMPT, item);
     },
   });
-  activeLanSyncServer = lanSyncServer;
+  activeGlobalCaptureManager = globalCaptureManager;
+  globalCaptureManager.syncWithSettings(initialConfig.settings);
 
   let trayManager: TrayManager | null = null;
   let viewManager: ViewManager | null = null;
@@ -109,22 +147,21 @@ function createMainWindow(): void {
     sendToRenderer(IPC_CHANNELS.EVENT_SHORTCUT_COMMAND, command);
   };
 
+  const permissionStore = new PermissionStore(userDataDir);
+  const proxyManager = new ProxyManager();
+
   const notificationManager = new NotificationManager({
+    userDataDir,
     onBadgesUpdated: (badges) => {
       sendToRenderer(IPC_CHANNELS.EVENT_BADGES_UPDATED, badges);
       trayManager?.updateUnreadCount(notificationManager.getTotalDirectUnread(configStore.get()));
     },
     onNotificationNew: (record) => {
+      searchStore.upsertNotification(record);
       sendToRenderer(IPC_CHANNELS.EVENT_NOTIFICATION_NEW, record);
     },
     onFocusService: (workspaceId, serviceId) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) {
-          mainWindow.restore();
-        }
-        mainWindow.show();
-        mainWindow.focus();
-      }
+      restoreMainWindow();
       const current = configStore.get();
       const updatedWorkspaces = current.workspaces.map((ws) =>
         ws.id === workspaceId ? { ...ws, activeServiceId: serviceId } : ws,
@@ -137,6 +174,51 @@ function createMainWindow(): void {
       viewManager?.activate(serviceId, null);
     },
   });
+  activeNotificationManager = notificationManager;
+  searchStore.syncNotifications(notificationManager.list());
+
+  const credentialVault = new CredentialVault(userDataDir);
+  const connectorRegistry = new ConnectorRegistry(searchStore);
+  const telegramConnector = new TelegramNativeConnector({
+    vault: credentialVault,
+    searchStore,
+    callbacks: {
+      onStatusChanged: (status) => {
+        sendToRenderer(IPC_CHANNELS.EVENT_CONNECTOR_STATUS, status);
+      },
+      onMessage: (message, linkedServiceId) => {
+        sendToRenderer(IPC_CHANNELS.EVENT_CONNECTOR_MESSAGE, message);
+        if (message.outgoing) {
+          return;
+        }
+        const cfg = configStore.get();
+        const targetServiceId =
+          linkedServiceId ?? cfg.services.find((svc) => svc.recipeId === 'telegram')?.id ?? null;
+        if (targetServiceId) {
+          notificationManager.recordNotification(
+            {
+              serviceId: targetServiceId,
+              title: `${message.chatTitle} (${message.senderName})`,
+              body: message.text,
+            },
+            cfg,
+          );
+        } else if (!cfg.settings.globalDnd && Notification.isSupported()) {
+          const toast = new Notification({
+            title: `Telegram — ${message.chatTitle}`,
+            body: `${message.senderName}: ${message.text}`,
+          });
+          toast.on('click', () => {
+            restoreMainWindow();
+          });
+          toast.show();
+        }
+      },
+    },
+  });
+  connectorRegistry.register(telegramConnector);
+  activeConnectorRegistry = connectorRegistry;
+  connectorRegistry.reconnectAllFromVault().catch(() => {});
 
   viewManager = new ViewManager({
     mainWindow,
@@ -144,6 +226,9 @@ function createMainWindow(): void {
     getConfig: () => configStore.get(),
     clipboardBridge,
     downloadsDir,
+    permissionStore,
+    proxyManager,
+    promptPermission: createDefaultPermissionPrompt(() => mainWindow),
     onHibernationChanged: (hibernated) => {
       sendToRenderer(IPC_CHANNELS.EVENT_HIBERNATION_CHANGED, hibernated);
     },
@@ -161,16 +246,68 @@ function createMainWindow(): void {
       sendToRenderer(IPC_CHANNELS.EVENT_DOWNLOAD_UPDATED, getDownloadsList());
     },
     onShortcutCommand: emitShortcutCommand,
+    onInternalUrlRouted: (payload) => {
+      const current = configStore.get();
+      const updatedWorkspaces = current.workspaces.map((ws) =>
+        ws.id === payload.targetWorkspaceId
+          ? { ...ws, activeServiceId: payload.targetServiceId }
+          : ws,
+      );
+      configStore.save({
+        ...current,
+        activeWorkspaceId: payload.targetWorkspaceId,
+        workspaces: updatedWorkspaces,
+      });
+      sendToRenderer(IPC_CHANNELS.EVENT_INTERNAL_URL_ROUTED, payload);
+    },
   });
 
   if (isLocked) {
     viewManager.setForceHidden(true);
   }
 
+  const activeViewManager = viewManager;
+  const lanSyncServer = new LanSyncServer({
+    userDataDir,
+    configStore,
+    clipboardBridge,
+    captureLoginQr: (serviceId) => activeViewManager.captureServiceLoginQr(serviceId),
+    onStatusChanged: (status) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_LAN_STATUS_CHANGED, status);
+    },
+  });
+  activeLanSyncServer = lanSyncServer;
+
   const detachMainShortcuts = attachShortcutListener(mainWindow.webContents, emitShortcutCommand);
 
-  const hibernationManager = new HibernationManager(() => configStore.get(), viewManager);
+  const hibernationManager = new HibernationManager(
+    () => configStore.get(),
+    viewManager,
+    undefined,
+    (serviceId) => notificationManager.getDirectUnreadCount(serviceId),
+  );
   hibernationManager.start();
+
+  const metricsMonitor = new ProcessMetricsMonitor({
+    getConfig: () => configStore.get(),
+    getLoadedProcessIds: () => activeViewManager.getLoadedProcessIds(),
+    isWindowHidden: () => !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible(),
+    onMetricsUpdated: (metrics) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_METRICS_UPDATED, metrics);
+    },
+  });
+  activeMetricsMonitor = metricsMonitor;
+  metricsMonitor.start();
+
+  const updateManager = new UpdateManager({
+    onStatusChanged: (status) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_UPDATER_STATUS, status);
+    },
+  });
+  activeUpdateManager = updateManager;
+  updateManager
+    .maybeCheckOnStartup(initialConfig.settings.autoCheckUpdates === true)
+    .catch(() => {});
 
   trayManager = new TrayManager({
     mainWindow,
@@ -200,7 +337,11 @@ function createMainWindow(): void {
         return;
       }
       try {
-        const svcSession = session.fromPartition(`persist:service_${targetId}`);
+        const targetService = cfg.services.find((svc) => svc.id === targetId);
+        const partition = targetService
+          ? resolveServicePartition(targetService)
+          : `persist:service_${targetId}`;
+        const svcSession = session.fromPartition(partition);
         await svcSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
         if (typeof svcSession.clearCache === 'function') {
           await svcSession.clearCache();
@@ -209,6 +350,9 @@ function createMainWindow(): void {
         // Proceed with hard reload even if storage clear partially fails.
       }
       viewManager?.reload(targetId, true);
+    },
+    onCheckForUpdates: async () => {
+      await updateManager.checkForUpdates();
     },
     onQuit: () => {
       isQuitting = true;
@@ -230,6 +374,13 @@ function createMainWindow(): void {
     getDownloads: getDownloadsList,
     onUnreadCountChanged: (total) => trayManager?.updateUnreadCount(total),
     lanSyncServer,
+    metricsMonitor,
+    permissionStore,
+    updateManager,
+    proxyManager,
+    searchStore,
+    globalCaptureManager,
+    connectorRegistry,
   });
 
   const autoLockTimer = setInterval(() => {
@@ -257,11 +408,36 @@ function createMainWindow(): void {
   mainWindow.on('closed', () => {
     clearInterval(autoLockTimer);
     hibernationManager.stop();
+    metricsMonitor.stop();
+    updateManager.dispose();
+    proxyManager.dispose();
+    globalCaptureManager.dispose();
+    connectorRegistry.disposeAll().catch(() => {});
+    searchStore.close();
+    notificationManager.flushSync();
     detachMainShortcuts();
     cleanupIpc();
     lanSyncServer.stop().catch(() => {});
     if (activeLanSyncServer === lanSyncServer) {
       activeLanSyncServer = null;
+    }
+    if (activeNotificationManager === notificationManager) {
+      activeNotificationManager = null;
+    }
+    if (activeMetricsMonitor === metricsMonitor) {
+      activeMetricsMonitor = null;
+    }
+    if (activeUpdateManager === updateManager) {
+      activeUpdateManager = null;
+    }
+    if (activeGlobalCaptureManager === globalCaptureManager) {
+      activeGlobalCaptureManager = null;
+    }
+    if (activeConnectorRegistry === connectorRegistry) {
+      activeConnectorRegistry = null;
+    }
+    if (activeSearchStore === searchStore) {
+      activeSearchStore = null;
     }
     viewManager?.destroyAll();
     trayManager?.destroy();
@@ -292,6 +468,12 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    activeNotificationManager?.flushSync();
+    activeMetricsMonitor?.stop();
+    activeUpdateManager?.dispose();
+    activeGlobalCaptureManager?.dispose();
+    activeConnectorRegistry?.disposeAll().catch(() => {});
+    activeSearchStore?.close();
     activeLanSyncServer?.stop().catch(() => {});
   });
 

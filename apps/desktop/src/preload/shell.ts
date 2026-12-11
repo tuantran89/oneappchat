@@ -7,13 +7,22 @@ import type {
   DownloadRecord,
   FindInPageOptions,
   HibernationMap,
+  InternalUrlRoutedPayload,
   LanSyncStatus,
   MediaStateMap,
+  NativeChatMessage,
+  NativeConnectorId,
+  NativeConnectorStatus,
   NotificationRecord,
   OneChatApi,
+  ProxyConfig,
+  SensitivePermissionType,
+  ServiceMetricsMap,
   SharedShelfItem,
   ShortcutCommand,
+  TelegramConnectorConfigInput,
   Unsubscribe,
+  UpdaterStatus,
   ViewportBounds,
 } from '@onechat/shared';
 
@@ -56,12 +65,24 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
       importBackup: () => ipc.invoke(IPC_CHANNELS.CONFIG_IMPORT_BACKUP),
     },
     views: {
-      setBounds: (primary: ViewportBounds | null, secondary?: ViewportBounds | null) =>
-        ipc.invoke(IPC_CHANNELS.VIEWS_SET_BOUNDS, primary, secondary ?? null),
+      setBounds: (
+        primary: ViewportBounds | null,
+        secondary?: ViewportBounds | null,
+        tertiary?: ViewportBounds | null,
+      ) => ipc.invoke(IPC_CHANNELS.VIEWS_SET_BOUNDS, primary, secondary ?? null, tertiary ?? null),
       setOverlayActive: (active: boolean) =>
         ipc.invoke(IPC_CHANNELS.VIEWS_SET_OVERLAY_ACTIVE, active),
-      activate: (primaryServiceId: string | null, secondaryServiceId?: string | null) =>
-        ipc.invoke(IPC_CHANNELS.VIEWS_ACTIVATE, primaryServiceId, secondaryServiceId ?? null),
+      activate: (
+        primaryServiceId: string | null,
+        secondaryServiceId?: string | null,
+        tertiaryServiceId?: string | null,
+      ) =>
+        ipc.invoke(
+          IPC_CHANNELS.VIEWS_ACTIVATE,
+          primaryServiceId,
+          secondaryServiceId ?? null,
+          tertiaryServiceId ?? null,
+        ),
       reload: (serviceId: string, hard = false) =>
         ipc.invoke(IPC_CHANNELS.VIEWS_RELOAD, serviceId, hard),
       resetSession: (serviceId: string) => ipc.invoke(IPC_CHANNELS.VIEWS_RESET_SESSION, serviceId),
@@ -102,6 +123,25 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
       startDrag: (itemId: string) => {
         ipc.send(IPC_CHANNELS.SHELF_START_DRAG, itemId);
       },
+      captureClipboard: () => ipc.invoke(IPC_CHANNELS.SHELF_CAPTURE_CLIPBOARD),
+      broadcastToServices: (itemId: string, serviceIds: string[]) =>
+        ipc.invoke(IPC_CHANNELS.SHELF_BROADCAST, itemId, serviceIds),
+    },
+    search: {
+      query: (q: string, limit?: number) => ipc.invoke(IPC_CHANNELS.SEARCH_QUERY, q, limit),
+    },
+    connectors: {
+      getStatuses: () => ipc.invoke(IPC_CHANNELS.CONNECTORS_STATUS),
+      connectTelegram: (input: TelegramConnectorConfigInput) =>
+        ipc.invoke(IPC_CHANNELS.CONNECTORS_CONNECT_TELEGRAM, input),
+      disconnect: (connectorId: NativeConnectorId) =>
+        ipc.invoke(IPC_CHANNELS.CONNECTORS_DISCONNECT, connectorId),
+      listThreads: (connectorId?: NativeConnectorId) =>
+        ipc.invoke(IPC_CHANNELS.CONNECTORS_THREADS, connectorId),
+      listMessages: (connectorId: NativeConnectorId, chatId: string, limit?: number) =>
+        ipc.invoke(IPC_CHANNELS.CONNECTORS_MESSAGES, connectorId, chatId, limit),
+      sendMessage: (connectorId: NativeConnectorId, chatId: string, text: string) =>
+        ipc.invoke(IPC_CHANNELS.CONNECTORS_SEND_MESSAGE, connectorId, chatId, text),
     },
     notifications: {
       list: () => ipc.invoke(IPC_CHANNELS.NOTIFICATIONS_LIST),
@@ -125,6 +165,27 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
       start: () => ipc.invoke(IPC_CHANNELS.LAN_START),
       stop: () => ipc.invoke(IPC_CHANNELS.LAN_STOP),
       getStatus: () => ipc.invoke(IPC_CHANNELS.LAN_STATUS),
+      captureLoginQr: (serviceId: string) =>
+        ipc.invoke(IPC_CHANNELS.LAN_CAPTURE_LOGIN_QR, serviceId),
+    },
+    metrics: {
+      get: () => ipc.invoke(IPC_CHANNELS.METRICS_GET),
+    },
+    permissions: {
+      list: () => ipc.invoke(IPC_CHANNELS.PERMISSIONS_LIST),
+      revoke: (origin: string, permission: SensitivePermissionType) =>
+        ipc.invoke(IPC_CHANNELS.PERMISSIONS_REVOKE, origin, permission),
+      clear: () => ipc.invoke(IPC_CHANNELS.PERMISSIONS_CLEAR),
+    },
+    updater: {
+      getStatus: () => ipc.invoke(IPC_CHANNELS.UPDATER_STATUS),
+      check: () => ipc.invoke(IPC_CHANNELS.UPDATER_CHECK),
+      download: () => ipc.invoke(IPC_CHANNELS.UPDATER_DOWNLOAD),
+      install: () => ipc.invoke(IPC_CHANNELS.UPDATER_INSTALL),
+    },
+    proxy: {
+      test: (proxy: ProxyConfig, targetUrl?: string) =>
+        ipc.invoke(IPC_CHANNELS.PROXY_TEST, proxy, targetUrl),
     },
     events: {
       onBadgesUpdated: (listener: (badges: BadgeMap) => void) =>
@@ -143,6 +204,18 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_SHORTCUT_COMMAND, listener),
       onLanStatusChanged: (listener: (status: LanSyncStatus) => void) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_LAN_STATUS_CHANGED, listener),
+      onMetricsUpdated: (listener: (metrics: ServiceMetricsMap) => void) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_METRICS_UPDATED, listener),
+      onUpdaterStatusChanged: (listener: (status: UpdaterStatus) => void) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_UPDATER_STATUS, listener),
+      onInternalUrlRouted: (listener: (payload: InternalUrlRoutedPayload) => void) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_INTERNAL_URL_ROUTED, listener),
+      onBroadcastMediaPrompt: (listener: (item: SharedShelfItem) => void) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_BROADCAST_MEDIA_PROMPT, listener),
+      onConnectorStatusChanged: (listener: (status: NativeConnectorStatus) => void) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_CONNECTOR_STATUS, listener),
+      onConnectorMessageNew: (listener: (message: NativeChatMessage) => void) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_CONNECTOR_MESSAGE, listener),
     },
   };
 }

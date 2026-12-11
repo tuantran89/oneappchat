@@ -7,6 +7,7 @@ import os from 'os';
 import path from 'path';
 import QRCode from 'qrcode';
 import {
+  DesktopLoginQrSnapshot,
   LanPairingPayload,
   LanPairingPayloadSchema,
   LanRemoteShelfItem,
@@ -39,6 +40,7 @@ export interface LanSyncServerOptions {
   userDataDir: string;
   configStore: ConfigStore;
   clipboardBridge: ClipboardBridge;
+  captureLoginQr?: (serviceId: string) => Promise<DesktopLoginQrSnapshot>;
   onStatusChanged?: (status: LanSyncStatus) => void;
   bindHost?: string;
   hostsOverride?: string[];
@@ -394,7 +396,7 @@ function sanitizeUploadFileName(rawName: string): string {
 }
 
 /**
- * Writes a JSON HTTP response with standard CORS and no-store caching headers.
+ * Writes a JSON HTTP response with no-store caching headers (without wildcard CORS headers).
  *
  * @param res - Node HTTP ServerResponse.
  * @param statusCode - HTTP status code.
@@ -406,9 +408,6 @@ function sendJson(res: ServerResponse, statusCode: number, payload: unknown): vo
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': String(body.length),
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
   });
   res.end(body);
 }
@@ -490,6 +489,8 @@ export class LanSyncServer {
 
   private readonly clipboardBridge: ClipboardBridge;
 
+  private readonly captureLoginQr?: (serviceId: string) => Promise<DesktopLoginQrSnapshot>;
+
   private readonly onStatusChanged?: (status: LanSyncStatus) => void;
 
   private readonly bindHost: string;
@@ -525,6 +526,7 @@ export class LanSyncServer {
     this.userDataDir = options.userDataDir;
     this.configStore = options.configStore;
     this.clipboardBridge = options.clipboardBridge;
+    this.captureLoginQr = options.captureLoginQr;
     this.onStatusChanged = options.onStatusChanged;
     this.bindHost = options.bindHost ?? '0.0.0.0';
     this.hostsOverride = options.hostsOverride;
@@ -720,12 +722,18 @@ export class LanSyncServer {
 
   /** Handles incoming HTTPS requests across all `/api/lan/*` endpoints. */
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const rawOrigin = Array.isArray(req.headers.origin)
+      ? req.headers.origin.join(',')
+      : req.headers.origin;
+    if (typeof rawOrigin === 'string' && rawOrigin.trim().length > 0) {
+      sendJson(res, 403, { ok: false, error: 'Cross-origin browser requests are not allowed' });
+      return;
+    }
+
     const method = (req.method ?? 'GET').toUpperCase();
     if (method === 'OPTIONS') {
       res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+        'Cache-Control': 'no-store',
       });
       res.end();
       return;
@@ -777,6 +785,35 @@ export class LanSyncServer {
         return;
       }
       await this.handleDownloadShelfItem(itemId, res);
+      return;
+    }
+
+    if (method === 'GET' && pathname.startsWith('/api/lan/login-qr/')) {
+      const rawServiceId = pathname.slice('/api/lan/login-qr/'.length);
+      if (!rawServiceId || rawServiceId.includes('/')) {
+        sendJson(res, 404, { ok: false, error: 'Service ID is required for login QR capture' });
+        return;
+      }
+      let serviceId: string;
+      try {
+        serviceId = decodeURIComponent(rawServiceId).trim();
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Malformed service ID' });
+        return;
+      }
+      if (!serviceId) {
+        sendJson(res, 404, { ok: false, error: 'Service ID is required for login QR capture' });
+        return;
+      }
+      if (!this.captureLoginQr) {
+        sendJson(res, 501, {
+          ok: false,
+          error: 'Desktop login QR relay is not configured on this host',
+        });
+        return;
+      }
+      const snapshot = await this.captureLoginQr(serviceId);
+      sendJson(res, 200, snapshot);
       return;
     }
 

@@ -4,18 +4,34 @@ import { z } from 'zod';
 import {
   ActionResult,
   AppConfigSchema,
+  BroadcastShelfResult,
   DownloadRecord,
   ExportBackupResult,
   IPC_CHANNELS,
   ImportBackupResult,
   LanSyncStatus,
+  NativeConnectorIdSchema,
+  NativeConnectorStatus,
+  ProxyConfigSchema,
+  ProxyTestResult,
+  SensitivePermissionTypeSchema,
+  TelegramConnectorConfigInputSchema,
+  UpdaterStatus,
   ViewportBoundsSchema,
+  isSafeHttpUrl,
 } from '@onechat/shared';
 import { ClipboardBridge } from '../clipboard-bridge';
 import { ConfigStore } from '../config-store';
+import type { ConnectorRegistry } from '../connectors/registry';
+import type { GlobalCaptureManager } from '../global-capture';
 import type { LanSyncServer } from '../lan-sync';
+import type { ProcessMetricsMonitor } from '../metrics';
 import { NotificationManager } from '../notifications';
+import type { PermissionStore } from '../permission-store';
+import type { ProxyManager } from '../proxy-manager';
+import type { SqliteSearchStore } from '../search/sqlite-store';
 import { TrayManager } from '../tray';
+import type { UpdateManager } from '../updater';
 import { ViewManager } from '../view-manager';
 
 const NonEmptyIdSchema = z.string().min(1).max(128);
@@ -31,11 +47,19 @@ const FindOptionsSchema = z
   .optional();
 const InsertTextSchema = z.string().max(10_000);
 const FilePathListSchema = z.array(z.string().min(1)).max(100).optional();
+const BroadcastServiceIdsSchema = z.array(NonEmptyIdSchema).min(1).max(50);
+const SearchQuerySchema = z.string().max(500);
+const SearchLimitSchema = z.number().int().min(1).max(100).optional();
+const NativeMessagesLimitSchema = z.number().int().min(1).max(200).optional();
+const NativeMessageTextSchema = z.string().trim().min(1).max(10_000);
 const PinInputSchema = z.string().trim().min(1).max(32);
 const ServiceBadgeSchema = z.object({
   serviceId: NonEmptyIdSchema,
   direct: z.number().finite().min(0).max(1_000_000),
   indirect: z.number().finite().min(0).max(1_000_000),
+});
+const PermissionOriginSchema = z.string().refine(isSafeHttpUrl, {
+  message: 'Origin must be a valid HTTP(S) URL',
 });
 const ServiceNotificationSchema = z.object({
   serviceId: NonEmptyIdSchema,
@@ -61,6 +85,24 @@ export interface RegisterIpcDeps {
   getDownloads: () => DownloadRecord[];
   onUnreadCountChanged?: (totalDirectUnread: number) => void;
   lanSyncServer?: Pick<LanSyncServer, 'start' | 'stop' | 'getStatus'>;
+  metricsMonitor?: Pick<ProcessMetricsMonitor, 'getSnapshot'>;
+  permissionStore?: Pick<PermissionStore, 'list' | 'revoke' | 'clear'>;
+  updateManager?: Pick<
+    UpdateManager,
+    'getStatus' | 'checkForUpdates' | 'downloadUpdate' | 'quitAndInstall'
+  >;
+  proxyManager?: Pick<ProxyManager, 'testConnection'>;
+  searchStore?: Pick<SqliteSearchStore, 'search' | 'syncSnippets' | 'clearNotifications'>;
+  globalCaptureManager?: Pick<GlobalCaptureManager, 'syncWithSettings'>;
+  connectorRegistry?: Pick<
+    ConnectorRegistry,
+    | 'getStatuses'
+    | 'connectTelegram'
+    | 'disconnect'
+    | 'listThreads'
+    | 'listMessages'
+    | 'sendMessage'
+  >;
 }
 
 /**
@@ -81,6 +123,13 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     getDownloads,
     onUnreadCountChanged,
     lanSyncServer,
+    metricsMonitor,
+    permissionStore,
+    updateManager,
+    proxyManager,
+    searchStore,
+    globalCaptureManager,
+    connectorRegistry,
   } = deps;
 
   const registeredHandleChannels: string[] = [];
@@ -96,11 +145,16 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
   // --- Config domain ---
   handle(IPC_CHANNELS.CONFIG_GET, () => configStore.getSanitized());
 
-  handle(IPC_CHANNELS.CONFIG_SAVE, (_event, rawConfig) => {
+  handle(IPC_CHANNELS.CONFIG_SAVE, async (_event, rawConfig) => {
     const validated = AppConfigSchema.parse(rawConfig);
     const saved = configStore.save(validated);
     viewManager.syncWithConfig(saved);
+    searchStore?.syncSnippets(saved.snippets);
+    globalCaptureManager?.syncWithSettings(saved.settings);
     TrayManager.applyLaunchOnStartup(saved.settings.launchOnStartup);
+    if (saved.settings.lanSyncEnabled !== true && lanSyncServer?.getStatus().running) {
+      await lanSyncServer.stop();
+    }
     return saved;
   });
 
@@ -140,7 +194,12 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
       const rawJson = fs.readFileSync(result.filePaths[0], 'utf8');
       const imported = configStore.importBackup(rawJson);
       viewManager.syncWithConfig(imported);
+      searchStore?.syncSnippets(imported.snippets);
+      globalCaptureManager?.syncWithSettings(imported.settings);
       TrayManager.applyLaunchOnStartup(imported.settings.launchOnStartup);
+      if (imported.settings.lanSyncEnabled !== true && lanSyncServer?.getStatus().running) {
+        await lanSyncServer.stop();
+      }
       return { ok: true, config: imported };
     } catch (error) {
       return {
@@ -151,12 +210,15 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
   });
 
   // --- Views domain ---
-  handle(IPC_CHANNELS.VIEWS_SET_BOUNDS, (_event, rawPrimary, rawSecondary) => {
+  handle(IPC_CHANNELS.VIEWS_SET_BOUNDS, (_event, rawPrimary, rawSecondary, rawTertiary) => {
     const primary = ViewportBoundsSchema.nullable().parse(rawPrimary ?? null);
     const secondary = ViewportBoundsSchema.nullable()
       .optional()
       .parse(rawSecondary ?? null);
-    viewManager.setBounds(primary, secondary ?? null);
+    const tertiary = ViewportBoundsSchema.nullable()
+      .optional()
+      .parse(rawTertiary ?? null);
+    viewManager.setBounds(primary, secondary ?? null, tertiary ?? null);
   });
 
   handle(IPC_CHANNELS.VIEWS_SET_OVERLAY_ACTIVE, (_event, rawActive) => {
@@ -164,12 +226,15 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     viewManager.setOverlayActive(active);
   });
 
-  handle(IPC_CHANNELS.VIEWS_ACTIVATE, (_event, rawPrimaryId, rawSecondaryId) => {
+  handle(IPC_CHANNELS.VIEWS_ACTIVATE, (_event, rawPrimaryId, rawSecondaryId, rawTertiaryId) => {
     const primaryId = NonEmptyIdSchema.nullable().parse(rawPrimaryId ?? null);
     const secondaryId = NonEmptyIdSchema.nullable()
       .optional()
       .parse(rawSecondaryId ?? null);
-    viewManager.activate(primaryId, secondaryId ?? null);
+    const tertiaryId = NonEmptyIdSchema.nullable()
+      .optional()
+      .parse(rawTertiaryId ?? null);
+    viewManager.activate(primaryId, secondaryId ?? null, tertiaryId ?? null);
   });
 
   handle(IPC_CHANNELS.VIEWS_RELOAD, (_event, rawServiceId, rawHard) => {
@@ -279,6 +344,93 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     clipboardBridge.clear();
   });
 
+  handle(IPC_CHANNELS.SHELF_CAPTURE_CLIPBOARD, () =>
+    clipboardBridge.captureClipboardMedia('Clipboard Capture'),
+  );
+
+  handle(IPC_CHANNELS.SHELF_BROADCAST, (_event, rawItemId, rawServiceIds): BroadcastShelfResult => {
+    const itemId = NonEmptyIdSchema.parse(rawItemId);
+    const serviceIds = BroadcastServiceIdsSchema.parse(rawServiceIds);
+    return clipboardBridge.broadcastItemToServices(itemId, serviceIds, (serviceId) =>
+      viewManager.getWebContents(serviceId),
+    );
+  });
+
+  // --- Local SQLite FTS5 Search domain ---
+  handle(IPC_CHANNELS.SEARCH_QUERY, (_event, rawQuery, rawLimit) => {
+    const query = SearchQuerySchema.parse(rawQuery);
+    const limit = SearchLimitSchema.parse(rawLimit);
+    return searchStore ? searchStore.search(query, limit) : [];
+  });
+
+  // --- Native Connectors domain ---
+  handle(IPC_CHANNELS.CONNECTORS_STATUS, () =>
+    connectorRegistry ? connectorRegistry.getStatuses() : [],
+  );
+
+  handle(
+    IPC_CHANNELS.CONNECTORS_CONNECT_TELEGRAM,
+    async (_event, rawInput): Promise<NativeConnectorStatus> => {
+      const input = TelegramConnectorConfigInputSchema.parse(rawInput);
+      if (!connectorRegistry) {
+        return {
+          connectorId: 'telegram',
+          state: 'error',
+          accountLabel: null,
+          username: null,
+          linkedServiceId: null,
+          lastSyncAt: null,
+          error: 'Connector registry is not initialized.',
+        };
+      }
+      return connectorRegistry.connectTelegram(input);
+    },
+  );
+
+  handle(
+    IPC_CHANNELS.CONNECTORS_DISCONNECT,
+    async (_event, rawConnectorId): Promise<NativeConnectorStatus> => {
+      const connectorId = NativeConnectorIdSchema.parse(rawConnectorId);
+      if (!connectorRegistry) {
+        return {
+          connectorId,
+          state: 'disconnected',
+          accountLabel: null,
+          username: null,
+          linkedServiceId: null,
+          lastSyncAt: null,
+          error: null,
+        };
+      }
+      return connectorRegistry.disconnect(connectorId);
+    },
+  );
+
+  handle(IPC_CHANNELS.CONNECTORS_THREADS, (_event, rawConnectorId) => {
+    const connectorId = NativeConnectorIdSchema.optional().parse(rawConnectorId);
+    return connectorRegistry ? connectorRegistry.listThreads(connectorId) : [];
+  });
+
+  handle(IPC_CHANNELS.CONNECTORS_MESSAGES, (_event, rawConnectorId, rawChatId, rawLimit) => {
+    const connectorId = NativeConnectorIdSchema.parse(rawConnectorId);
+    const chatId = NonEmptyIdSchema.parse(rawChatId);
+    const limit = NativeMessagesLimitSchema.parse(rawLimit);
+    return connectorRegistry ? connectorRegistry.listMessages(connectorId, chatId, limit) : [];
+  });
+
+  handle(
+    IPC_CHANNELS.CONNECTORS_SEND_MESSAGE,
+    async (_event, rawConnectorId, rawChatId, rawText): Promise<ActionResult> => {
+      const connectorId = NativeConnectorIdSchema.parse(rawConnectorId);
+      const chatId = NonEmptyIdSchema.parse(rawChatId);
+      const text = NativeMessageTextSchema.parse(rawText);
+      if (!connectorRegistry) {
+        return { ok: false, error: 'Connector registry is not initialized.' };
+      }
+      return connectorRegistry.sendMessage(connectorId, chatId, text);
+    },
+  );
+
   const onShelfStartDrag = (event: IpcMainEvent, rawItemId: unknown): void => {
     const parsed = NonEmptyIdSchema.safeParse(rawItemId);
     if (!parsed.success) {
@@ -293,6 +445,7 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
   handle(IPC_CHANNELS.NOTIFICATIONS_MARK_ALL_READ, () => notificationManager.markAllRead());
   handle(IPC_CHANNELS.NOTIFICATIONS_CLEAR, () => {
     notificationManager.clear();
+    searchStore?.clearNotifications();
   });
 
   // --- Downloads domain ---
@@ -376,14 +529,80 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     expiresAt: null,
   });
 
-  handle(IPC_CHANNELS.LAN_START, async () =>
-    lanSyncServer ? lanSyncServer.start() : createStoppedLanStatus(),
-  );
+  handle(IPC_CHANNELS.LAN_START, async () => {
+    if (configStore.get().settings.lanSyncEnabled !== true) {
+      return lanSyncServer ? lanSyncServer.getStatus() : createStoppedLanStatus();
+    }
+    return lanSyncServer ? lanSyncServer.start() : createStoppedLanStatus();
+  });
   handle(IPC_CHANNELS.LAN_STOP, async () =>
     lanSyncServer ? lanSyncServer.stop() : createStoppedLanStatus(),
   );
   handle(IPC_CHANNELS.LAN_STATUS, () =>
     lanSyncServer ? lanSyncServer.getStatus() : createStoppedLanStatus(),
+  );
+  handle(IPC_CHANNELS.LAN_CAPTURE_LOGIN_QR, async (_event, rawServiceId) => {
+    const serviceId = NonEmptyIdSchema.parse(rawServiceId);
+    return viewManager.captureServiceLoginQr(serviceId);
+  });
+
+  // --- Process Metrics domain ---
+  handle(IPC_CHANNELS.METRICS_GET, () => metricsMonitor?.getSnapshot() ?? {});
+
+  // --- Site Permissions domain ---
+  handle(IPC_CHANNELS.PERMISSIONS_LIST, () => permissionStore?.list() ?? []);
+
+  handle(IPC_CHANNELS.PERMISSIONS_REVOKE, (_event, rawOrigin, rawPermission) => {
+    const origin = PermissionOriginSchema.parse(rawOrigin);
+    const permission = SensitivePermissionTypeSchema.parse(rawPermission);
+    return permissionStore ? permissionStore.revoke(origin, permission) : [];
+  });
+
+  handle(IPC_CHANNELS.PERMISSIONS_CLEAR, () => {
+    permissionStore?.clear();
+  });
+
+  // --- Auto-Updater domain ---
+  const createUnsupportedUpdaterStatus = (): UpdaterStatus => ({
+    state: 'unsupported',
+    currentVersion: '0.0.0',
+    availableVersion: null,
+    progressPercent: null,
+    message: 'Auto-updater is not initialized.',
+    checkedAt: null,
+  });
+
+  handle(IPC_CHANNELS.UPDATER_STATUS, () =>
+    updateManager ? updateManager.getStatus() : createUnsupportedUpdaterStatus(),
+  );
+
+  handle(IPC_CHANNELS.UPDATER_CHECK, async () =>
+    updateManager ? updateManager.checkForUpdates() : createUnsupportedUpdaterStatus(),
+  );
+
+  handle(IPC_CHANNELS.UPDATER_DOWNLOAD, async () =>
+    updateManager ? updateManager.downloadUpdate() : createUnsupportedUpdaterStatus(),
+  );
+
+  handle(IPC_CHANNELS.UPDATER_INSTALL, () => {
+    updateManager?.quitAndInstall();
+  });
+
+  // --- Proxy domain ---
+  handle(
+    IPC_CHANNELS.PROXY_TEST,
+    async (_event, rawProxy, rawTargetUrl): Promise<ProxyTestResult> => {
+      const proxy = ProxyConfigSchema.parse(rawProxy);
+      const targetUrl = z
+        .string()
+        .refine(isSafeHttpUrl, { message: 'Target URL must be a valid HTTP(S) URL' })
+        .optional()
+        .parse(rawTargetUrl);
+      if (!proxyManager) {
+        return { ok: false, error: 'Proxy manager is not initialized.' };
+      }
+      return proxyManager.testConnection(proxy, targetUrl);
+    },
   );
 
   // --- Service preload telemetry (validated against owning WebContents sender) ---

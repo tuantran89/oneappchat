@@ -13,8 +13,11 @@ import {
 } from '../recipes/detectors';
 import { createShellApi } from '../shell';
 import {
+  BADGE_HIDDEN_POLL_INTERVAL_MS,
+  BADGE_POLL_INTERVAL_MS,
   SERVICE_NOTIFICATION_MESSAGE_TYPE,
   extractValidatedNotification,
+  hasRelevantBadgeMutation,
   initServicePreload,
   parseServicePreloadArgs,
 } from '../service';
@@ -257,6 +260,7 @@ describe('preload shell bridge', () => {
     expect(mockIpc.invoke).toHaveBeenCalledWith(
       IPC_CHANNELS.VIEWS_SET_BOUNDS,
       { x: 0, y: 0, width: 800, height: 600 },
+      null,
       null,
     );
     expect(mockIpc.send).toHaveBeenCalledWith(IPC_CHANNELS.SHELF_START_DRAG, 'item-1');
@@ -522,5 +526,114 @@ describe('preload service observer and notification nonce guard', () => {
     });
     expect(send).not.toHaveBeenCalled();
     cleanup();
+  });
+
+  it('scopes badge observer without characterData, filters irrelevant mutations, and adapts polling to visibility', () => {
+    const send = jest.fn();
+    const observedCalls: Array<{ target: Node; options: MutationObserverInit }> = [];
+    const callbacks: MutationCallback[] = [];
+    const OriginalMutationObserver = global.MutationObserver;
+
+    const RecordingMutationObserver = jest.fn((cb: MutationCallback) => {
+      callbacks.push(cb);
+      return {
+        observe: (target: Node, options: MutationObserverInit): void => {
+          observedCalls.push({ target, options });
+        },
+        disconnect: jest.fn(),
+        takeRecords: jest.fn(() => []),
+      };
+    });
+
+    global.MutationObserver = RecordingMutationObserver as unknown as typeof MutationObserver;
+    try {
+      document.head.innerHTML = '<title>WhatsApp</title>';
+      document.body.innerHTML =
+        '<div id="pane-side"><div role="listitem"><span data-testid="icon-unread-count">1</span></div></div><div id="composer">typing</div>';
+
+      let isHidden = false;
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        get: () => isHidden,
+      });
+
+      const cleanup = initServicePreload({
+        args: { serviceId: 'svc-wa', recipeId: 'whatsapp', notifNonce: 'n2' },
+        ipc: { send },
+        throttleMs: 200,
+      });
+
+      expect(BADGE_POLL_INTERVAL_MS).toBe(5000);
+      expect(BADGE_HIDDEN_POLL_INTERVAL_MS).toBe(15000);
+
+      // First observer is <title> (characterData: true), second is #pane-side (false)
+      expect(observedCalls).toHaveLength(2);
+      expect((observedCalls[0].target as Element).tagName).toBe('TITLE');
+      expect(observedCalls[0].options.characterData).toBe(true);
+      expect((observedCalls[1].target as Element).id).toBe('pane-side');
+      expect(observedCalls[1].options.characterData).toBe(false);
+
+      const initialCalls = send.mock.calls.length;
+
+      // Irrelevant mutation on #composer is filtered out
+      const composer = document.getElementById('composer')!;
+      expect(
+        hasRelevantBadgeMutation(
+          [{ target: composer } as unknown as MutationRecord],
+          ['[data-testid="icon-unread-count"]'],
+        ),
+      ).toBe(false);
+
+      const badgeNode = document.querySelector('[data-testid="icon-unread-count"]')!;
+      badgeNode.textContent = '4';
+      callbacks[1]([{ target: composer } as unknown as MutationRecord], {} as MutationObserver);
+      jest.advanceTimersByTime(300);
+      expect(send).toHaveBeenCalledTimes(initialCalls);
+
+      // Relevant badge mutation triggers throttled emit
+      callbacks[1]([{ target: badgeNode } as unknown as MutationRecord], {} as MutationObserver);
+      jest.advanceTimersByTime(200);
+      expect(send).toHaveBeenLastCalledWith(IPC_CHANNELS.SERVICE_BADGE, {
+        serviceId: 'svc-wa',
+        direct: 4,
+        indirect: 0,
+      });
+
+      // Switch to hidden -> polling slows down to 15s
+      isHidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      badgeNode.textContent = '7';
+      jest.advanceTimersByTime(5000);
+      expect(send).toHaveBeenLastCalledWith(IPC_CHANNELS.SERVICE_BADGE, {
+        serviceId: 'svc-wa',
+        direct: 4,
+        indirect: 0,
+      });
+
+      jest.advanceTimersByTime(10000);
+      expect(send).toHaveBeenLastCalledWith(IPC_CHANNELS.SERVICE_BADGE, {
+        serviceId: 'svc-wa',
+        direct: 7,
+        indirect: 0,
+      });
+
+      // Returning visible checks immediately
+      badgeNode.textContent = '9';
+      isHidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(send).toHaveBeenLastCalledWith(IPC_CHANNELS.SERVICE_BADGE, {
+        serviceId: 'svc-wa',
+        direct: 9,
+        indirect: 0,
+      });
+
+      cleanup();
+    } finally {
+      global.MutationObserver = OriginalMutationObserver;
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        get: () => false,
+      });
+    }
   });
 });

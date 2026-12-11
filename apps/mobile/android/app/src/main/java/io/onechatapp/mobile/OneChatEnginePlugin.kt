@@ -11,6 +11,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import io.onechatapp.mobile.engine.BackgroundSyncController
 import io.onechatapp.mobile.engine.ServiceWebViewPool
 import org.json.JSONObject
+import java.time.Instant
 import java.util.concurrent.Executors
 
 /**
@@ -706,6 +707,181 @@ class OneChatEnginePlugin : Plugin() {
                     call.resolve(JSObject().put("ok", false).put("error", err.message))
                 },
             )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Native App Deep-Linking, Login QR Capture & Desktop-to-Phone LAN QR Relay
+    // -------------------------------------------------------------------------
+
+    @PluginMethod
+    fun detectInstalledApps(call: PluginCall) {
+        val host = hostActivity ?: return call.reject("MainActivity is unavailable.")
+        val appsArray = host.appLinkManager.detectInstalledApps()
+        call.resolve(JSObject().put("apps", JSArray(appsArray.toString())))
+    }
+
+    @PluginMethod
+    fun captureServiceLoginQr(call: PluginCall) {
+        val host = hostActivity ?: return call.reject("MainActivity is unavailable.")
+        val serviceId = call.optNullableString("serviceId")
+        val modeHint = call.optNullableString("modeHint") ?: "auto"
+        if (serviceId.isNullOrBlank()) {
+            call.resolve(
+                JSObject()
+                    .put("ok", false)
+                    .put("error", "serviceId is required."),
+            )
+            return
+        }
+        host.runOnUiThread {
+            host.webViewPool.captureServiceLoginQr(serviceId, modeHint) { resultJson ->
+                call.resolve(JSObject.fromJSONObject(resultJson))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun switchServiceLoginMethod(call: PluginCall) {
+        val host = hostActivity ?: return call.reject("MainActivity is unavailable.")
+        val serviceId = call.optNullableString("serviceId")
+        val method = call.optNullableString("method")?.trim()?.lowercase()
+        if (serviceId.isNullOrBlank() || method.isNullOrBlank()) {
+            call.resolve(
+                JSObject()
+                    .put("ok", false)
+                    .put("error", "serviceId and method are required."),
+            )
+            return
+        }
+        if (method == "teams-com") {
+            host.securityManager.updateServiceUrlInConfig(
+                serviceId,
+                ServiceWebViewPool.TEAMS_COM_FALLBACK_URL,
+            )
+        }
+        host.runOnUiThread {
+            host.webViewPool.switchServiceLoginMethod(serviceId, method) { resultJson ->
+                call.resolve(JSObject.fromJSONObject(resultJson))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun submitPhonePairingNumber(call: PluginCall) {
+        val host = hostActivity ?: return call.reject("MainActivity is unavailable.")
+        val serviceId = call.optNullableString("serviceId")
+        val phoneNumber = call.optNullableString("phoneNumber")
+        if (serviceId.isNullOrBlank()) {
+            call.resolve(
+                JSObject()
+                    .put("ok", false)
+                    .put("error", "serviceId is required."),
+            )
+            return
+        }
+        if (phoneNumber.isNullOrBlank()) {
+            call.resolve(
+                JSObject()
+                    .put("ok", false)
+                    .put("error", "phoneNumber is required."),
+            )
+            return
+        }
+        host.runOnUiThread {
+            host.webViewPool.submitWhatsAppPhonePairing(serviceId, phoneNumber) { resultJson ->
+                call.resolve(JSObject.fromJSONObject(resultJson))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun triggerNativeAppLink(call: PluginCall) {
+        val host = hostActivity ?: return call.reject("MainActivity is unavailable.")
+        val recipeId = call.optNullableString("recipeId")
+        if (recipeId.isNullOrBlank()) {
+            call.resolve(
+                JSObject()
+                    .put("ok", false)
+                    .put("actionTaken", "failed")
+                    .put("message", "recipeId is required."),
+            )
+            return
+        }
+        val qrText = call.optNullableString("qrText")
+        val qrImageDataUrl = call.optNullableString("qrImageDataUrl")
+        val pairingCode = call.optNullableString("pairingCode")
+        val launchAdjacent = call.getBoolean("launchAdjacent", false) ?: false
+        val saveOnly = call.getBoolean("saveOnly", false) ?: false
+        val autoCleanupMs = if (call.data.has("autoCleanupMs") && !call.data.isNull("autoCleanupMs")) {
+            call.data.optLong("autoCleanupMs", 120_000L)
+        } else {
+            120_000L
+        }
+
+        host.runOnUiThread {
+            val outcome = host.appLinkManager.executeTriggerLink(
+                recipeId = recipeId,
+                qrText = qrText,
+                qrImageDataUrl = qrImageDataUrl,
+                pairingCode = pairingCode,
+                launchAdjacent = launchAdjacent,
+                autoCleanupMs = autoCleanupMs,
+                saveOnly = saveOnly,
+            )
+            call.resolve(JSObject.fromJSONObject(outcome))
+        }
+    }
+
+    @PluginMethod
+    fun openInstalledNativeApp(call: PluginCall) {
+        val host = hostActivity ?: return call.reject("MainActivity is unavailable.")
+        val recipeId = call.optNullableString("recipeId")
+        if (recipeId.isNullOrBlank()) {
+            call.resolve(
+                JSObject()
+                    .put("ok", false)
+                    .put("error", "recipeId is required."),
+            )
+            return
+        }
+        val launchAdjacent = call.getBoolean("launchAdjacent", false) ?: false
+        host.runOnUiThread {
+            val (ok, pkg) = host.appLinkManager.openInstalledNativeApp(recipeId, launchAdjacent)
+            val ret = JSObject().put("ok", ok)
+            if (pkg != null) {
+                ret.put("packageName", pkg)
+            } else if (!ok) {
+                ret.put("error", "Native app is not installed on this phone.")
+            }
+            call.resolve(ret)
+        }
+    }
+
+    @PluginMethod
+    fun lanFetchLoginQr(call: PluginCall) {
+        val host = hostActivity ?: return call.reject("MainActivity is unavailable.")
+        val rawPairing = call.data.optJSONObject("pairing")
+        val serviceId = call.optNullableString("serviceId")
+        if (rawPairing == null || serviceId.isNullOrBlank()) {
+            call.resolve(
+                JSObject()
+                    .put("ok", false)
+                    .put("serviceId", serviceId ?: "")
+                    .put("recipeId", "custom")
+                    .put("serviceName", "")
+                    .put("capturedAt", Instant.now().toString())
+                    .put(
+                        "error",
+                        if (rawPairing == null) "pairing is required." else "serviceId is required.",
+                    ),
+            )
+            return
+        }
+
+        lanExecutor.execute {
+            val snapshotJson = host.lanSyncClient.fetchLoginQr(rawPairing, serviceId)
+            call.resolve(JSObject.fromJSONObject(snapshotJson))
         }
     }
 

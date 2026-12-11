@@ -1,5 +1,6 @@
 import React from 'react';
 import { Download, FolderOpen, ExternalLink, ShieldCheck } from 'lucide-react';
+import { resolveServicePartition } from '@onechat/shared';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { formatBytes } from '../lib/utils';
 
@@ -14,9 +15,10 @@ export function DownloadStatusBar(): React.ReactElement {
   const showDownloadInFolder = useAppStore((s) => s.showDownloadInFolder);
 
   const activeWorkspace = getActiveWorkspace(config);
-  const partitionLabel = activeWorkspace?.activeServiceId
-    ? `persist:service_${activeWorkspace.activeServiceId}`
-    : 'persist:none';
+  const activeService = activeWorkspace?.activeServiceId
+    ? (config.services.find((svc) => svc.id === activeWorkspace.activeServiceId) ?? null)
+    : null;
+  const partitionLabel = activeService ? resolveServicePartition(activeService) : 'persist:none';
 
   const latestDownload = downloads[0] ?? null;
   const progressPct =

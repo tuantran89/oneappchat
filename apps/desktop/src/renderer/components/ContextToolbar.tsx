@@ -14,8 +14,14 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { resolveEffectiveRecipe } from '@onechat/shared';
-import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
+import { resolveEffectiveRecipe, type TileLayoutPreset } from '@onechat/shared';
+import {
+  getActiveWorkspace,
+  getWorkspaceServices,
+  isThreePaneLayout,
+  resolveEffectiveTileLayout,
+  useAppStore,
+} from '../stores/useAppStore';
 import { getNextZoomFactor } from '../lib/utils';
 
 /**
@@ -25,6 +31,7 @@ import { getNextZoomFactor } from '../lib/utils';
 export function ContextToolbar(): React.ReactElement {
   const config = useAppStore((s) => s.config);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
+  const serviceMetrics = useAppStore((s) => s.serviceMetrics);
   const findBarOpen = useAppStore((s) => s.findBarOpen);
   const findQuery = useAppStore((s) => s.findQuery);
 
@@ -38,26 +45,41 @@ export function ContextToolbar(): React.ReactElement {
   const toggleSplitView = useAppStore((s) => s.toggleSplitView);
   const setSplitService = useAppStore((s) => s.setSplitService);
   const swapSplitPanes = useAppStore((s) => s.swapSplitPanes);
+  const setTileLayout = useAppStore((s) => s.setTileLayout);
+  const setTertiaryService = useAppStore((s) => s.setTertiaryService);
   const openModal = useAppStore((s) => s.openModal);
+  const captureActiveServiceLoginQr = useAppStore((s) => s.captureActiveServiceLoginQr);
   const deleteService = useAppStore((s) => s.deleteService);
 
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
   const activeWorkspace = getActiveWorkspace(config);
   const wsServices = activeWorkspace ? getWorkspaceServices(config, activeWorkspace.id) : [];
+  const effectiveLayout = resolveEffectiveTileLayout(activeWorkspace);
+  const isThreePane = isThreePaneLayout(effectiveLayout);
   const primaryService =
     wsServices.find((svc) => svc.id === activeWorkspace?.activeServiceId) ?? null;
-  const splitService = wsServices.find((svc) => svc.id === activeWorkspace?.splitServiceId) ?? null;
+  const splitService =
+    effectiveLayout !== 'single'
+      ? (wsServices.find((svc) => svc.id === activeWorkspace?.splitServiceId) ?? null)
+      : null;
+  const tertiaryService = isThreePane
+    ? (wsServices.find((svc) => svc.id === activeWorkspace?.tertiaryServiceId) ?? null)
+    : null;
 
   useEffect(() => {
     setConfirmRemoveId(null);
   }, [primaryService?.id]);
 
   const isPrimarySleeping = primaryService ? sleepingIds.includes(primaryService.id) : false;
+  const primaryMemoryMb = primaryService ? (serviceMetrics[primaryService.id]?.memoryMb ?? 0) : 0;
   const isPrimaryMuted = primaryService
     ? primaryService.isMuted || primaryService.audioMuted
     : false;
   const splitCandidates = wsServices.filter((svc) => svc.id !== primaryService?.id);
+  const tertiaryCandidates = wsServices.filter(
+    (svc) => svc.id !== primaryService?.id && svc.id !== splitService?.id,
+  );
 
   const handleCycleZoom = (): void => {
     if (!primaryService) {
@@ -84,6 +106,16 @@ export function ContextToolbar(): React.ReactElement {
               <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
                 {primaryService.name}
               </span>
+              {!isPrimarySleeping && primaryMemoryMb > 0 && (
+                <span
+                  data-testid="active-service-ram"
+                  title="Live renderer memory usage"
+                  className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px]
+                    font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  {`${Math.round(primaryMemoryMb)} MB`}
+                </span>
+              )}
               {splitService && (
                 <>
                   <span className="text-slate-400">+</span>
@@ -93,6 +125,20 @@ export function ContextToolbar(): React.ReactElement {
                   />
                   <span className="truncate font-medium text-violet-600 dark:text-violet-300">
                     {splitService.name}
+                  </span>
+                </>
+              )}
+              {tertiaryService && (
+                <>
+                  <span className="text-slate-400">+</span>
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: resolveEffectiveRecipe(tertiaryService).accentColor,
+                    }}
+                  />
+                  <span className="truncate font-medium text-emerald-600 dark:text-emerald-300">
+                    {tertiaryService.name}
                   </span>
                 </>
               )}
@@ -195,6 +241,25 @@ export function ContextToolbar(): React.ReactElement {
             disabled={!primaryService}
             onClick={() => {
               if (primaryService) {
+                captureActiveServiceLoginQr();
+                openModal('phoneLink');
+              }
+            }}
+            title="Link Phone Accounts (Approve Login via Android or QR Spotlight)"
+            aria-label="Link Phone"
+            data-testid="btn-toolbar-link-phone"
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-blue-600 transition
+              hover:bg-blue-500/10 disabled:opacity-40 dark:text-blue-400"
+          >
+            <span aria-hidden="true">📱</span>
+            <span className="hidden md:inline">Link Phone</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!primaryService}
+            onClick={() => {
+              if (primaryService) {
                 openModal('serviceCatalog', primaryService.id);
               }
             }}
@@ -270,6 +335,23 @@ export function ContextToolbar(): React.ReactElement {
             <span>Split View</span>
           </button>
 
+          <select
+            aria-label="Tile layout preset"
+            data-testid="select-tile-layout"
+            value={effectiveLayout}
+            onChange={(event) => setTileLayout(event.target.value as TileLayoutPreset)}
+            className="h-7 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-700
+              focus:border-violet-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800
+              dark:text-slate-200"
+          >
+            <option value="single">Single</option>
+            <option value="2-col">2-Col</option>
+            <option value="2-row">2-Row</option>
+            <option value="main-left-2">Main Left + 2</option>
+            <option value="main-right-2">Main Right + 2</option>
+            <option value="3-col">3-Col</option>
+          </select>
+
           {splitService && (
             <>
               <select
@@ -287,6 +369,24 @@ export function ContextToolbar(): React.ReactElement {
                   </option>
                 ))}
               </select>
+
+              {isThreePane && tertiaryService && (
+                <select
+                  aria-label="Tertiary pane service"
+                  data-testid="select-tertiary-service"
+                  value={tertiaryService.id}
+                  onChange={(event) => setTertiaryService(event.target.value)}
+                  className="h-7 rounded-md border border-slate-300 bg-white px-2 text-xs
+                    text-slate-700 focus:border-emerald-500 focus:outline-none
+                    dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  {tertiaryCandidates.map((svc) => (
+                    <option key={svc.id} value={svc.id}>
+                      {svc.name}
+                    </option>
+                  ))}
+                </select>
+              )}
 
               <button
                 type="button"
