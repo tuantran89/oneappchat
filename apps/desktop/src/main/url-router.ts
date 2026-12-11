@@ -13,9 +13,17 @@ const RECIPE_ROUTING_HOST_ALIASES: Record<Exclude<RecipeId, 'custom'>, readonly 
   telegram: ['web.telegram.org'],
   messenger: ['messenger.com', 'www.messenger.com'],
   whatsapp: ['web.whatsapp.com'],
+  instagram: ['www.instagram.com', 'instagram.com'],
+  'zalo-oa': ['oa.zalo.me'],
+  gmail: ['mail.google.com'],
+  outlook: ['outlook.office.com', 'outlook.live.com', 'outlook.cloud.microsoft'],
+  'google-calendar': ['calendar.google.com'],
+  'google-meet': ['meet.google.com'],
+  teams: ['teams.cloud.microsoft', 'teams.microsoft.com', 'teams.live.com'],
+  'google-drive': ['drive.google.com', 'docs.google.com'],
+  onedrive: ['onedrive.live.com', 'onedrive.com'],
   discord: ['discord.com', 'discordapp.com'],
   slack: ['app.slack.com', 'slack.com'],
-  teams: ['teams.cloud.microsoft', 'teams.microsoft.com', 'teams.live.com'],
 };
 
 /**

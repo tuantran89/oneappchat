@@ -1,6 +1,6 @@
 # OneChatApp
 
-OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android `io.onechatapp.mobile`) messaging workspace built with TypeScript, React 18, Tailwind CSS, Zustand, Electron `WebContentsView`, and Capacitor 6 + Jetpack WebKit `ProfileStore`. It brings Zalo, Telegram, Microsoft Teams, Messenger, WhatsApp, Discord, Slack, and custom HTTPS web apps into one focused shell with true multi-account session isolation, split view, smart hibernation, a cross-service Shared Media Shelf, and TLS-pinned PC ↔ Android Local Wi-Fi QR Sync.
+OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android `io.onechatapp.mobile`) messaging and productivity workspace built with TypeScript, React 18, Tailwind CSS, Zustand, Electron `WebContentsView`, and Capacitor 6 + Jetpack WebKit `ProfileStore`. It brings 16 grouped built-in recipes—Zalo, Zalo OA, Messenger, Telegram, WhatsApp, Instagram, Gmail, Outlook, Google Calendar, Google Meet, Microsoft Teams, Google Drive, OneDrive, Slack, Discord, and custom HTTPS web apps—into one focused shell with true multi-account session isolation, split & 3-pane tiling, smart hibernation, a cross-service Shared Media Shelf, and TLS-pinned PC ↔ Android Local Wi-Fi QR Sync.
 
 ## Key Features
 
@@ -98,13 +98,18 @@ You can also run the **Release** workflow manually via **Actions → Release →
 | `Ctrl+K` | Open Quick Switcher (jump to workspace, service, or action) |
 | `Ctrl+F` | Find in active service page |
 | `Ctrl+\` | Toggle Split View |
+| `Ctrl+1..9` | Switch directly to service 1 through 9 in the active workspace |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cycle to the next or previous service |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in, zoom out, or reset active service zoom to 100% |
 | `Ctrl+Shift+S` | Toggle Shared Media Shelf & Android LAN QR Sync drawer |
 | `Ctrl+Shift+N` | Toggle Notification Center drawer |
-| `Ctrl+Shift+Q` | Toggle Quick Snippets drawer |
-| `Ctrl+Shift+D` | Toggle Global Do Not Disturb |
-| `Ctrl+Shift+L` | Lock OneChatApp immediately (when PIN enabled) |
+| `Ctrl+Shift+P` | Toggle Quick Snippets drawer |
+| `Ctrl+Shift+M` | Toggle Global Do Not Disturb (DND) |
+| `Ctrl+Shift+B` | Toggle Privacy Blur shield |
+| `Ctrl+Shift+L` | Lock OneChatApp immediately (when PIN is enabled) |
 | `Ctrl+R` | Reload active service |
 | `Ctrl+,` | Open Settings |
+| `F1` / `Ctrl+/` | Open Keyboard Shortcuts & Help modal |
 
 ## API & Configuration Examples
 

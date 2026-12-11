@@ -32,20 +32,21 @@ onechatapp/
 flowchart LR
   subgraph Main["Electron Main Process"]
     CS["ConfigStore (Zod + atomic write)"]
-    VM["ViewManager (WebContentsView)"]
+    VM["ViewManager (WebContentsView + Preview Capture)"]
     SH["ClipboardBridge (CF_HDROP + drag)"]
     LAN["LanSyncServer (ECDSA P-256 HTTPS + QR)"]
     SEC["SecurityManager (scrypt PIN)"]
+    CONN["ConnectorRegistry (5 Native Providers)"]
   end
 
   subgraph Shell["Shell Renderer (React + Zustand)"]
-    UI["Workspace Rail, Sidebar, TopBar, Shelf & LAN QR Drawer"]
+    UI["Titlebar Workspace Bar, 200px Collapsible/Draggable Sidebar, Compact Pane Engine & Frozen-Preview Overlays"]
     SP["preload/shell.ts (window.onechat)"]
   end
 
-  subgraph Services["Isolated Service WebContentsViews"]
-    V1["Zalo (persist:service-zalo)"]
-    V2["Telegram (persist:service-tg)"]
+  subgraph Services["Isolated Service WebContentsViews (16-Recipe Grouped Catalog)"]
+    V1["Zalo / Zalo OA / Messenger / Instagram (persist:service-*)"]
+    V2["Gmail / Outlook / Calendar / Meet / Teams / Drive / OneDrive"]
     SVP["preload/service.ts (Badge + Nonce Guard)"]
   end
 
@@ -55,6 +56,13 @@ flowchart LR
   V2 --- SVP
   SVP -->|service:badge / service:notification| Main
 ```
+
+### Key Desktop Shell & Shared Contract Architecture (`packages/shared` & `apps/desktop`)
+- **Titlebar Workspace Bar & 200px Collapsible/Draggable Sidebar**: Top custom titlebar houses workspace switchers and status controls, paired with a `200px` sidebar (`AppSettings.sidebarCollapsed`) supporting drag-and-drop service reordering and quick collapse to maximize chat real estate.
+- **Floating Overlays with Frozen-Frame Preview**: Opening modals, the Quick Switcher (`Ctrl+K`), or Privacy Blur (`Ctrl+Shift+B`) captures a frozen preview snapshot (`IPC_CHANNELS.VIEWS_CAPTURE_PREVIEW` / `views.capturePreviews()`) before suspending native `WebContentsView` surfaces so overlays render crisply over dimmed/blurred service context without Electron z-order occlusion.
+- **Responsive `<700px` Compact Pane Engine**: Each `ServiceInstance` supports `desktopPaneMode` (`'auto' | 'compact' | 'desktop'`), automatically adapting narrow split panes (`<700px`, including `'2-top-1-bottom'` 3-pane tiling) into compact layouts without clipping composers.
+- **16-Recipe Grouped Catalog (`SERVICE_CATALOG_GROUPS`)**: Organizes 16 built-in recipes across 6 Vietnamese categories (`Nhắn tin`, `Email`, `Lịch và họp`, `File`, `Nhóm làm việc`, `Khác`) with `ssoProvider` metadata (`'google' | 'microsoft'`), Vietnamese `suggestedNames`, defensive badge detectors, and cross-service URL routing.
+- **5-Provider Native `ConnectorRegistry`**: Extends native protocol connectors across `telegram` (Bot API + interactive MTProto `telegram-code` / `telegram-password` auth steps), `slack`, `discord`, `microsoft-graph`, and `google` (`oauth-browser` step) via unified `CONNECTORS_CONNECT` and `CONNECTORS_AUTH_STEP` IPC channels.
 
 ## 3. Android Multi-Profile Engine & Google Play Flavors (`apps/mobile`)
 

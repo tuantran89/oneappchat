@@ -110,6 +110,72 @@ export const RECIPE_BADGE_TARGETS: Record<RecipeId, RecipeBadgeTarget> = {
     ],
     attributes: OBSERVED_BADGE_ATTRIBUTES,
   },
+  instagram: {
+    containerSelectors: ['[role="navigation"]', '[aria-label*="Direct" i]', 'main'],
+    badgeSelectors: [
+      'a[href*="/direct/"] [aria-label]',
+      '[data-testid*="unread"]',
+      '[aria-label*="unread" i]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  'zalo-oa': {
+    containerSelectors: [
+      '#conversationListId',
+      '#sidebarNav',
+      '[data-id="div_Main_TabMsg"]',
+      '[role="navigation"]',
+    ],
+    badgeSelectors: [
+      '[data-id*="unread"]',
+      '.conv-unread',
+      '.unread-count',
+      '[class*="badge-unread"]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  gmail: {
+    containerSelectors: ['[role="navigation"]', '.ain', '.TK'],
+    badgeSelectors: ['.bsU', '[aria-label*="unread" i]'],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  outlook: {
+    containerSelectors: ['[role="navigation"]', '[aria-label*="Folders" i]', 'aside'],
+    badgeSelectors: [
+      '[class*="unreadCount"]',
+      '[aria-label*="unread" i]',
+      'span[title*="unread" i]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  'google-calendar': {
+    containerSelectors: ['[role="banner"]', '[role="navigation"]', 'aside'],
+    badgeSelectors: ['[data-onechat-unread]', '[aria-label*="unread" i]'],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  'google-meet': {
+    containerSelectors: ['[role="main"]', '[role="navigation"]', 'aside'],
+    badgeSelectors: [
+      '[data-onechat-unread]',
+      '[aria-label*="waiting" i]',
+      '[aria-label*="unread" i]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  'google-drive': {
+    containerSelectors: ['[role="navigation"]', '[role="main"]', 'aside'],
+    badgeSelectors: [
+      '[data-onechat-unread]',
+      '[data-testid*="unread"]',
+      '[aria-label*="unread" i]',
+    ],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
+  onedrive: {
+    containerSelectors: ['[role="navigation"]', '[role="main"]', 'aside'],
+    badgeSelectors: ['[data-onechat-unread]', '[class*="unread"]', '[aria-label*="unread" i]'],
+    attributes: OBSERVED_BADGE_ATTRIBUTES,
+  },
   custom: {
     containerSelectors: ['nav', '[role="navigation"]', 'aside'],
     badgeSelectors: ['[data-onechat-unread]'],
@@ -369,6 +435,151 @@ export function detectTeamsBadge(doc: Document, title: string): BadgeCount {
 }
 
 /**
+ * Detect unread counts for Instagram Direct (`https://www.instagram.com/direct/inbox/`).
+ */
+export function detectInstagramBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const unreadNodes = safeQueryAll(
+    doc,
+    'a[href*="/direct/"] [aria-label], [data-testid*="unread"], [aria-label*="unread" i]',
+  );
+  const domDirect = sumElementCounts(unreadNodes);
+  return {
+    direct: Math.max(titleDirect, domDirect),
+    indirect: 0,
+  };
+}
+
+/**
+ * Detect unread counts for Zalo Official Account (`https://oa.zalo.me/chatv2`).
+ */
+export function detectZaloOaBadge(doc: Document, title: string): BadgeCount {
+  return detectZaloBadge(doc, title);
+}
+
+/**
+ * Detect unread inbox counts for Gmail Web (`https://mail.google.com`).
+ * Supports title patterns like `"Inbox (3) - user@gmail.com - Gmail"`, `.bsU`, and aria-labels.
+ */
+export function detectGmailBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const bsuNodes = safeQueryAll(doc, '.bsU');
+  const bsuCount = sumElementCounts(bsuNodes);
+  if (bsuCount > 0) {
+    return {
+      direct: Math.max(titleDirect, bsuCount),
+      indirect: 0,
+    };
+  }
+  const ariaNodes = safeQueryAll(doc, '[aria-label*="unread" i]');
+  const ariaCount = sumElementCounts(ariaNodes);
+  return {
+    direct: Math.max(titleDirect, ariaCount),
+    indirect: 0,
+  };
+}
+
+/**
+ * Detect unread counts for Microsoft Outlook Web (`https://outlook.office.com/mail/`).
+ */
+export function detectOutlookBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const countNodes = safeQueryAll(
+    doc,
+    '[class*="unreadCount"], [aria-label*="unread" i], span[title*="unread" i]',
+  );
+  const domDirect = sumElementCounts(countNodes);
+  return {
+    direct: Math.max(titleDirect, domDirect),
+    indirect: 0,
+  };
+}
+
+/**
+ * Detect reminder/unread indicators for Google Calendar (`https://calendar.google.com`).
+ */
+export function detectGoogleCalendarBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const customNodes = safeQueryAll(doc, '[data-onechat-unread]');
+  const attrDirect = customNodes.reduce(
+    (sum, el) => sum + parsePositiveInt(el.getAttribute('data-onechat-unread')),
+    0,
+  );
+  const ariaNodes = safeQueryAll(doc, '[aria-label*="unread" i]');
+  const domDirect = Math.max(sanitizeCount(attrDirect), sumElementCounts(ariaNodes));
+  return {
+    direct: Math.max(titleDirect, domDirect),
+    indirect: 0,
+  };
+}
+
+/**
+ * Detect participant/chat badge indicators for Google Meet (`https://meet.google.com`).
+ */
+export function detectGoogleMeetBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const unreadNodes = safeQueryAll(
+    doc,
+    '[data-onechat-unread], [aria-label*="waiting" i], [aria-label*="unread" i]',
+  );
+  const attrDirect = unreadNodes.reduce((sum, el) => {
+    const customVal = parsePositiveInt(el.getAttribute('data-onechat-unread'));
+    if (customVal > 0) {
+      return sum + customVal;
+    }
+    return sum + parsePositiveInt(el.getAttribute('aria-label'));
+  }, 0);
+  return {
+    direct: Math.max(titleDirect, sanitizeCount(attrDirect)),
+    indirect: 0,
+  };
+}
+
+/**
+ * Detect activity/notification counts for Google Drive (`https://drive.google.com`).
+ */
+export function detectGoogleDriveBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const unreadNodes = safeQueryAll(
+    doc,
+    '[data-onechat-unread], [data-testid*="unread"], [aria-label*="unread" i]',
+  );
+  const customDirect = unreadNodes.reduce((sum, el) => {
+    const customVal = parsePositiveInt(el.getAttribute('data-onechat-unread'));
+    if (customVal > 0) {
+      return sum + customVal;
+    }
+    return sum + parsePositiveInt(el.textContent) + parsePositiveInt(el.getAttribute('aria-label'));
+  }, 0);
+  return {
+    direct: Math.max(titleDirect, sanitizeCount(customDirect)),
+    indirect: 0,
+  };
+}
+
+/**
+ * Detect activity/notification counts for Microsoft OneDrive (`https://onedrive.live.com`).
+ */
+export function detectOnedriveBadge(doc: Document, title: string): BadgeCount {
+  const titleDirect = parseTitleBadgeCount(title);
+  const unreadNodes = safeQueryAll(
+    doc,
+    '[data-onechat-unread], [class*="unread"], [aria-label*="unread" i]',
+  );
+  const customDirect = unreadNodes.reduce((sum, el) => {
+    const customVal = parsePositiveInt(el.getAttribute('data-onechat-unread'));
+    if (customVal > 0) {
+      return sum + customVal;
+    }
+    return sum + parsePositiveInt(el.textContent) + parsePositiveInt(el.getAttribute('aria-label'));
+  }, 0);
+  return {
+    direct: Math.max(titleDirect, sanitizeCount(customDirect)),
+    indirect: 0,
+  };
+}
+
+/**
  * Detect unread counts for custom web apps via title conventions or data attributes.
  */
 export function detectCustomBadge(doc: Document, title: string): BadgeCount {
@@ -416,6 +627,22 @@ export function detectBadgeCount(
         return detectSlackBadge(doc, resolvedTitle);
       case 'teams':
         return detectTeamsBadge(doc, resolvedTitle);
+      case 'instagram':
+        return detectInstagramBadge(doc, resolvedTitle);
+      case 'zalo-oa':
+        return detectZaloOaBadge(doc, resolvedTitle);
+      case 'gmail':
+        return detectGmailBadge(doc, resolvedTitle);
+      case 'outlook':
+        return detectOutlookBadge(doc, resolvedTitle);
+      case 'google-calendar':
+        return detectGoogleCalendarBadge(doc, resolvedTitle);
+      case 'google-meet':
+        return detectGoogleMeetBadge(doc, resolvedTitle);
+      case 'google-drive':
+        return detectGoogleDriveBadge(doc, resolvedTitle);
+      case 'onedrive':
+        return detectOnedriveBadge(doc, resolvedTitle);
       case 'custom':
       default:
         return detectCustomBadge(doc, resolvedTitle);

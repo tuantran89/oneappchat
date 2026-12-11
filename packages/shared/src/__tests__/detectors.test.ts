@@ -7,12 +7,20 @@ import {
   detectBadgeCount,
   detectCustomBadge,
   detectDiscordBadge,
+  detectGmailBadge,
+  detectGoogleCalendarBadge,
+  detectGoogleDriveBadge,
+  detectGoogleMeetBadge,
+  detectInstagramBadge,
   detectMessengerBadge,
+  detectOnedriveBadge,
+  detectOutlookBadge,
   detectSlackBadge,
   detectTeamsBadge,
   detectTelegramBadge,
   detectWhatsappBadge,
   detectZaloBadge,
+  detectZaloOaBadge,
   parsePositiveInt,
   parseTitleBadgeCount,
 } from '../index';
@@ -24,7 +32,8 @@ describe('@onechat/shared badge detectors', () => {
   });
 
   describe('RECIPE_BADGE_TARGETS metadata', () => {
-    it('defines container, badge, and attribute selectors for all 8 recipes', () => {
+    it('defines container, badge, and attribute selectors for all 16 recipes', () => {
+      expect(SERVICE_CATALOG).toHaveLength(16);
       for (const recipe of SERVICE_CATALOG) {
         const target = RECIPE_BADGE_TARGETS[recipe.id];
         expect(target).toBeDefined();
@@ -73,7 +82,7 @@ describe('@onechat/shared badge detectors', () => {
     });
   });
 
-  describe('all 8 recipe detectors', () => {
+  describe('all 16 recipe detectors', () => {
     it('detects Zalo direct, muted, and title counts', () => {
       document.body.innerHTML = `
         <div class="conv-unread">3</div>
@@ -180,6 +189,61 @@ describe('@onechat/shared badge detectors', () => {
       });
     });
 
+    it('detects Instagram Direct unread counts from DOM and title', () => {
+      document.body.innerHTML = `
+        <a href="/direct/inbox/"><span aria-label="4 unread messages"></span></a>
+      `;
+      expect(detectInstagramBadge(document, 'Instagram')).toEqual({ direct: 4, indirect: 0 });
+      expect(detectInstagramBadge(document, '(7) Instagram')).toEqual({ direct: 7, indirect: 0 });
+    });
+
+    it('detects Zalo OA unread counts using Zalo badge selectors', () => {
+      document.body.innerHTML = `<div class="conv-unread">6</div>`;
+      expect(detectZaloOaBadge(document, 'Zalo OA')).toEqual({ direct: 6, indirect: 0 });
+    });
+
+    it('detects Gmail inbox unread counts from Inbox title, .bsU, and aria-label', () => {
+      expect(detectGmailBadge(document, 'Inbox (3) - user@gmail.com - Gmail')).toEqual({
+        direct: 3,
+        indirect: 0,
+      });
+
+      document.body.innerHTML = `<div class="bsU">11</div>`;
+      expect(detectGmailBadge(document, 'Gmail')).toEqual({ direct: 11, indirect: 0 });
+
+      document.body.innerHTML = `<span aria-label="5 unread"></span>`;
+      expect(detectGmailBadge(document, 'Gmail')).toEqual({ direct: 5, indirect: 0 });
+    });
+
+    it('detects Outlook unread counts from DOM and title', () => {
+      document.body.innerHTML = `<span class="unreadCount">8</span>`;
+      expect(detectOutlookBadge(document, 'Outlook')).toEqual({ direct: 8, indirect: 0 });
+      expect(detectOutlookBadge(document, '(12) Mail - Outlook')).toEqual({
+        direct: 12,
+        indirect: 0,
+      });
+    });
+
+    it('detects Google Calendar, Meet, Drive, and OneDrive badges defensively', () => {
+      document.body.innerHTML = `<span data-onechat-unread="2"></span>`;
+      expect(detectGoogleCalendarBadge(document, 'Google Calendar')).toEqual({
+        direct: 2,
+        indirect: 0,
+      });
+
+      document.body.innerHTML = `<span aria-label="3 waiting to join"></span>`;
+      expect(detectGoogleMeetBadge(document, 'Meet')).toEqual({ direct: 3, indirect: 0 });
+
+      document.body.innerHTML = `<span data-testid="unread-count">4</span>`;
+      expect(detectGoogleDriveBadge(document, 'My Drive - Google Drive')).toEqual({
+        direct: 4,
+        indirect: 0,
+      });
+
+      document.body.innerHTML = `<span class="unread-badge">5</span>`;
+      expect(detectOnedriveBadge(document, '(1) OneDrive')).toEqual({ direct: 5, indirect: 0 });
+    });
+
     it('detects Custom web app badges via data-onechat-unread and title markers', () => {
       document.body.innerHTML = `
         <span data-onechat-unread="5"></span>
@@ -197,12 +261,20 @@ describe('@onechat/shared badge detectors', () => {
   });
 
   describe('detectBadgeCount dispatcher and error isolation', () => {
-    it('dispatches all 8 recipes and falls back to custom for unknown ids', () => {
+    it('dispatches all 16 recipes and falls back to custom for unknown ids', () => {
       document.title = '(5) Chat';
       expect(detectBadgeCount('zalo', document)).toEqual({ direct: 5, indirect: 0 });
       expect(detectBadgeCount('telegram', document)).toEqual({ direct: 5, indirect: 0 });
       expect(detectBadgeCount('messenger', document)).toEqual({ direct: 5, indirect: 0 });
       expect(detectBadgeCount('whatsapp', document)).toEqual({ direct: 5, indirect: 0 });
+      expect(detectBadgeCount('instagram', document)).toEqual({ direct: 5, indirect: 0 });
+      expect(detectBadgeCount('zalo-oa', document)).toEqual({ direct: 5, indirect: 0 });
+      expect(detectBadgeCount('gmail', document)).toEqual({ direct: 5, indirect: 0 });
+      expect(detectBadgeCount('outlook', document)).toEqual({ direct: 5, indirect: 0 });
+      expect(detectBadgeCount('google-calendar', document)).toEqual({ direct: 5, indirect: 0 });
+      expect(detectBadgeCount('google-meet', document)).toEqual({ direct: 5, indirect: 0 });
+      expect(detectBadgeCount('google-drive', document)).toEqual({ direct: 5, indirect: 0 });
+      expect(detectBadgeCount('onedrive', document)).toEqual({ direct: 5, indirect: 0 });
       expect(detectBadgeCount('discord', document)).toEqual({ direct: 5, indirect: 0 });
       expect(detectBadgeCount('slack', document)).toEqual({ direct: 5, indirect: 0 });
       expect(detectBadgeCount('teams', document)).toEqual({ direct: 5, indirect: 0 });

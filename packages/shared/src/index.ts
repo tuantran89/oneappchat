@@ -5,12 +5,20 @@ import {
   detectBadgeCount,
   detectCustomBadge,
   detectDiscordBadge,
+  detectGmailBadge,
+  detectGoogleCalendarBadge,
+  detectGoogleDriveBadge,
+  detectGoogleMeetBadge,
+  detectInstagramBadge,
   detectMessengerBadge,
+  detectOnedriveBadge,
+  detectOutlookBadge,
   detectSlackBadge,
   detectTeamsBadge,
   detectTelegramBadge,
   detectWhatsappBadge,
   detectZaloBadge,
+  detectZaloOaBadge,
   parsePositiveInt,
   parseTitleBadgeCount,
 } from './detectors';
@@ -22,22 +30,51 @@ export {
   detectBadgeCount,
   detectCustomBadge,
   detectDiscordBadge,
+  detectGmailBadge,
+  detectGoogleCalendarBadge,
+  detectGoogleDriveBadge,
+  detectGoogleMeetBadge,
+  detectInstagramBadge,
   detectMessengerBadge,
+  detectOnedriveBadge,
+  detectOutlookBadge,
   detectSlackBadge,
   detectTeamsBadge,
   detectTelegramBadge,
   detectWhatsappBadge,
   detectZaloBadge,
+  detectZaloOaBadge,
   parsePositiveInt,
   parseTitleBadgeCount,
 };
 export type { RecipeBadgeTarget };
 
 /**
- * Supported built-in messaging recipe identifiers plus generic custom web apps.
+ * Supported built-in messaging, productivity, and generic custom web app recipe identifiers.
  */
 export type RecipeId =
-  'zalo' | 'telegram' | 'messenger' | 'whatsapp' | 'discord' | 'slack' | 'teams' | 'custom';
+  | 'zalo'
+  | 'telegram'
+  | 'messenger'
+  | 'whatsapp'
+  | 'instagram'
+  | 'zalo-oa'
+  | 'gmail'
+  | 'outlook'
+  | 'google-calendar'
+  | 'google-meet'
+  | 'teams'
+  | 'google-drive'
+  | 'onedrive'
+  | 'slack'
+  | 'discord'
+  | 'custom';
+
+/**
+ * Category grouping identifier for organizing built-in recipes in catalog pickers.
+ */
+export type RecipeCategoryId =
+  'messaging' | 'email' | 'calendar-meet' | 'files' | 'teamwork' | 'other';
 
 /**
  * Mobile WebView layout and User-Agent adaptation mode for phone/tablet screens.
@@ -50,18 +87,35 @@ export type MobileDisplayMode = 'auto' | 'mobile-responsive' | 'desktop-focus' |
 export type ResolvedMobileDisplayMode = Exclude<MobileDisplayMode, 'auto'>;
 
 /**
- * Static definition describing how a messaging web app is hosted and configured.
+ * Desktop viewport pane layout mode controlling responsive/compact vs wide desktop rendering.
+ */
+export type DesktopPaneMode = 'auto' | 'compact' | 'desktop';
+
+/**
+ * Static definition describing how a messaging or productivity web app is hosted and configured.
  */
 export interface ServiceRecipe {
   id: RecipeId;
   name: string;
   shortCode: string;
+  category: RecipeCategoryId;
   defaultUrl: string;
   accentColor: string;
   allowedAuthHosts: string[];
   stripElectronFromUA: boolean;
   defaultHibernationMinutes: number;
   defaultMobileMode: ResolvedMobileDisplayMode;
+  ssoProvider?: 'google' | 'microsoft';
+  suggestedNames?: readonly string[];
+}
+
+/**
+ * Named category group of built-in service recipes for UI catalog rendering.
+ */
+export interface ServiceCatalogGroup {
+  id: RecipeCategoryId;
+  label: string;
+  recipes: readonly ServiceRecipe[];
 }
 
 /**
@@ -128,7 +182,7 @@ export type WorkspaceFocusOverride = 'auto' | 'force-active' | 'force-quiet';
  * Supported 1-to-3 pane tiling presets for a workspace viewport.
  */
 export type TileLayoutPreset =
-  'single' | '2-col' | '2-row' | '3-col' | 'main-left-2' | 'main-right-2';
+  'single' | '2-col' | '2-row' | '3-col' | 'main-left-2' | 'main-right-2' | '2-top-1-bottom';
 
 /**
  * Payload emitted when an external link is internally routed to an already-configured service.
@@ -154,6 +208,7 @@ export interface ServiceInstance {
   zoomFactor: number;
   hibernationMinutes: number;
   mobileDisplayMode?: MobileDisplayMode;
+  desktopPaneMode?: DesktopPaneMode;
   profileMode?: ServiceProfileMode;
   profileId?: string | null;
   proxy?: ProxyConfig;
@@ -275,6 +330,8 @@ export interface AppSettings {
   internalUrlRoutingEnabled?: boolean;
   globalCaptureEnabled?: boolean;
   globalCaptureHotkey?: string;
+  sidebarCollapsed?: boolean;
+  splitHintDismissed?: boolean;
 }
 
 /**
@@ -329,6 +386,19 @@ export type ShortcutCommand =
   | 'toggle-snippets'
   | 'toggle-split-view'
   | 'toggle-dnd'
+  | 'toggle-privacy-blur'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'zoom-reset'
+  | 'switch-service-1'
+  | 'switch-service-2'
+  | 'switch-service-3'
+  | 'switch-service-4'
+  | 'switch-service-5'
+  | 'switch-service-6'
+  | 'switch-service-7'
+  | 'switch-service-8'
+  | 'switch-service-9'
   | 'reload-service'
   | 'reset-active-session'
   | 'add-service'
@@ -337,6 +407,112 @@ export type ShortcutCommand =
   | 'open-help'
   | 'next-service'
   | 'prev-service';
+
+/**
+ * Metadata row describing a canonical desktop keyboard shortcut for help overlays and docs.
+ */
+export interface DesktopShortcutEntry {
+  keys: string;
+  command: string;
+  descriptionVi: string;
+  descriptionEn: string;
+}
+
+/**
+ * Canonical desktop keyboard shortcut table synchronized with main-process interceptors and docs.
+ */
+export const DESKTOP_SHORTCUT_TABLE: readonly DesktopShortcutEntry[] = [
+  {
+    keys: 'Ctrl+K',
+    command: 'quick-switcher',
+    descriptionVi: 'Mở Quick Switcher (chuyển nhanh workspace, dịch vụ, lệnh)',
+    descriptionEn: 'Open Quick Switcher (jump to workspace, service, or action)',
+  },
+  {
+    keys: 'Ctrl+F',
+    command: 'find-in-page',
+    descriptionVi: 'Tìm kiếm trong trang dịch vụ đang mở',
+    descriptionEn: 'Find in active service page',
+  },
+  {
+    keys: 'Ctrl+\\',
+    command: 'toggle-split-view',
+    descriptionVi: 'Bật/tắt chế độ chia đôi màn hình (Split View)',
+    descriptionEn: 'Toggle Split View',
+  },
+  {
+    keys: 'Ctrl+1..9',
+    command: 'switch-service-1..9',
+    descriptionVi: 'Chuyển nhanh sang dịch vụ thứ 1 đến 9 trong workspace',
+    descriptionEn: 'Switch directly to service 1 through 9 in the active workspace',
+  },
+  {
+    keys: 'Ctrl+Tab / Ctrl+Shift+Tab',
+    command: 'next-service / prev-service',
+    descriptionVi: 'Chuyển tới dịch vụ tiếp theo hoặc trước đó',
+    descriptionEn: 'Cycle to the next or previous service',
+  },
+  {
+    keys: 'Ctrl++ / Ctrl+- / Ctrl+0',
+    command: 'zoom-in / zoom-out / zoom-reset',
+    descriptionVi: 'Phóng to, thu nhỏ hoặc đặt lại mức thu phóng 100%',
+    descriptionEn: 'Zoom in, zoom out, or reset active service zoom to 100%',
+  },
+  {
+    keys: 'Ctrl+Shift+S',
+    command: 'toggle-shelf',
+    descriptionVi: 'Mở/đóng Ngăn media chung (Shared Media Shelf & LAN QR)',
+    descriptionEn: 'Toggle Shared Media Shelf & Android LAN QR Sync drawer',
+  },
+  {
+    keys: 'Ctrl+Shift+N',
+    command: 'toggle-notifications',
+    descriptionVi: 'Mở/đóng Trung tâm thông báo',
+    descriptionEn: 'Toggle Notification Center drawer',
+  },
+  {
+    keys: 'Ctrl+Shift+P',
+    command: 'toggle-snippets',
+    descriptionVi: 'Mở/đóng Ngăn mẫu câu trả lời nhanh (Quick Snippets)',
+    descriptionEn: 'Toggle Quick Snippets drawer',
+  },
+  {
+    keys: 'Ctrl+Shift+M',
+    command: 'toggle-dnd',
+    descriptionVi: 'Bật/tắt chế độ Không làm phiền toàn cục (DND)',
+    descriptionEn: 'Toggle Global Do Not Disturb (DND)',
+  },
+  {
+    keys: 'Ctrl+Shift+B',
+    command: 'toggle-privacy-blur',
+    descriptionVi: 'Bật/tắt làm mờ riêng tư (Privacy Blur)',
+    descriptionEn: 'Toggle Privacy Blur shield',
+  },
+  {
+    keys: 'Ctrl+Shift+L',
+    command: 'lock-app',
+    descriptionVi: 'Khóa OneChatApp ngay lập tức (khi bật mã PIN)',
+    descriptionEn: 'Lock OneChatApp immediately (when PIN is enabled)',
+  },
+  {
+    keys: 'Ctrl+R',
+    command: 'reload-service',
+    descriptionVi: 'Tải lại dịch vụ đang mở',
+    descriptionEn: 'Reload active service',
+  },
+  {
+    keys: 'Ctrl+,',
+    command: 'open-settings',
+    descriptionVi: 'Mở Cài đặt',
+    descriptionEn: 'Open Settings',
+  },
+  {
+    keys: 'F1 / Ctrl+/',
+    command: 'open-help',
+    descriptionVi: 'Mở Bảng phím tắt & Trợ giúp',
+    descriptionEn: 'Open Keyboard Shortcuts & Help modal',
+  },
+];
 
 /**
  * Map of service IDs to unread badge counts.
@@ -595,7 +771,13 @@ export interface BroadcastShelfResult {
 /**
  * Supported native protocol connector identifiers (closed platforms stay on WebView).
  */
-export type NativeConnectorId = 'telegram';
+export type NativeConnectorId = 'telegram' | 'slack' | 'discord' | 'microsoft-graph' | 'google';
+
+/**
+ * Interactive multi-step authentication state reported by a native connector.
+ */
+export type NativeConnectorAuthStep =
+  'none' | 'telegram-code' | 'telegram-password' | 'oauth-browser';
 
 /**
  * Connection lifecycle snapshot for a native protocol connector.
@@ -608,18 +790,67 @@ export interface NativeConnectorStatus {
   linkedServiceId: string | null;
   lastSyncAt: string | null;
   error: string | null;
+  authStep?: NativeConnectorAuthStep;
 }
 
 /**
  * Configuration input for connecting the native Telegram connector (Bot API or MTProto hook).
  */
 export interface TelegramConnectorConfigInput {
+  mode?: 'bot' | 'mtproto';
   botToken?: string;
   apiBaseUrl?: string;
   linkedServiceId?: string | null;
   apiId?: number;
   apiHash?: string;
   sessionString?: string;
+  phoneNumber?: string;
+  phoneCode?: string;
+  password?: string;
+}
+
+/**
+ * Configuration input for connecting the native Slack connector.
+ */
+export interface SlackConnectorConfigInput {
+  token: string;
+  appToken?: string;
+  linkedServiceId?: string | null;
+}
+
+/**
+ * Configuration input for connecting the native Discord connector.
+ */
+export interface DiscordConnectorConfigInput {
+  botToken: string;
+  channelIds?: string[];
+  linkedServiceId?: string | null;
+}
+
+/**
+ * Configuration input for connecting the Microsoft Graph native connector.
+ */
+export interface MicrosoftGraphConnectorConfigInput {
+  clientId?: string;
+  tenantId?: string;
+  linkedServiceId?: string | null;
+}
+
+/**
+ * Configuration input for connecting the Google native connector.
+ */
+export interface GoogleConnectorConfigInput {
+  clientId?: string;
+  clientSecret?: string;
+  linkedServiceId?: string | null;
+}
+
+/**
+ * Follow-up authentication step payload submitted during interactive connector login.
+ */
+export interface ConnectorAuthStepInput {
+  code?: string;
+  password?: string;
 }
 
 /**
@@ -689,6 +920,7 @@ export interface OneChatApi {
     ) => Promise<FindInPageResult>;
     stopFindInPage: (serviceId: string) => Promise<void>;
     insertText: (serviceId: string, text: string) => Promise<boolean>;
+    capturePreviews?: () => Promise<Record<string, string>>;
   };
   shelf: {
     list: () => Promise<SharedShelfItem[]>;
@@ -708,6 +940,11 @@ export interface OneChatApi {
   connectors?: {
     getStatuses: () => Promise<NativeConnectorStatus[]>;
     connectTelegram: (input: TelegramConnectorConfigInput) => Promise<NativeConnectorStatus>;
+    connect?: (connectorId: NativeConnectorId, input: unknown) => Promise<NativeConnectorStatus>;
+    submitAuthStep?: (
+      connectorId: NativeConnectorId,
+      input: ConnectorAuthStepInput,
+    ) => Promise<NativeConnectorStatus>;
     disconnect: (connectorId: NativeConnectorId) => Promise<NativeConnectorStatus>;
     listThreads: (connectorId?: NativeConnectorId) => Promise<NativeChatThread[]>;
     listMessages: (
@@ -810,35 +1047,40 @@ export const COMMON_SSO_AUTH_HOSTS: readonly string[] = [
 ];
 
 /**
- * Built-in messaging service recipes keyed by RecipeId.
+ * Built-in messaging and productivity service recipes keyed by RecipeId.
  */
 export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
   zalo: {
     id: 'zalo',
     name: 'Zalo',
     shortCode: 'ZL',
+    category: 'messaging',
     defaultUrl: 'https://chat.zalo.me',
     accentColor: '#0068FF',
     allowedAuthHosts: ['chat.zalo.me', 'id.zalo.me', 'zalo.me', 'accounts.zalo.me'],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Zalo công việc', 'Zalo cá nhân'],
   },
   telegram: {
     id: 'telegram',
     name: 'Telegram',
     shortCode: 'TG',
+    category: 'messaging',
     defaultUrl: 'https://web.telegram.org/a/',
     accentColor: '#229ED9',
     allowedAuthHosts: ['web.telegram.org', 'telegram.org', 'oauth.telegram.org'],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Telegram công việc', 'Telegram cá nhân'],
   },
   messenger: {
     id: 'messenger',
     name: 'Messenger',
     shortCode: 'MS',
+    category: 'messaging',
     defaultUrl: 'https://www.messenger.com',
     accentColor: '#0084FF',
     allowedAuthHosts: [
@@ -852,44 +1094,142 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Messenger cá nhân', 'Messenger công việc'],
   },
   whatsapp: {
     id: 'whatsapp',
     name: 'WhatsApp',
     shortCode: 'WA',
+    category: 'messaging',
     defaultUrl: 'https://web.whatsapp.com',
     accentColor: '#25D366',
     allowedAuthHosts: ['web.whatsapp.com', 'whatsapp.com'],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['WhatsApp công việc', 'WhatsApp cá nhân'],
   },
-  discord: {
-    id: 'discord',
-    name: 'Discord',
-    shortCode: 'DC',
-    defaultUrl: 'https://discord.com/app',
-    accentColor: '#5865F2',
-    allowedAuthHosts: ['discord.com', 'discordapp.com', 'cdn.discordapp.com'],
+  instagram: {
+    id: 'instagram',
+    name: 'Instagram',
+    shortCode: 'IG',
+    category: 'messaging',
+    defaultUrl: 'https://www.instagram.com/direct/inbox/',
+    accentColor: '#E1306C',
+    allowedAuthHosts: [
+      'www.instagram.com',
+      'instagram.com',
+      'www.facebook.com',
+      'facebook.com',
+      'm.facebook.com',
+      'login.facebook.com',
+    ],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Instagram cá nhân', 'Instagram Shop'],
   },
-  slack: {
-    id: 'slack',
-    name: 'Slack',
-    shortCode: 'SL',
-    defaultUrl: 'https://app.slack.com/client',
-    accentColor: '#611F69',
-    allowedAuthHosts: ['app.slack.com', 'slack.com', ...COMMON_SSO_AUTH_HOSTS],
+  'zalo-oa': {
+    id: 'zalo-oa',
+    name: 'Zalo OA',
+    shortCode: 'OA',
+    category: 'messaging',
+    defaultUrl: 'https://oa.zalo.me/chatv2',
+    accentColor: '#005AE0',
+    allowedAuthHosts: ['oa.zalo.me', 'id.zalo.me', 'zalo.me', 'chat.zalo.me', 'accounts.zalo.me'],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Zalo OA CSKH', 'Zalo OA Marketing'],
+  },
+  gmail: {
+    id: 'gmail',
+    name: 'Gmail',
+    shortCode: 'GM',
+    category: 'email',
+    ssoProvider: 'google',
+    defaultUrl: 'https://mail.google.com',
+    accentColor: '#EA4335',
+    allowedAuthHosts: [
+      'mail.google.com',
+      'accounts.google.com',
+      'myaccount.google.com',
+      'google.com',
+      ...COMMON_SSO_AUTH_HOSTS,
+    ],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Gmail công việc', 'Gmail cá nhân'],
+  },
+  outlook: {
+    id: 'outlook',
+    name: 'Outlook',
+    shortCode: 'OL',
+    category: 'email',
+    ssoProvider: 'microsoft',
+    defaultUrl: 'https://outlook.office.com/mail/',
+    accentColor: '#0078D4',
+    allowedAuthHosts: [
+      'outlook.office.com',
+      'outlook.live.com',
+      'outlook.cloud.microsoft',
+      'office.com',
+      'office365.com',
+      'live.com',
+      'microsoft.com',
+      'microsoftonline.com',
+      ...COMMON_SSO_AUTH_HOSTS,
+    ],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Outlook công việc', 'Outlook cá nhân'],
+  },
+  'google-calendar': {
+    id: 'google-calendar',
+    name: 'Google Calendar',
+    shortCode: 'GC',
+    category: 'calendar-meet',
+    ssoProvider: 'google',
+    defaultUrl: 'https://calendar.google.com',
+    accentColor: '#1A73E8',
+    allowedAuthHosts: [
+      'calendar.google.com',
+      'accounts.google.com',
+      'google.com',
+      ...COMMON_SSO_AUTH_HOSTS,
+    ],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Lịch công việc', 'Lịch cá nhân'],
+  },
+  'google-meet': {
+    id: 'google-meet',
+    name: 'Google Meet',
+    shortCode: 'MT',
+    category: 'calendar-meet',
+    ssoProvider: 'google',
+    defaultUrl: 'https://meet.google.com',
+    accentColor: '#00897B',
+    allowedAuthHosts: [
+      'meet.google.com',
+      'accounts.google.com',
+      'google.com',
+      ...COMMON_SSO_AUTH_HOSTS,
+    ],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Google Meet công việc', 'Google Meet cá nhân'],
   },
   teams: {
     id: 'teams',
     name: 'Microsoft Teams',
     shortCode: 'TM',
+    category: 'calendar-meet',
+    ssoProvider: 'microsoft',
     defaultUrl: 'https://teams.cloud.microsoft',
     accentColor: '#5B5FC7',
     allowedAuthHosts: [
@@ -912,33 +1252,145 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Teams công việc', 'Teams khách hàng'],
+  },
+  'google-drive': {
+    id: 'google-drive',
+    name: 'Google Drive',
+    shortCode: 'GD',
+    category: 'files',
+    ssoProvider: 'google',
+    defaultUrl: 'https://drive.google.com',
+    accentColor: '#0F9D58',
+    allowedAuthHosts: [
+      'drive.google.com',
+      'docs.google.com',
+      'accounts.google.com',
+      'google.com',
+      ...COMMON_SSO_AUTH_HOSTS,
+    ],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Drive công việc', 'Drive cá nhân'],
+  },
+  onedrive: {
+    id: 'onedrive',
+    name: 'OneDrive',
+    shortCode: 'OD',
+    category: 'files',
+    ssoProvider: 'microsoft',
+    defaultUrl: 'https://onedrive.live.com',
+    accentColor: '#0364B8',
+    allowedAuthHosts: [
+      'onedrive.live.com',
+      'onedrive.com',
+      'sharepoint.com',
+      'cloud.microsoft',
+      'live.com',
+      'microsoft.com',
+      'microsoftonline.com',
+      ...COMMON_SSO_AUTH_HOSTS,
+    ],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['OneDrive công việc', 'OneDrive cá nhân'],
+  },
+  slack: {
+    id: 'slack',
+    name: 'Slack',
+    shortCode: 'SL',
+    category: 'teamwork',
+    defaultUrl: 'https://app.slack.com/client',
+    accentColor: '#611F69',
+    allowedAuthHosts: ['app.slack.com', 'slack.com', ...COMMON_SSO_AUTH_HOSTS],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Slack công ty', 'Slack cộng đồng'],
+  },
+  discord: {
+    id: 'discord',
+    name: 'Discord',
+    shortCode: 'DC',
+    category: 'teamwork',
+    defaultUrl: 'https://discord.com/app',
+    accentColor: '#5865F2',
+    allowedAuthHosts: ['discord.com', 'discordapp.com', 'cdn.discordapp.com'],
+    stripElectronFromUA: true,
+    defaultHibernationMinutes: 30,
+    defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Discord cộng đồng', 'Discord cá nhân'],
   },
   custom: {
     id: 'custom',
     name: 'Custom Web App',
     shortCode: 'WB',
+    category: 'other',
     defaultUrl: 'https://example.com',
     accentColor: '#64748B',
     allowedAuthHosts: [...COMMON_SSO_AUTH_HOSTS],
     stripElectronFromUA: true,
     defaultHibernationMinutes: 30,
     defaultMobileMode: 'mobile-responsive',
+    suggestedNames: ['Web nội bộ', 'Cổng công việc'],
   },
 };
 
 /**
- * Ordered catalog of all available service recipes for UI pickers.
+ * Grouped catalog of all 16 built-in service recipes in Vietnamese category order.
  */
-export const SERVICE_CATALOG: readonly ServiceRecipe[] = [
-  BUILT_IN_RECIPES.zalo,
-  BUILT_IN_RECIPES.telegram,
-  BUILT_IN_RECIPES.messenger,
-  BUILT_IN_RECIPES.whatsapp,
-  BUILT_IN_RECIPES.teams,
-  BUILT_IN_RECIPES.discord,
-  BUILT_IN_RECIPES.slack,
-  BUILT_IN_RECIPES.custom,
+export const SERVICE_CATALOG_GROUPS: readonly ServiceCatalogGroup[] = [
+  {
+    id: 'messaging',
+    label: 'Nhắn tin',
+    recipes: [
+      BUILT_IN_RECIPES.zalo,
+      BUILT_IN_RECIPES.messenger,
+      BUILT_IN_RECIPES.telegram,
+      BUILT_IN_RECIPES.whatsapp,
+      BUILT_IN_RECIPES.instagram,
+      BUILT_IN_RECIPES['zalo-oa'],
+    ],
+  },
+  {
+    id: 'email',
+    label: 'Email',
+    recipes: [BUILT_IN_RECIPES.gmail, BUILT_IN_RECIPES.outlook],
+  },
+  {
+    id: 'calendar-meet',
+    label: 'Lịch và họp',
+    recipes: [
+      BUILT_IN_RECIPES['google-calendar'],
+      BUILT_IN_RECIPES['google-meet'],
+      BUILT_IN_RECIPES.teams,
+    ],
+  },
+  {
+    id: 'files',
+    label: 'File',
+    recipes: [BUILT_IN_RECIPES['google-drive'], BUILT_IN_RECIPES.onedrive],
+  },
+  {
+    id: 'teamwork',
+    label: 'Nhóm làm việc',
+    recipes: [BUILT_IN_RECIPES.slack, BUILT_IN_RECIPES.discord],
+  },
+  {
+    id: 'other',
+    label: 'Khác',
+    recipes: [BUILT_IN_RECIPES.custom],
+  },
 ];
+
+/**
+ * Ordered flat catalog of all 16 available service recipes derived from `SERVICE_CATALOG_GROUPS`.
+ */
+export const SERVICE_CATALOG: readonly ServiceRecipe[] = SERVICE_CATALOG_GROUPS.flatMap(
+  (group) => group.recipes,
+);
 
 /**
  * Official Android package IDs queried via Play-Store-compliant `<queries>` declarations
@@ -955,7 +1407,15 @@ export const NATIVE_ANDROID_PACKAGES: Record<Exclude<RecipeId, 'custom'>, readon
   ],
   messenger: ['com.facebook.orca', 'com.facebook.katana'],
   whatsapp: ['com.whatsapp', 'com.whatsapp.w4b'],
+  instagram: ['com.instagram.android'],
+  'zalo-oa': ['com.zing.zalo'],
+  gmail: ['com.google.android.gm'],
+  outlook: ['com.microsoft.office.outlook'],
+  'google-calendar': ['com.google.android.calendar'],
+  'google-meet': ['com.google.android.apps.tachyon'],
   teams: ['com.microsoft.teams', 'com.azure.authenticator'],
+  'google-drive': ['com.google.android.apps.docs'],
+  onedrive: ['com.microsoft.skydrive'],
   discord: ['com.discord'],
   slack: ['com.Slack'],
 };
@@ -1063,11 +1523,39 @@ export function isSafeHttpUrl(url: string): boolean {
   }
 }
 
+const CANONICAL_RECIPE_HOST_MAP: ReadonlyArray<{
+  recipeId: Exclude<RecipeId, 'custom'>;
+  hosts: readonly string[];
+}> = [
+  { recipeId: 'zalo-oa', hosts: ['oa.zalo.me'] },
+  { recipeId: 'zalo', hosts: ['chat.zalo.me'] },
+  { recipeId: 'telegram', hosts: ['web.telegram.org'] },
+  { recipeId: 'messenger', hosts: ['messenger.com', 'www.messenger.com'] },
+  { recipeId: 'whatsapp', hosts: ['web.whatsapp.com'] },
+  { recipeId: 'instagram', hosts: ['instagram.com', 'www.instagram.com'] },
+  { recipeId: 'gmail', hosts: ['mail.google.com'] },
+  {
+    recipeId: 'outlook',
+    hosts: ['outlook.office.com', 'outlook.live.com', 'outlook.cloud.microsoft'],
+  },
+  { recipeId: 'google-calendar', hosts: ['calendar.google.com'] },
+  { recipeId: 'google-meet', hosts: ['meet.google.com'] },
+  {
+    recipeId: 'teams',
+    hosts: ['teams.cloud.microsoft', 'teams.microsoft.com', 'teams.live.com'],
+  },
+  { recipeId: 'google-drive', hosts: ['drive.google.com', 'docs.google.com'] },
+  { recipeId: 'onedrive', hosts: ['onedrive.live.com', 'onedrive.com'] },
+  { recipeId: 'slack', hosts: ['app.slack.com', 'slack.com'] },
+  { recipeId: 'discord', hosts: ['discord.com', 'discordapp.com'] },
+];
+
 /**
  * Infers the effective built-in recipe for a configured service instance, automatically
  * upgrading `custom` services whose URL points to a known platform (such as
- * `https://teams.cloud.microsoft` or `https://teams.microsoft.com`) so existing user configs
- * immediately gain platform auth allowlists, badge detection, and mobile display defaults.
+ * `https://teams.cloud.microsoft`, `https://mail.google.com`, or `https://oa.zalo.me`)
+ * so existing user configs immediately gain platform auth allowlists, badge detection,
+ * and mobile display defaults.
  *
  * @param service - Service instance with `recipeId` and optional `url`.
  * @returns Effective `ServiceRecipe`.
@@ -1081,14 +1569,10 @@ export function resolveEffectiveRecipe(
   if (service.url && isSafeHttpUrl(service.url)) {
     try {
       const host = new URL(service.url).hostname.toLowerCase();
-      if (
-        host === 'teams.cloud.microsoft' ||
-        host.endsWith('.teams.cloud.microsoft') ||
-        host === 'teams.microsoft.com' ||
-        host.endsWith('.teams.microsoft.com') ||
-        host === 'teams.live.com'
-      ) {
-        return BUILT_IN_RECIPES.teams;
+      for (const entry of CANONICAL_RECIPE_HOST_MAP) {
+        if (entry.hosts.some((h) => host === h || host.endsWith(`.${h}`))) {
+          return BUILT_IN_RECIPES[entry.recipeId];
+        }
       }
     } catch {
       // Fall back to custom recipe.
@@ -1242,10 +1726,30 @@ export const RecipeIdSchema = z.enum([
   'telegram',
   'messenger',
   'whatsapp',
-  'discord',
-  'slack',
+  'instagram',
+  'zalo-oa',
+  'gmail',
+  'outlook',
+  'google-calendar',
+  'google-meet',
   'teams',
+  'google-drive',
+  'onedrive',
+  'slack',
+  'discord',
   'custom',
+]);
+
+/**
+ * Zod schema validating RecipeCategoryId literals.
+ */
+export const RecipeCategoryIdSchema = z.enum([
+  'messaging',
+  'email',
+  'calendar-meet',
+  'files',
+  'teamwork',
+  'other',
 ]);
 
 /**
@@ -1257,6 +1761,11 @@ export const MobileDisplayModeSchema = z.enum([
   'desktop-focus',
   'desktop-pan',
 ]);
+
+/**
+ * Zod schema validating DesktopPaneMode values.
+ */
+export const DesktopPaneModeSchema = z.enum(['auto', 'compact', 'desktop']);
 
 /**
  * Zod schema validating WebContentsView viewport bounds.
@@ -1354,6 +1863,7 @@ export const TileLayoutPresetSchema = z.enum([
   '3-col',
   'main-left-2',
   'main-right-2',
+  '2-top-1-bottom',
 ]);
 
 /**
@@ -1373,6 +1883,7 @@ export const ServiceInstanceSchema = z.object({
   zoomFactor: z.number().finite().min(0.5).max(2.5),
   hibernationMinutes: z.number().int().min(0).max(1440),
   mobileDisplayMode: MobileDisplayModeSchema.optional(),
+  desktopPaneMode: DesktopPaneModeSchema.optional(),
   profileMode: ServiceProfileModeSchema.optional(),
   profileId: z.string().min(1).max(128).nullable().optional(),
   proxy: ProxyConfigSchema.optional(),
@@ -1494,6 +2005,8 @@ export const AppSettingsSchema = z.object({
   internalUrlRoutingEnabled: z.boolean().optional(),
   globalCaptureEnabled: z.boolean().optional(),
   globalCaptureHotkey: z.string().trim().min(1).max(64).optional(),
+  sidebarCollapsed: z.boolean().optional(),
+  splitHintDismissed: z.boolean().optional(),
 });
 
 /**
@@ -1644,7 +2157,23 @@ export const BroadcastShelfResultSchema = z.object({
 /**
  * Zod schema validating supported NativeConnectorId literals.
  */
-export const NativeConnectorIdSchema = z.enum(['telegram']);
+export const NativeConnectorIdSchema = z.enum([
+  'telegram',
+  'slack',
+  'discord',
+  'microsoft-graph',
+  'google',
+]);
+
+/**
+ * Zod schema validating NativeConnectorAuthStep literals.
+ */
+export const NativeConnectorAuthStepSchema = z.enum([
+  'none',
+  'telegram-code',
+  'telegram-password',
+  'oauth-browser',
+]);
 
 /**
  * Zod schema validating NativeConnectorStatus snapshots.
@@ -1657,12 +2186,14 @@ export const NativeConnectorStatusSchema = z.object({
   linkedServiceId: z.string().min(1).max(128).nullable(),
   lastSyncAt: z.string().min(1).nullable(),
   error: z.string().max(500).nullable(),
+  authStep: NativeConnectorAuthStepSchema.optional(),
 });
 
 /**
  * Zod schema validating Telegram connector connection input.
  */
 export const TelegramConnectorConfigInputSchema = z.object({
+  mode: z.enum(['bot', 'mtproto']).optional(),
   botToken: z.string().trim().min(1).max(256).optional(),
   apiBaseUrl: z
     .string()
@@ -1673,6 +2204,53 @@ export const TelegramConnectorConfigInputSchema = z.object({
   apiId: z.number().int().positive().optional(),
   apiHash: z.string().trim().min(1).max(128).optional(),
   sessionString: z.string().trim().min(1).max(4096).optional(),
+  phoneNumber: z.string().trim().min(1).max(32).optional(),
+  phoneCode: z.string().trim().min(1).max(32).optional(),
+  password: z.string().min(1).max(256).optional(),
+});
+
+/**
+ * Zod schema validating Slack connector connection input.
+ */
+export const SlackConnectorConfigInputSchema = z.object({
+  token: z.string().trim().min(1).max(512),
+  appToken: z.string().trim().min(1).max(512).optional(),
+  linkedServiceId: z.string().trim().min(1).max(128).nullable().optional(),
+});
+
+/**
+ * Zod schema validating Discord connector connection input.
+ */
+export const DiscordConnectorConfigInputSchema = z.object({
+  botToken: z.string().trim().min(1).max(512),
+  channelIds: z.array(z.string().trim().min(1).max(128)).optional(),
+  linkedServiceId: z.string().trim().min(1).max(128).nullable().optional(),
+});
+
+/**
+ * Zod schema validating Microsoft Graph connector connection input.
+ */
+export const MicrosoftGraphConnectorConfigInputSchema = z.object({
+  clientId: z.string().trim().min(1).max(256).optional(),
+  tenantId: z.string().trim().min(1).max(256).optional(),
+  linkedServiceId: z.string().trim().min(1).max(128).nullable().optional(),
+});
+
+/**
+ * Zod schema validating Google connector connection input.
+ */
+export const GoogleConnectorConfigInputSchema = z.object({
+  clientId: z.string().trim().min(1).max(256).optional(),
+  clientSecret: z.string().trim().min(1).max(256).optional(),
+  linkedServiceId: z.string().trim().min(1).max(128).nullable().optional(),
+});
+
+/**
+ * Zod schema validating interactive connector auth step payloads.
+ */
+export const ConnectorAuthStepInputSchema = z.object({
+  code: z.string().trim().min(1).max(64).optional(),
+  password: z.string().min(1).max(256).optional(),
 });
 
 /**

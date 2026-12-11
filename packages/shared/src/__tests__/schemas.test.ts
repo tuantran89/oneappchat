@@ -3,12 +3,18 @@ import {
   BUILT_IN_RECIPES,
   BackupPayloadSchema,
   BroadcastShelfResultSchema,
+  ConnectorAuthStepInputSchema,
+  DESKTOP_SHORTCUT_TABLE,
   DesktopLoginQrSnapshotSchema,
+  DesktopPaneModeSchema,
+  DiscordConnectorConfigInputSchema,
+  GoogleConnectorConfigInputSchema,
   IPC_CHANNELS,
   LanPairingPayloadSchema,
   LanUploadPayloadSchema,
   LocalSearchEntityTypeSchema,
   LocalSearchHitSchema,
+  MicrosoftGraphConnectorConfigInputSchema,
   NATIVE_ANDROID_PACKAGES,
   NativeChatMessageSchema,
   NativeChatThreadSchema,
@@ -17,10 +23,13 @@ import {
   NotificationRecordSchema,
   OriginPermissionRecordSchema,
   ProxyConfigSchema,
+  RecipeCategoryIdSchema,
   SERVICE_CATALOG,
+  SERVICE_CATALOG_GROUPS,
   ServiceInstanceSchema,
   SessionProfileSchema,
   SharedShelfItemSchema,
+  SlackConnectorConfigInputSchema,
   SmartHibernationSettingsSchema,
   SnippetSchema,
   TelegramConnectorConfigInputSchema,
@@ -68,23 +77,60 @@ describe('@onechat/shared contracts and schemas', () => {
   });
 
   describe('recipes and catalog', () => {
-    it('exposes all eight built-in recipes including Microsoft Teams in SERVICE_CATALOG', () => {
-      expect(SERVICE_CATALOG).toHaveLength(8);
+    it('exposes all 16 built-in recipes grouped into 6 categories in SERVICE_CATALOG_GROUPS', () => {
+      expect(SERVICE_CATALOG_GROUPS.map((group) => [group.id, group.label])).toEqual([
+        ['messaging', 'Nhắn tin'],
+        ['email', 'Email'],
+        ['calendar-meet', 'Lịch và họp'],
+        ['files', 'File'],
+        ['teamwork', 'Nhóm làm việc'],
+        ['other', 'Khác'],
+      ]);
+      expect(SERVICE_CATALOG).toHaveLength(16);
       const ids = SERVICE_CATALOG.map((recipe) => recipe.id);
       expect(ids).toEqual([
         'zalo',
-        'telegram',
         'messenger',
+        'telegram',
         'whatsapp',
+        'instagram',
+        'zalo-oa',
+        'gmail',
+        'outlook',
+        'google-calendar',
+        'google-meet',
         'teams',
-        'discord',
+        'google-drive',
+        'onedrive',
         'slack',
+        'discord',
         'custom',
       ]);
+      expect(BUILT_IN_RECIPES.custom.name).toBe('Custom Web App');
       for (const recipe of SERVICE_CATALOG) {
         expect(isSafeHttpUrl(recipe.defaultUrl)).toBe(true);
         expect(recipe.stripElectronFromUA).toBe(true);
+        expect(RecipeCategoryIdSchema.safeParse(recipe.category).success).toBe(true);
+        expect(recipe.suggestedNames?.length).toBeGreaterThan(0);
       }
+
+      expect(BUILT_IN_RECIPES.gmail.ssoProvider).toBe('google');
+      expect(BUILT_IN_RECIPES['google-calendar'].ssoProvider).toBe('google');
+      expect(BUILT_IN_RECIPES['google-meet'].ssoProvider).toBe('google');
+      expect(BUILT_IN_RECIPES['google-drive'].ssoProvider).toBe('google');
+      expect(BUILT_IN_RECIPES.outlook.ssoProvider).toBe('microsoft');
+      expect(BUILT_IN_RECIPES.teams.ssoProvider).toBe('microsoft');
+      expect(BUILT_IN_RECIPES.onedrive.ssoProvider).toBe('microsoft');
+
+      expect(Object.keys(NATIVE_ANDROID_PACKAGES)).toHaveLength(15);
+      expect(NATIVE_ANDROID_PACKAGES.instagram).toContain('com.instagram.android');
+      expect(NATIVE_ANDROID_PACKAGES['zalo-oa']).toContain('com.zing.zalo');
+      expect(NATIVE_ANDROID_PACKAGES.gmail).toContain('com.google.android.gm');
+      expect(NATIVE_ANDROID_PACKAGES.outlook).toContain('com.microsoft.office.outlook');
+      expect(NATIVE_ANDROID_PACKAGES['google-calendar']).toContain('com.google.android.calendar');
+      expect(NATIVE_ANDROID_PACKAGES['google-meet']).toContain('com.google.android.apps.tachyon');
+      expect(NATIVE_ANDROID_PACKAGES['google-drive']).toContain('com.google.android.apps.docs');
+      expect(NATIVE_ANDROID_PACKAGES.onedrive).toContain('com.microsoft.skydrive');
 
       expect(
         resolveEffectiveRecipe({
@@ -92,6 +138,33 @@ describe('@onechat/shared contracts and schemas', () => {
           url: 'https://teams.cloud.microsoft/v2/',
         }),
       ).toBe(BUILT_IN_RECIPES.teams);
+      expect(
+        resolveEffectiveRecipe({ recipeId: 'custom', url: 'https://mail.google.com/mail/u/0/' }),
+      ).toBe(BUILT_IN_RECIPES.gmail);
+      expect(
+        resolveEffectiveRecipe({ recipeId: 'custom', url: 'https://outlook.office.com/mail/' }),
+      ).toBe(BUILT_IN_RECIPES.outlook);
+      expect(
+        resolveEffectiveRecipe({ recipeId: 'custom', url: 'https://calendar.google.com/calendar' }),
+      ).toBe(BUILT_IN_RECIPES['google-calendar']);
+      expect(
+        resolveEffectiveRecipe({ recipeId: 'custom', url: 'https://meet.google.com/abc-defg-hij' }),
+      ).toBe(BUILT_IN_RECIPES['google-meet']);
+      expect(
+        resolveEffectiveRecipe({ recipeId: 'custom', url: 'https://docs.google.com/document/d/1' }),
+      ).toBe(BUILT_IN_RECIPES['google-drive']);
+      expect(
+        resolveEffectiveRecipe({ recipeId: 'custom', url: 'https://onedrive.live.com/?id=root' }),
+      ).toBe(BUILT_IN_RECIPES.onedrive);
+      expect(resolveEffectiveRecipe({ recipeId: 'custom', url: 'https://oa.zalo.me/chatv2' })).toBe(
+        BUILT_IN_RECIPES['zalo-oa'],
+      );
+      expect(
+        resolveEffectiveRecipe({
+          recipeId: 'custom',
+          url: 'https://www.instagram.com/direct/inbox/',
+        }),
+      ).toBe(BUILT_IN_RECIPES.instagram);
       expect(
         resolveMobileDisplayMode({
           recipeId: 'custom',
@@ -695,7 +768,13 @@ describe('@onechat/shared contracts and schemas', () => {
 
       expect(WorkspaceFocusOverrideSchema.safeParse('force-quiet').success).toBe(true);
       expect(TileLayoutPresetSchema.safeParse('main-left-2').success).toBe(true);
+      expect(TileLayoutPresetSchema.safeParse('2-top-1-bottom').success).toBe(true);
       expect(TileLayoutPresetSchema.safeParse('4-grid').success).toBe(false);
+      expect(DesktopPaneModeSchema.safeParse('compact').success).toBe(true);
+      expect(DesktopPaneModeSchema.safeParse('invalid').success).toBe(false);
+      expect(DESKTOP_SHORTCUT_TABLE.length).toBeGreaterThanOrEqual(15);
+      expect(DESKTOP_SHORTCUT_TABLE.some((row) => row.keys === 'Ctrl+Shift+M')).toBe(true);
+      expect(DESKTOP_SHORTCUT_TABLE.some((row) => row.keys === 'Ctrl+Shift+B')).toBe(true);
 
       const defaultCfg = createDefaultConfig();
       expect(defaultCfg.settings.internalUrlRoutingEnabled).toBe(true);
@@ -704,11 +783,23 @@ describe('@onechat/shared contracts and schemas', () => {
       expect(
         AppConfigSchema.safeParse({
           ...defaultCfg,
+          settings: {
+            ...defaultCfg.settings,
+            sidebarCollapsed: true,
+            splitHintDismissed: true,
+          },
+          services: [
+            {
+              ...defaultCfg.services[0],
+              desktopPaneMode: 'compact',
+            },
+            ...defaultCfg.services.slice(1),
+          ],
           profiles: [{ id: 'p1', name: 'Default' }],
           workspaces: [
             {
               ...defaultCfg.workspaces[0],
-              tileLayout: 'main-right-2',
+              tileLayout: '2-top-1-bottom',
               tertiaryServiceId: 'svc-teams-work',
               secondarySplitRatio: 0.45,
               focusOverride: 'auto',
@@ -726,8 +817,11 @@ describe('@onechat/shared contracts and schemas', () => {
       expect(IPC_CHANNELS.EVENT_BROADCAST_MEDIA_PROMPT).toBe(
         'onechat:event:broadcast-media-prompt',
       );
+      expect(IPC_CHANNELS.VIEWS_CAPTURE_PREVIEW).toBe('onechat:views:capture-preview');
       expect(IPC_CHANNELS.CONNECTORS_STATUS).toBe('onechat:connectors:status');
       expect(IPC_CHANNELS.CONNECTORS_CONNECT_TELEGRAM).toBe('onechat:connectors:connect-telegram');
+      expect(IPC_CHANNELS.CONNECTORS_CONNECT).toBe('onechat:connectors:connect');
+      expect(IPC_CHANNELS.CONNECTORS_AUTH_STEP).toBe('onechat:connectors:auth-step');
       expect(IPC_CHANNELS.CONNECTORS_DISCONNECT).toBe('onechat:connectors:disconnect');
       expect(IPC_CHANNELS.CONNECTORS_THREADS).toBe('onechat:connectors:threads');
       expect(IPC_CHANNELS.CONNECTORS_MESSAGES).toBe('onechat:connectors:messages');
@@ -760,6 +854,10 @@ describe('@onechat/shared contracts and schemas', () => {
       ).toBe(true);
 
       expect(NativeConnectorIdSchema.safeParse('telegram').success).toBe(true);
+      expect(NativeConnectorIdSchema.safeParse('slack').success).toBe(true);
+      expect(NativeConnectorIdSchema.safeParse('discord').success).toBe(true);
+      expect(NativeConnectorIdSchema.safeParse('microsoft-graph').success).toBe(true);
+      expect(NativeConnectorIdSchema.safeParse('google').success).toBe(true);
       expect(NativeConnectorIdSchema.safeParse('zalo').success).toBe(false);
 
       expect(
@@ -771,14 +869,19 @@ describe('@onechat/shared contracts and schemas', () => {
           linkedServiceId: 'svc-telegram-work',
           lastSyncAt: '2026-12-11T04:00:00.000Z',
           error: null,
+          authStep: 'telegram-code',
         }).success,
       ).toBe(true);
 
       expect(
         TelegramConnectorConfigInputSchema.safeParse({
+          mode: 'mtproto',
           botToken: '123456:ABC',
           apiBaseUrl: 'https://api.telegram.org',
           linkedServiceId: 'svc-telegram-work',
+          phoneNumber: '+84901234567',
+          phoneCode: '12345',
+          password: '2fa-password',
         }).success,
       ).toBe(true);
       expect(
@@ -786,6 +889,45 @@ describe('@onechat/shared contracts and schemas', () => {
           apiBaseUrl: 'ftp://not-http.local',
         }).success,
       ).toBe(false);
+
+      expect(
+        SlackConnectorConfigInputSchema.safeParse({
+          token: 'xoxb-123',
+          appToken: 'xapp-123',
+          linkedServiceId: 'svc-slack-work',
+        }).success,
+      ).toBe(true);
+      expect(SlackConnectorConfigInputSchema.safeParse({ token: '' }).success).toBe(false);
+
+      expect(
+        DiscordConnectorConfigInputSchema.safeParse({
+          botToken: 'discord-token',
+          channelIds: ['123456789'],
+          linkedServiceId: null,
+        }).success,
+      ).toBe(true);
+      expect(DiscordConnectorConfigInputSchema.safeParse({ botToken: '' }).success).toBe(false);
+
+      expect(
+        MicrosoftGraphConnectorConfigInputSchema.safeParse({
+          clientId: 'ms-client-id',
+          tenantId: 'common',
+          linkedServiceId: 'svc-outlook',
+        }).success,
+      ).toBe(true);
+      expect(
+        GoogleConnectorConfigInputSchema.safeParse({
+          clientId: 'google-client-id',
+          clientSecret: 'google-secret',
+          linkedServiceId: 'svc-gmail',
+        }).success,
+      ).toBe(true);
+      expect(
+        ConnectorAuthStepInputSchema.safeParse({
+          code: '54321',
+          password: 'secret',
+        }).success,
+      ).toBe(true);
 
       expect(
         NativeChatThreadSchema.safeParse({

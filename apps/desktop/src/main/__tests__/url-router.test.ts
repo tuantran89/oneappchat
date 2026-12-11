@@ -179,4 +179,146 @@ describe('url-router matchInternalServiceForUrl', () => {
     ).toBeNull();
     expect(matchInternalServiceForUrl('https://unrelated.example.com/page', config)).toBeNull();
   });
+
+  it('routes links across all 8 new productivity/messaging recipes while excluding SSO and downloads', () => {
+    const config = createDefaultConfig();
+    const now = new Date().toISOString();
+    const base = {
+      workspaceId: 'ws-work',
+      customCss: '',
+      isMuted: false,
+      audioMuted: false,
+      zoomFactor: 1,
+      hibernationMinutes: 30,
+      createdAt: now,
+    };
+
+    config.services.push(
+      {
+        ...base,
+        id: 'svc-ig',
+        recipeId: 'instagram',
+        name: 'Instagram',
+        url: 'https://www.instagram.com/direct/inbox/',
+        order: 20,
+      },
+      {
+        ...base,
+        id: 'svc-zalo-oa',
+        recipeId: 'zalo-oa',
+        name: 'Zalo OA',
+        url: 'https://oa.zalo.me/chatv2',
+        order: 21,
+      },
+      {
+        ...base,
+        id: 'svc-gmail',
+        recipeId: 'gmail',
+        name: 'Gmail',
+        url: 'https://mail.google.com',
+        order: 22,
+      },
+      {
+        ...base,
+        id: 'svc-outlook',
+        recipeId: 'outlook',
+        name: 'Outlook',
+        url: 'https://outlook.office.com/mail/',
+        order: 23,
+      },
+      {
+        ...base,
+        id: 'svc-gcal',
+        recipeId: 'google-calendar',
+        name: 'Google Calendar',
+        url: 'https://calendar.google.com',
+        order: 24,
+      },
+      {
+        ...base,
+        id: 'svc-gmeet',
+        recipeId: 'google-meet',
+        name: 'Google Meet',
+        url: 'https://meet.google.com',
+        order: 25,
+      },
+      {
+        ...base,
+        id: 'svc-gdrive',
+        recipeId: 'google-drive',
+        name: 'Google Drive',
+        url: 'https://drive.google.com',
+        order: 26,
+      },
+      {
+        ...base,
+        id: 'svc-onedrive',
+        recipeId: 'onedrive',
+        name: 'OneDrive',
+        url: 'https://onedrive.live.com',
+        order: 27,
+      },
+    );
+
+    expect(
+      matchInternalServiceForUrl(
+        'https://www.instagram.com/direct/t/12345/',
+        config,
+        'svc-zalo-work',
+      )?.id,
+    ).toBe('svc-ig');
+    expect(
+      matchInternalServiceForUrl('https://oa.zalo.me/manage/chat', config, 'svc-zalo-work')?.id,
+    ).toBe('svc-zalo-oa');
+    expect(
+      matchInternalServiceForUrl(
+        'https://mail.google.com/mail/u/0/#inbox/abc',
+        config,
+        'svc-zalo-work',
+      )?.id,
+    ).toBe('svc-gmail');
+    expect(
+      matchInternalServiceForUrl('https://outlook.live.com/mail/0/inbox', config, 'svc-zalo-work')
+        ?.id,
+    ).toBe('svc-outlook');
+    expect(
+      matchInternalServiceForUrl(
+        'https://calendar.google.com/calendar/r/eventedit',
+        config,
+        'svc-zalo-work',
+      )?.id,
+    ).toBe('svc-gcal');
+    expect(
+      matchInternalServiceForUrl('https://meet.google.com/abc-defg-hij', config, 'svc-zalo-work')
+        ?.id,
+    ).toBe('svc-gmeet');
+    expect(
+      matchInternalServiceForUrl(
+        'https://docs.google.com/document/d/123/edit',
+        config,
+        'svc-zalo-work',
+      )?.id,
+    ).toBe('svc-gdrive');
+    expect(
+      matchInternalServiceForUrl('https://onedrive.com/?id=folder', config, 'svc-zalo-work')?.id,
+    ).toBe('svc-onedrive');
+
+    // Never intercept SSO, OAuth popups, or downloads
+    expect(
+      matchInternalServiceForUrl('https://accounts.google.com/signin/oauth', config, 'svc-gmail'),
+    ).toBeNull();
+    expect(
+      matchInternalServiceForUrl(
+        'https://login.microsoftonline.com/common/oauth2',
+        config,
+        'svc-outlook',
+      ),
+    ).toBeNull();
+    expect(
+      matchInternalServiceForUrl('https://drive.google.com/oauth2/authorize?client_id=1', config),
+    ).toBeNull();
+    expect(
+      matchInternalServiceForUrl('https://onedrive.live.com/downloads/client', config),
+    ).toBeNull();
+  });
 });
