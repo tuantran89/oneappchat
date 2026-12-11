@@ -6,6 +6,12 @@ import type { AppSettings, BadgeCount, ServiceInstance } from '@onechat/shared';
 export const ZOOM_PRESETS = [0.9, 1, 1.1, 1.25] as const;
 
 /**
+ * Minimum and maximum allowed WebContentsView zoom factors.
+ */
+export const MIN_ZOOM_FACTOR = 0.5;
+export const MAX_ZOOM_FACTOR = 2.5;
+
+/**
  * Estimated RAM saved per hibernated Chromium WebContentsView (in MB).
  */
 export const RAM_SAVED_PER_VIEW_MB = 185;
@@ -16,6 +22,37 @@ export const RAM_SAVED_PER_VIEW_MB = 185;
 export function createId(prefix: string): string {
   const randomPart = Math.random().toString(36).slice(2, 9);
   return `${prefix}_${Date.now().toString(36)}_${randomPart}`;
+}
+
+/**
+ * Normalizes Vietnamese and accented strings for diacritic-insensitive search matching.
+ */
+export function normalizeSearchText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+}
+
+/**
+ * Clamps a zoom factor to `[0.5, 2.5]` rounded to 2 decimal places.
+ */
+export function clampZoomFactor(factor: number): number {
+  if (!Number.isFinite(factor)) {
+    return 1;
+  }
+  const clamped = Math.min(MAX_ZOOM_FACTOR, Math.max(MIN_ZOOM_FACTOR, factor));
+  return Math.round(clamped * 100) / 100;
+}
+
+/**
+ * Steps a zoom factor up or down by 10% (`0.1`) within `[0.5, 2.5]`.
+ */
+export function stepZoomFactor(current: number, direction: 'in' | 'out'): number {
+  const delta = direction === 'in' ? 0.1 : -0.1;
+  return clampZoomFactor(current + delta);
 }
 
 /**
@@ -33,7 +70,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
- * Formats an ISO timestamp into a concise relative or clock label.
+ * Formats an ISO timestamp into a concise relative Vietnamese or clock label.
  */
 export function formatShortTime(isoTimestamp: string): string {
   const parsed = new Date(isoTimestamp);
@@ -42,15 +79,15 @@ export function formatShortTime(isoTimestamp: string): string {
   }
   const diffSec = Math.floor((Date.now() - parsed.getTime()) / 1000);
   if (diffSec < 60) {
-    return 'Just now';
+    return 'Vừa xong';
   }
   if (diffSec < 3600) {
-    return `${Math.floor(diffSec / 60)}m ago`;
+    return `${Math.floor(diffSec / 60)} phút trước`;
   }
   if (diffSec < 86400) {
-    return `${Math.floor(diffSec / 3600)}h ago`;
+    return `${Math.floor(diffSec / 3600)} giờ trước`;
   }
-  return parsed.toLocaleDateString();
+  return parsed.toLocaleDateString('vi-VN');
 }
 
 /**
@@ -104,14 +141,14 @@ export function computeWorkspaceBadges(
 }
 
 /**
- * Performs case-insensitive fuzzy subsequence matching for the Quick Switcher.
+ * Performs diacritic- and case-insensitive fuzzy subsequence matching for the Quick Switcher.
  */
 export function fuzzyMatch(query: string, candidate: string): boolean {
-  const trimmed = query.trim().toLowerCase();
+  const trimmed = normalizeSearchText(query.trim());
   if (!trimmed) {
     return true;
   }
-  const target = candidate.toLowerCase();
+  const target = normalizeSearchText(candidate);
   if (target.includes(trimmed)) {
     return true;
   }

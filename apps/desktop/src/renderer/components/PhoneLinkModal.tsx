@@ -6,7 +6,7 @@ import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores
 /**
  * Accessible modal guiding the user to sign into the active Desktop messaging service
  * using accounts already logged in on their Android phone — either via 1-Tap LAN QR Relay
- * with paired OneChatApp Android or via the enlarged live Service QR / pairing code spotlight.
+ * or via the enlarged live Service QR / pairing code spotlight.
  */
 export function PhoneLinkModal(): React.ReactElement {
   const config = useAppStore((s) => s.config);
@@ -79,12 +79,12 @@ export function PhoneLinkModal(): React.ReactElement {
         backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Link Phone Accounts"
+      aria-label="Liên kết tài khoản điện thoại"
       data-testid="modal-phone-link"
     >
       <button
         type="button"
-        aria-label="Close Link Phone backdrop"
+        aria-label="Đóng nền Liên kết điện thoại"
         onClick={closeModal}
         className="fixed inset-0 cursor-default bg-transparent"
       />
@@ -108,7 +108,7 @@ export function PhoneLinkModal(): React.ReactElement {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Link Phone Accounts
+                  Liên kết tài khoản điện thoại
                 </h2>
                 {activeService && effectiveRecipe && (
                   <span
@@ -125,7 +125,7 @@ export function PhoneLinkModal(): React.ReactElement {
                 )}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Sign into Desktop using the messaging apps already logged in on your Android phone.
+                Đăng nhập nhanh trên máy tính bằng các ứng dụng đã đăng nhập sẵn trên Android.
               </p>
             </div>
           </div>
@@ -133,7 +133,7 @@ export function PhoneLinkModal(): React.ReactElement {
           <button
             type="button"
             onClick={closeModal}
-            aria-label="Close Link Phone"
+            aria-label="Đóng Liên kết điện thoại"
             data-testid="btn-close-phone-link"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -143,7 +143,7 @@ export function PhoneLinkModal(): React.ReactElement {
 
         {/* Two-column linking options */}
         <div className="grid grid-cols-1 gap-4 overflow-y-auto p-5 text-xs md:grid-cols-2">
-          {/* Option 1: 1-Tap Relay via Paired OneChatApp Android (LAN QR Sync) */}
+          {/* Option 1: 1-Tap Relay via Paired OneChatApp Android */}
           <section
             className="flex flex-col justify-between rounded-xl border border-slate-200
               bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60"
@@ -152,7 +152,7 @@ export function PhoneLinkModal(): React.ReactElement {
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400">
-                  Option 1 · 1-Tap Relay
+                  Cách 1 · Chuyển tiếp 1 chạm
                 </span>
                 {lanStatus.running ? (
                   <span
@@ -160,28 +160,28 @@ export function PhoneLinkModal(): React.ReactElement {
                       py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
                   >
                     <Wifi className="h-3 w-3" />
-                    LAN Sync Live
+                    LAN đang bật
                   </span>
                 ) : (
                   <span
                     className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium
                       text-slate-600 dark:bg-slate-800 dark:text-slate-400"
                   >
-                    Offline
+                    Đang tắt
                   </span>
                 )}
               </div>
 
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Paired OneChatApp Android (LAN QR Sync)
+                OneChatApp Android đã ghép đôi (QR LAN)
               </h3>
               <p className="leading-relaxed text-slate-600 dark:text-slate-400">
-                Pair your phone once over encrypted local Wi-Fi, then tap{' '}
+                Ghép đôi điện thoại qua Wi-Fi nội bộ, sau đó nhấn{' '}
                 <strong className="text-slate-800 dark:text-slate-200">
-                  Approve Desktop Login from This Phone
+                  Xác nhận đăng nhập máy tính
                 </strong>{' '}
-                in OneChatApp Mobile to trigger native Telegram, Zalo, or Discord login without
-                pointing your camera at the monitor.
+                trên điện thoại để mở Telegram, Zalo hoặc Discord mà không cần giơ camera lên màn
+                hình.
               </p>
             </div>
 
@@ -193,7 +193,7 @@ export function PhoneLinkModal(): React.ReactElement {
                       text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
                     data-testid="phone-link-lan-disabled-notice"
                   >
-                    LAN Sync is off by default (enable in Settings to open local HTTPS pairing).
+                    Đồng bộ LAN đang tắt (bật trong Cài đặt để mở ghép đôi HTTPS cục bộ).
                   </p>
                   <button
                     type="button"
@@ -205,7 +205,7 @@ export function PhoneLinkModal(): React.ReactElement {
                       dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     <Settings className="h-4 w-4" />
-                    <span>Open Settings to Enable LAN Sync</span>
+                    <span>Mở Cài đặt để bật đồng bộ LAN</span>
                   </button>
                 </div>
               )}
@@ -213,16 +213,14 @@ export function PhoneLinkModal(): React.ReactElement {
                 <button
                   type="button"
                   disabled={isLanBusy}
-                  onClick={() => {
-                    handleStartLan();
-                  }}
+                  onClick={() => handleStartLan()}
                   data-testid="btn-phone-link-start-lan"
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl
                     bg-blue-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm
                     transition hover:bg-blue-500 disabled:opacity-50"
                 >
                   <QrCode className="h-4 w-4" />
-                  <span>Start LAN QR Pairing</span>
+                  <span>Bắt đầu ghép đôi QR LAN</span>
                 </button>
               )}
               {isLanActive && lanStatus.pairingPayload && (
@@ -231,7 +229,7 @@ export function PhoneLinkModal(): React.ReactElement {
                     <div className="flex justify-center rounded-xl bg-white p-3 shadow-inner">
                       <img
                         src={lanQrImgSrc}
-                        alt="Desktop LAN Pairing QR Code"
+                        alt="Mã QR ghép đôi LAN"
                         data-testid="img-phone-link-lan-qr"
                         className="h-40 w-40 object-contain"
                       />
@@ -246,7 +244,7 @@ export function PhoneLinkModal(): React.ReactElement {
                       {`${lanStatus.pairingPayload.host}:${lanStatus.pairingPayload.port}`}
                     </span>
                     <span className="shrink-0 font-medium">
-                      {`${lanStatus.pairedClientsCount} connected`}
+                      {`${lanStatus.pairedClientsCount} thiết bị`}
                     </span>
                   </div>
 
@@ -257,7 +255,7 @@ export function PhoneLinkModal(): React.ReactElement {
                         if (lanStatus.pairingPayload) {
                           handleCopyText(
                             JSON.stringify(lanStatus.pairingPayload),
-                            'LAN pairing JSON copied to clipboard.',
+                            'Đã sao chép mã ghép đôi LAN JSON vào khay nhớ tạm.',
                           );
                         }
                       }}
@@ -268,21 +266,19 @@ export function PhoneLinkModal(): React.ReactElement {
                         dark:hover:bg-slate-700"
                     >
                       <Copy className="h-3.5 w-3.5" />
-                      <span>Copy Pairing JSON</span>
+                      <span>Sao chép JSON</span>
                     </button>
                     <button
                       type="button"
                       disabled={isLanBusy}
-                      onClick={() => {
-                        handleStopLan();
-                      }}
+                      onClick={() => handleStopLan()}
                       data-testid="btn-phone-link-stop-lan"
                       className="inline-flex items-center justify-center gap-1 rounded-lg
                         bg-rose-600/15 px-3 py-2 text-[11px] font-medium text-rose-700
                         hover:bg-rose-600/25 disabled:opacity-50 dark:text-rose-300"
                     >
                       <Square className="h-3 w-3" />
-                      <span>Stop</span>
+                      <span>Dừng</span>
                     </button>
                   </div>
                 </>
@@ -299,22 +295,22 @@ export function PhoneLinkModal(): React.ReactElement {
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-violet-600 dark:text-violet-400">
-                  Option 2 · Live Spotlight
+                  Cách 2 · Quét trực tiếp
                 </span>
                 <span
                   className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium
                     text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                 >
-                  Direct Scan
+                  Mã QR phóng to
                 </span>
               </div>
 
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Direct Live Service QR / Pairing Code
+                Mã QR / Mã ghép đôi trực tiếp từ khung chat
               </h3>
               <p className="leading-relaxed text-slate-600 dark:text-slate-400">
-                Scan this enlarged live snapshot with your phone&apos;s native messenger app, or
-                enter the detected phone-linking code directly.
+                Quét mã QR phóng to dưới đây bằng ứng dụng trên điện thoại hoặc nhập mã ghép đôi
+                tương ứng.
               </p>
             </div>
 
@@ -327,13 +323,13 @@ export function PhoneLinkModal(): React.ReactElement {
                 {loginQrLoading && (
                   <div className="flex flex-col items-center gap-2 text-slate-500 dark:text-slate-400">
                     <RefreshCw className="h-5 w-5 animate-spin text-blue-500" />
-                    <span>Capturing live login QR...</span>
+                    <span>Đang chụp mã QR đăng nhập...</span>
                   </div>
                 )}
                 {!loginQrLoading && loginQrSnapshot?.qrImageDataUrl && (
                   <img
                     src={loginQrSnapshot.qrImageDataUrl}
-                    alt={`${loginQrSnapshot.serviceName} Login QR Code`}
+                    alt={`Mã QR đăng nhập ${loginQrSnapshot.serviceName}`}
                     data-testid="img-desktop-login-qr"
                     className="max-h-44 max-w-full rounded-lg bg-white object-contain p-1"
                   />
@@ -341,7 +337,7 @@ export function PhoneLinkModal(): React.ReactElement {
                 {!loginQrLoading && !loginQrSnapshot?.qrImageDataUrl && (
                   <p className="max-w-[220px] text-[11px] text-slate-500 dark:text-slate-400">
                     {loginQrSnapshot?.error ??
-                      'Open the login screen in your active service and click Refresh Service QR.'}
+                      'Mở màn hình đăng nhập trong ứng dụng đang chọn rồi nhấn Làm mới mã QR.'}
                   </p>
                 )}
               </div>
@@ -353,7 +349,7 @@ export function PhoneLinkModal(): React.ReactElement {
                 >
                   <div>
                     <div className="text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                      Phone Pairing Code
+                      Mã ghép đôi điện thoại
                     </div>
                     <div
                       className="font-mono text-sm font-bold tracking-wider text-emerald-800
@@ -369,7 +365,7 @@ export function PhoneLinkModal(): React.ReactElement {
                       if (loginQrSnapshot.pairingCode) {
                         handleCopyText(
                           loginQrSnapshot.pairingCode,
-                          'Pairing code copied to clipboard.',
+                          'Đã sao chép mã ghép đôi vào khay nhớ tạm.',
                         );
                       }
                     }}
@@ -378,7 +374,7 @@ export function PhoneLinkModal(): React.ReactElement {
                       py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500"
                   >
                     <Copy className="h-3 w-3" />
-                    <span>Copy</span>
+                    <span>Sao chép</span>
                   </button>
                 </div>
               )}
@@ -386,9 +382,7 @@ export function PhoneLinkModal(): React.ReactElement {
               <button
                 type="button"
                 disabled={!activeService || loginQrLoading}
-                onClick={() => {
-                  captureActiveServiceLoginQr();
-                }}
+                onClick={() => captureActiveServiceLoginQr()}
                 data-testid="btn-refresh-login-qr"
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl border
                   border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800
@@ -396,7 +390,7 @@ export function PhoneLinkModal(): React.ReactElement {
                   dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loginQrLoading ? 'animate-spin' : ''}`} />
-                <span>Refresh Service QR</span>
+                <span>Làm mới mã QR</span>
               </button>
             </div>
           </section>

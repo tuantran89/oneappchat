@@ -6,6 +6,7 @@ import {
   type AppSettings,
   type BadgeCount,
   type BroadcastShelfResult,
+  type ConnectorAuthStepInput,
   type DesktopLoginQrSnapshot,
   type DownloadRecord,
   type ExportBackupResult,
@@ -38,7 +39,7 @@ import {
   type WorkspaceSchedule,
 } from '@onechat/shared';
 import { getBridge } from '../lib/bridge';
-import { computeDndUntil, createId } from '../lib/utils';
+import { clampZoomFactor, computeDndUntil, createId, stepZoomFactor } from '../lib/utils';
 
 export type DrawerType = 'shelf' | 'notifications' | 'snippets' | 'nativeInbox' | null;
 export type ModalType =
@@ -89,12 +90,18 @@ export interface AppStoreState {
   connectorStatuses: NativeConnectorStatus[];
   nativeThreads: NativeChatThread[];
   activeNativeChatId: string | null;
+  activeNativeConnectorId: NativeConnectorId | null;
   nativeMessages: NativeChatMessage[];
+  viewPreviews: Record<string, string>;
   isLocked: boolean;
   isPrivacyBlurred: boolean;
   activeDrawer: DrawerType;
   activeModal: ModalType;
   contextMenuServiceId: string | null;
+  workspacePopoverId: string | null;
+  isAddWorkspaceOpen: boolean;
+  isLayoutPopoverOpen: boolean;
+  isSidebarMoreOpen: boolean;
   editingServiceId: string | null;
   findBarOpen: boolean;
   findQuery: string;
@@ -123,6 +130,7 @@ export interface AppStoreState {
 
   // Service & Split View / Tiling actions
   selectService: (serviceId: string, asSplitPane?: boolean) => Promise<void>;
+  reorderWorkspaceServices: (workspaceId: string, orderedIds: string[]) => Promise<void>;
   addService: (input: AddServiceInput) => Promise<void>;
   updateService: (serviceId: string, patch: Partial<ServiceInstance>) => Promise<void>;
   deleteService: (serviceId: string) => Promise<void>;
@@ -130,9 +138,11 @@ export interface AppStoreState {
   setSplitService: (serviceId: string | null) => Promise<void>;
   setSplitRatio: (ratio: number) => Promise<void>;
   swapSplitPanes: () => Promise<void>;
-  setTileLayout: (layout: TileLayoutPreset) => Promise<void>;
+  setTileLayout: (layout: TileLayoutPreset, workspaceId?: string) => Promise<void>;
   setTertiaryService: (serviceId: string | null) => Promise<void>;
   setSecondarySplitRatio: (ratio: number) => Promise<void>;
+  toggleSidebarCollapsed: () => Promise<void>;
+  dismissSplitHint: () => Promise<void>;
   reloadService: (serviceId: string, ignoreCache?: boolean) => Promise<void>;
   resetServiceSession: (serviceId: string) => Promise<void>;
   hibernateService: (serviceId: string) => Promise<void>;
@@ -146,12 +156,18 @@ export interface AppStoreState {
   findNext: (forward?: boolean) => Promise<void>;
   stopFind: () => Promise<void>;
 
-  // Drawers & Modals
+  // Drawers, Popovers & Modals
   toggleDrawer: (drawer: Exclude<DrawerType, null>) => void;
+  setActiveDrawerTab: (drawer: DrawerType) => void;
   closeDrawer: () => void;
   openModal: (modal: Exclude<ModalType, null>, editingServiceId?: string | null) => void;
   closeModal: () => void;
   setContextMenuServiceId: (serviceId: string | null) => void;
+  setWorkspacePopoverId: (workspaceId: string | null) => void;
+  setAddWorkspaceOpen: (open: boolean) => void;
+  setLayoutPopoverOpen: (open: boolean) => void;
+  setSidebarMoreOpen: (open: boolean) => void;
+  closeAllPopovers: () => void;
 
   // DND, Settings & Backup
   toggleGlobalDnd: () => Promise<void>;
@@ -188,9 +204,21 @@ export interface AppStoreState {
   // SQLite FTS5 Search & Unified Native Connectors
   runLocalSearch: (query: string) => Promise<void>;
   connectTelegramNative: (input: TelegramConnectorConfigInput) => Promise<NativeConnectorStatus>;
+  connectNativeConnector: (
+    connectorId: NativeConnectorId,
+    input: unknown,
+  ) => Promise<NativeConnectorStatus>;
+  submitConnectorAuthStep: (
+    connectorId: NativeConnectorId,
+    input: ConnectorAuthStepInput,
+  ) => Promise<NativeConnectorStatus>;
   disconnectNativeConnector: (connectorId: NativeConnectorId) => Promise<void>;
-  selectNativeThread: (chatId: string) => Promise<void>;
-  sendNativeReply: (chatId: string, text: string) => Promise<boolean>;
+  selectNativeThread: (chatId: string, connectorId?: NativeConnectorId) => Promise<void>;
+  sendNativeReply: (
+    chatId: string,
+    text: string,
+    connectorId?: NativeConnectorId,
+  ) => Promise<boolean>;
 
   // Android LAN QR Sync & Phone Link Relay
   startLanSync: () => Promise<void>;
@@ -252,7 +280,12 @@ export function resolveEffectiveTileLayout(workspace: Workspace | undefined): Ti
  * Returns true when a tile layout preset requires three distinct panes.
  */
 export function isThreePaneLayout(layout: TileLayoutPreset): boolean {
-  return layout === '3-col' || layout === 'main-left-2' || layout === 'main-right-2';
+  return (
+    layout === '3-col' ||
+    layout === 'main-left-2' ||
+    layout === 'main-right-2' ||
+    layout === '2-top-1-bottom'
+  );
 }
 
 async function activateWorkspaceViews(config: AppConfig): Promise<void> {
@@ -302,12 +335,18 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     connectorStatuses: [],
     nativeThreads: [],
     activeNativeChatId: null,
+    activeNativeConnectorId: null,
     nativeMessages: [],
+    viewPreviews: {},
     isLocked: false,
     isPrivacyBlurred: false,
     activeDrawer: null,
     activeModal: null,
     contextMenuServiceId: null,
+    workspacePopoverId: null,
+    isAddWorkspaceOpen: false,
+    isLayoutPopoverOpen: false,
+    isSidebarMoreOpen: false,
     editingServiceId: null,
     findBarOpen: false,
     findQuery: '',
@@ -347,7 +386,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           ? bridge.connectors.getStatuses()
           : Promise.resolve([] as NativeConnectorStatus[]),
         bridge.connectors
-          ? bridge.connectors.listThreads('telegram')
+          ? bridge.connectors.listThreads()
           : Promise.resolve([] as NativeChatThread[]),
       ]);
 
@@ -441,11 +480,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
                   : refreshed;
                 set({
                   config: nextConfig,
-                  toastMessage: 'Routed link inside OneChatApp.',
+                  toastMessage: 'Đã mở liên kết ngay trong OneChatApp.',
                 });
               })
               .catch(() => {
-                set({ toastMessage: 'Routed link inside OneChatApp.' });
+                set({ toastMessage: 'Đã mở liên kết ngay trong OneChatApp.' });
               });
           }),
         );
@@ -483,7 +522,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             });
             if (nextStatus.state === 'connected' && bridge.connectors) {
               bridge.connectors
-                .listThreads(nextStatus.connectorId)
+                .listThreads()
                 .then((threads) => set({ nativeThreads: threads }))
                 .catch(() => undefined);
             }
@@ -506,7 +545,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             });
             if (bridge.connectors) {
               bridge.connectors
-                .listThreads(msg.connectorId)
+                .listThreads()
                 .then((threads) => set({ nativeThreads: threads }))
                 .catch(() => undefined);
             }
@@ -738,12 +777,48 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         };
       });
 
+      const activatedSplit = nextWorkspaces.some(
+        (ws) =>
+          ws.id === service.workspaceId &&
+          (Boolean(ws.splitServiceId) || resolveEffectiveTileLayout(ws) !== 'single'),
+      );
       const nextConfig: AppConfig = {
         ...config,
         activeWorkspaceId: service.workspaceId,
         workspaces: nextWorkspaces,
+        settings:
+          activatedSplit && !config.settings.splitHintDismissed
+            ? { ...config.settings, splitHintDismissed: true }
+            : config.settings,
       };
       await persistConfig(nextConfig, true);
+    },
+
+    async reorderWorkspaceServices(workspaceId, orderedIds) {
+      const { config } = get();
+      const wsServices = getWorkspaceServices(config, workspaceId);
+      if (wsServices.length <= 1) {
+        return;
+      }
+      const rank = new Map<string, number>();
+      orderedIds.forEach((id, idx) => rank.set(id, idx));
+      const sorted = [...wsServices].sort((a, b) => {
+        const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+        const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+        return ra !== rb ? ra - rb : a.order - b.order;
+      });
+      const orderMap = new Map<string, number>();
+      sorted.forEach((svc, idx) => orderMap.set(svc.id, idx));
+
+      const nextConfig: AppConfig = {
+        ...config,
+        services: config.services.map((svc) =>
+          svc.workspaceId === workspaceId && orderMap.has(svc.id)
+            ? { ...svc, order: orderMap.get(svc.id) ?? svc.order }
+            : svc,
+        ),
+      };
+      await persistConfig(nextConfig);
     },
 
     async addService(input) {
@@ -853,7 +928,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       set((state) => ({
         contextMenuServiceId:
           state.contextMenuServiceId === serviceId ? null : state.contextMenuServiceId,
-        toastMessage: `Removed "${target.name}".`,
+        toastMessage: `Đã xóa "${target.name}".`,
       }));
       await persistConfig(nextConfig, true);
       await get().syncOverlayState();
@@ -872,7 +947,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const wsServices = getWorkspaceServices(config, activeWs.id);
       const candidate = wsServices.find((svc) => svc.id !== activeWs.activeServiceId);
       if (!candidate) {
-        set({ toastMessage: 'Add at least 2 services in this workspace to use Split View.' });
+        set({ toastMessage: 'Cần ít nhất 2 ứng dụng trong bàn làm việc để chia khung.' });
         return;
       }
       await get().setSplitService(candidate.id);
@@ -889,6 +964,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }
       const nextConfig: AppConfig = {
         ...config,
+        settings:
+          serviceId && !config.settings.splitHintDismissed
+            ? { ...config.settings, splitHintDismissed: true }
+            : config.settings,
         workspaces: config.workspaces.map((ws) => {
           if (ws.id !== activeWs.id) {
             return ws;
@@ -955,9 +1034,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       await persistConfig(nextConfig);
     },
 
-    async setTileLayout(layout) {
+    async setTileLayout(layout, workspaceId) {
       const { config } = get();
-      const activeWs = getActiveWorkspace(config);
+      const activeWs = workspaceId
+        ? config.workspaces.find((ws) => ws.id === workspaceId)
+        : getActiveWorkspace(config);
       if (!activeWs) {
         return;
       }
@@ -975,7 +1056,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
               : ws,
           ),
         };
-        await persistConfig(nextConfig, true);
+        await persistConfig(nextConfig, activeWs.id === config.activeWorkspaceId);
         return;
       }
 
@@ -993,13 +1074,16 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         existingSecondary ?? wsServices.find((svc) => svc.id !== primaryId)?.id ?? null;
 
       if (!primaryId || !nextSecondary) {
-        set({ toastMessage: 'Add at least 2 services in this workspace to use 2-pane tiling.' });
+        set({ toastMessage: 'Cần ít nhất 2 ứng dụng trong bàn làm việc để chia 2 khung.' });
         return;
       }
 
       if (!isThreePaneLayout(layout)) {
         const nextConfig: AppConfig = {
           ...config,
+          settings: !config.settings.splitHintDismissed
+            ? { ...config.settings, splitHintDismissed: true }
+            : config.settings,
           workspaces: config.workspaces.map((ws) =>
             ws.id === activeWs.id
               ? {
@@ -1012,7 +1096,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
               : ws,
           ),
         };
-        await persistConfig(nextConfig, true);
+        await persistConfig(nextConfig, activeWs.id === config.activeWorkspaceId);
         return;
       }
 
@@ -1029,12 +1113,15 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         null;
 
       if (!nextTertiary) {
-        set({ toastMessage: 'Add at least 3 services in this workspace to use 3-pane tiling.' });
+        set({ toastMessage: 'Cần ít nhất 3 ứng dụng trong bàn làm việc để chia 3 khung.' });
         return;
       }
 
       const nextConfig: AppConfig = {
         ...config,
+        settings: !config.settings.splitHintDismissed
+          ? { ...config.settings, splitHintDismissed: true }
+          : config.settings,
         workspaces: config.workspaces.map((ws) =>
           ws.id === activeWs.id
             ? {
@@ -1048,7 +1135,16 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             : ws,
         ),
       };
-      await persistConfig(nextConfig, true);
+      await persistConfig(nextConfig, activeWs.id === config.activeWorkspaceId);
+    },
+
+    async toggleSidebarCollapsed() {
+      const { config } = get();
+      await get().updateSettings({ sidebarCollapsed: !config.settings.sidebarCollapsed });
+    },
+
+    async dismissSplitHint() {
+      await get().updateSettings({ splitHintDismissed: true });
     },
 
     async setTertiaryService(serviceId) {
@@ -1111,7 +1207,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     async resetServiceSession(serviceId) {
       await getBridge().views.resetSession(serviceId);
-      set({ toastMessage: 'Session cleared. Please sign in again.' });
+      set({ toastMessage: 'Đã xóa phiên đăng nhập. Vui lòng đăng nhập lại.' });
     },
 
     async hibernateService(serviceId) {
@@ -1205,15 +1301,42 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     toggleDrawer(drawer) {
       set((state) => ({
         activeDrawer: state.activeDrawer === drawer ? null : drawer,
+        contextMenuServiceId: null,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        isSidebarMoreOpen: false,
       }));
+      get().syncOverlayState();
+    },
+
+    setActiveDrawerTab(drawer) {
+      set({
+        activeDrawer: drawer,
+        contextMenuServiceId: null,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        isSidebarMoreOpen: false,
+      });
+      get().syncOverlayState();
     },
 
     closeDrawer() {
       set({ activeDrawer: null });
+      get().syncOverlayState();
     },
 
     openModal(modal, editingServiceId = null) {
-      set({ activeModal: modal, editingServiceId, contextMenuServiceId: null });
+      set({
+        activeModal: modal,
+        editingServiceId,
+        contextMenuServiceId: null,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        isSidebarMoreOpen: false,
+      });
       get().syncOverlayState();
     },
 
@@ -1228,7 +1351,68 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     setContextMenuServiceId(serviceId) {
-      set({ contextMenuServiceId: serviceId });
+      set({
+        contextMenuServiceId: serviceId,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        isSidebarMoreOpen: false,
+      });
+      get().syncOverlayState();
+    },
+
+    setWorkspacePopoverId(workspaceId) {
+      set({
+        workspacePopoverId: workspaceId,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        isSidebarMoreOpen: false,
+        contextMenuServiceId: null,
+      });
+      get().syncOverlayState();
+    },
+
+    setAddWorkspaceOpen(open) {
+      set({
+        isAddWorkspaceOpen: open,
+        workspacePopoverId: null,
+        isLayoutPopoverOpen: false,
+        isSidebarMoreOpen: false,
+        contextMenuServiceId: null,
+      });
+      get().syncOverlayState();
+    },
+
+    setLayoutPopoverOpen(open) {
+      set({
+        isLayoutPopoverOpen: open,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isSidebarMoreOpen: false,
+        contextMenuServiceId: null,
+      });
+      get().syncOverlayState();
+    },
+
+    setSidebarMoreOpen(open) {
+      set({
+        isSidebarMoreOpen: open,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        contextMenuServiceId: null,
+      });
+      get().syncOverlayState();
+    },
+
+    closeAllPopovers() {
+      set({
+        contextMenuServiceId: null,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        isSidebarMoreOpen: false,
+      });
       get().syncOverlayState();
     },
 
@@ -1267,7 +1451,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     async exportBackup() {
       const result = await getBridge().config.exportBackup();
       if (result.ok) {
-        set({ toastMessage: 'Backup exported safely (lock secrets omitted).' });
+        set({ toastMessage: 'Đã xuất bản sao lưu an toàn (không gồm mã PIN).' });
       }
       return result;
     },
@@ -1275,7 +1459,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     async importBackup() {
       const result = await getBridge().config.importBackup();
       if (result.ok && result.config) {
-        set({ config: result.config, toastMessage: 'Backup imported successfully.' });
+        set({ config: result.config, toastMessage: 'Đã khôi phục bản sao lưu thành công.' });
         await activateWorkspaceViews(result.config);
       }
       return result;
@@ -1290,7 +1474,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const result = await getBridge().security.setPin(pin);
       if (result.ok) {
         const refreshed = await getBridge().config.get();
-        set({ config: refreshed, toastMessage: 'App Lock PIN enabled.' });
+        set({ config: refreshed, toastMessage: 'Đã bật mã PIN khóa ứng dụng.' });
       }
       return result.ok;
     },
@@ -1299,7 +1483,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const result = await getBridge().security.disablePin(currentPin);
       if (result.ok) {
         const refreshed = await getBridge().config.get();
-        set({ config: refreshed, isLocked: false, toastMessage: 'App Lock PIN disabled.' });
+        set({ config: refreshed, isLocked: false, toastMessage: 'Đã tắt mã PIN khóa ứng dụng.' });
         await get().syncOverlayState();
       }
       return result.ok;
@@ -1318,7 +1502,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const { config } = get();
       if (!config.settings.appLockEnabled) {
         get().openModal('settings');
-        set({ toastMessage: 'Set an App Lock PIN in Settings first.' });
+        set({ toastMessage: 'Vui lòng thiết lập mã PIN trong Cài đặt trước.' });
         return;
       }
       await getBridge().security.lockNow();
@@ -1334,7 +1518,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const updated = await bridge.permissions.revoke(origin, permission);
       set({
         originPermissions: updated,
-        toastMessage: `Revoked ${permission} permission for ${origin}.`,
+        toastMessage: `Đã thu hồi quyền ${permission} của ${origin}.`,
       });
     },
 
@@ -1346,7 +1530,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       await bridge.permissions.clear();
       set({
         originPermissions: [],
-        toastMessage: 'Cleared all saved site permissions.',
+        toastMessage: 'Đã xóa toàn bộ quyền trang web đã lưu.',
       });
     },
 
@@ -1382,17 +1566,14 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const addedCount = Math.max(0, items.length - prevCount);
       set((state) => ({
         shelfItems: items,
-        toastMessage:
-          addedCount > 0
-            ? `Staged ${addedCount} file${addedCount > 1 ? 's' : ''} on Shared Shelf.`
-            : state.toastMessage,
+        toastMessage: addedCount > 0 ? `Đã thêm ${addedCount} tệp vào Kệ tệp.` : state.toastMessage,
       }));
     },
 
     async copyShelfItem(itemId) {
       const result = await getBridge().shelf.copyToClipboard(itemId);
       if (result.ok) {
-        set({ toastMessage: 'Copied to clipboard — press Ctrl+V in any chat.' });
+        set({ toastMessage: 'Đã sao chép vào khay nhớ tạm — nhấn Ctrl+V để dán.' });
       }
       return result.ok;
     },
@@ -1400,7 +1581,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     async pasteShelfItem(itemId, targetServiceId) {
       const result = await getBridge().shelf.pasteToService(itemId, targetServiceId);
       if (result.ok) {
-        set({ toastMessage: 'Pasted directly into target chat.' });
+        set({ toastMessage: 'Đã dán trực tiếp vào khung chat.' });
       }
       return result.ok;
     },
@@ -1423,7 +1604,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const bridge = getBridge();
       const captured = await bridge.shelf.captureClipboard?.();
       if (!captured) {
-        set({ toastMessage: 'No image found on clipboard.' });
+        set({ toastMessage: 'Không tìm thấy ảnh trong khay nhớ tạm.' });
         return;
       }
       set((state) => ({
@@ -1453,19 +1634,19 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           ok: false,
           deliveredServiceIds: [],
           failedServiceIds: [...serviceIds],
-          error: 'Broadcast is unavailable in this environment.',
+          error: 'Tính năng gửi hàng loạt không khả dụng.',
         };
-        set({ toastMessage: fallback.error ?? 'Broadcast failed.' });
+        set({ toastMessage: fallback.error ?? 'Gửi hàng loạt thất bại.' });
         return fallback;
       }
       const result = await bridge.shelf.broadcastToServices(itemId, serviceIds);
       if (result.ok) {
         const count = result.deliveredServiceIds.length;
         set({
-          toastMessage: `Broadcast media to ${count} chat${count === 1 ? '' : 's'}.`,
+          toastMessage: `Đã gửi tệp tới ${count} cuộc trò chuyện.`,
         });
       } else {
-        set({ toastMessage: result.error ?? 'Failed to broadcast media.' });
+        set({ toastMessage: result.error ?? 'Gửi hàng loạt thất bại.' });
       }
       return result;
     },
@@ -1490,21 +1671,32 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async connectTelegramNative(input) {
+      return get().connectNativeConnector('telegram', input);
+    },
+
+    async connectNativeConnector(connectorId, input) {
       const bridge = getBridge();
       if (!bridge.connectors) {
         const unavailable: NativeConnectorStatus = {
-          connectorId: 'telegram',
+          connectorId,
           state: 'error',
           accountLabel: null,
           username: null,
           linkedServiceId: null,
           lastSyncAt: null,
-          error: 'Native connectors are unavailable.',
+          error: 'Bộ kết nối API chưa khả dụng.',
+          authStep: 'none',
         };
         return unavailable;
       }
-      const status = await bridge.connectors.connectTelegram(input);
-      const threads = await bridge.connectors.listThreads('telegram');
+      const status =
+        connectorId === 'telegram' && !bridge.connectors.connect
+          ? await bridge.connectors.connectTelegram(input as TelegramConnectorConfigInput)
+          : await (bridge.connectors.connect
+              ? bridge.connectors.connect(connectorId, input)
+              : bridge.connectors.connectTelegram(input as TelegramConnectorConfigInput));
+
+      const threads = await bridge.connectors.listThreads();
       set((state) => {
         const exists = state.connectorStatuses.some(
           (entry) => entry.connectorId === status.connectorId,
@@ -1519,23 +1711,35 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           nativeThreads: threads,
           toastMessage:
             status.state === 'connected'
-              ? 'Telegram Hybrid Inbox connected.'
-              : (status.error ?? 'Failed to connect Telegram.'),
+              ? `Đã kết nối ${connectorId}.`
+              : (status.error ??
+                (status.authStep && status.authStep !== 'none'
+                  ? 'Vui lòng hoàn tất bước xác thực.'
+                  : `Không thể kết nối ${connectorId}.`)),
         };
       });
       if (status.state === 'connected' && threads.length > 0 && !get().activeNativeChatId) {
-        await get().selectNativeThread(threads[0].chatId);
+        await get().selectNativeThread(threads[0].chatId, threads[0].connectorId);
       }
       return status;
     },
 
-    async disconnectNativeConnector(connectorId) {
+    async submitConnectorAuthStep(connectorId, input) {
       const bridge = getBridge();
-      if (!bridge.connectors) {
-        return;
+      if (!bridge.connectors?.submitAuthStep) {
+        return {
+          connectorId,
+          state: 'error',
+          accountLabel: null,
+          username: null,
+          linkedServiceId: null,
+          lastSyncAt: null,
+          error: 'Không hỗ trợ xác thực nhiều bước.',
+          authStep: 'none',
+        };
       }
-      const status = await bridge.connectors.disconnect(connectorId);
-      const threads = await bridge.connectors.listThreads(connectorId);
+      const status = await bridge.connectors.submitAuthStep(connectorId, input);
+      const threads = await bridge.connectors.listThreads();
       set((state) => {
         const exists = state.connectorStatuses.some(
           (entry) => entry.connectorId === status.connectorId,
@@ -1548,42 +1752,90 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         return {
           connectorStatuses: nextStatuses,
           nativeThreads: threads,
-          activeNativeChatId: null,
-          nativeMessages: [],
-          toastMessage: 'Disconnected Telegram native connector.',
+          toastMessage:
+            status.state === 'connected'
+              ? `Đã kết nối ${connectorId}.`
+              : (status.error ?? undefined),
+        };
+      });
+      if (status.state === 'connected' && threads.length > 0 && !get().activeNativeChatId) {
+        await get().selectNativeThread(threads[0].chatId, threads[0].connectorId);
+      }
+      return status;
+    },
+
+    async disconnectNativeConnector(connectorId) {
+      const bridge = getBridge();
+      if (!bridge.connectors) {
+        return;
+      }
+      const status = await bridge.connectors.disconnect(connectorId);
+      const threads = await bridge.connectors.listThreads();
+      set((state) => {
+        const exists = state.connectorStatuses.some(
+          (entry) => entry.connectorId === status.connectorId,
+        );
+        const nextStatuses = exists
+          ? state.connectorStatuses.map((entry) =>
+              entry.connectorId === status.connectorId ? status : entry,
+            )
+          : [...state.connectorStatuses, status];
+        const clearingActive = state.activeNativeConnectorId === connectorId;
+        return {
+          connectorStatuses: nextStatuses,
+          nativeThreads: threads,
+          activeNativeChatId: clearingActive ? null : state.activeNativeChatId,
+          activeNativeConnectorId: clearingActive ? null : state.activeNativeConnectorId,
+          nativeMessages: clearingActive ? [] : state.nativeMessages,
+          toastMessage: `Đã ngắt kết nối ${connectorId}.`,
         };
       });
     },
 
-    async selectNativeThread(chatId) {
-      set({ activeNativeChatId: chatId });
+    async selectNativeThread(chatId, connectorId) {
+      const state = get();
+      const matched = state.nativeThreads.find(
+        (t) => t.chatId === chatId && (!connectorId || t.connectorId === connectorId),
+      );
+      const resolvedConnectorId: NativeConnectorId =
+        connectorId ?? matched?.connectorId ?? 'telegram';
+      set({
+        activeNativeChatId: chatId,
+        activeNativeConnectorId: resolvedConnectorId,
+      });
       const bridge = getBridge();
       if (!bridge.connectors) {
         set({ nativeMessages: [] });
         return;
       }
-      const messages = await bridge.connectors.listMessages('telegram', chatId, 50);
+      const messages = await bridge.connectors.listMessages(resolvedConnectorId, chatId, 50);
       set({ nativeMessages: messages });
     },
 
-    async sendNativeReply(chatId, text) {
+    async sendNativeReply(chatId, text, connectorId) {
       const trimmed = text.trim();
       const bridge = getBridge();
       if (!trimmed || !bridge.connectors) {
         return false;
       }
-      const result = await bridge.connectors.sendMessage('telegram', chatId, trimmed);
+      const state = get();
+      const matched = state.nativeThreads.find(
+        (t) => t.chatId === chatId && (!connectorId || t.connectorId === connectorId),
+      );
+      const resolvedConnectorId: NativeConnectorId =
+        connectorId ?? matched?.connectorId ?? state.activeNativeConnectorId ?? 'telegram';
+      const result = await bridge.connectors.sendMessage(resolvedConnectorId, chatId, trimmed);
       if (result.ok) {
         const [threads, messages] = await Promise.all([
-          bridge.connectors.listThreads('telegram'),
-          bridge.connectors.listMessages('telegram', chatId, 50),
+          bridge.connectors.listThreads(),
+          bridge.connectors.listMessages(resolvedConnectorId, chatId, 50),
         ]);
         set({
           nativeThreads: threads,
           nativeMessages: messages,
         });
       } else {
-        set({ toastMessage: result.error ?? 'Failed to send reply.' });
+        set({ toastMessage: result.error ?? 'Gửi tin nhắn thất bại.' });
       }
       return result.ok;
     },
@@ -1705,7 +1957,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         return;
       }
       await getBridge().views.insertText(activeWs.activeServiceId, content);
-      set({ toastMessage: 'Snippet inserted into active chat.' });
+      set({ toastMessage: 'Đã chèn mẫu tin nhắn vào khung chat.' });
     },
 
     async openDownload(downloadId) {
@@ -1721,10 +1973,48 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async syncOverlayState() {
-      const { activeModal, contextMenuServiceId, isLocked, isPrivacyBlurred } = get();
+      const {
+        activeModal,
+        activeDrawer,
+        contextMenuServiceId,
+        workspacePopoverId,
+        isAddWorkspaceOpen,
+        isLayoutPopoverOpen,
+        isSidebarMoreOpen,
+        isLocked,
+        isPrivacyBlurred,
+      } = get();
+      const isFloatingDrawer =
+        activeDrawer === 'notifications' ||
+        activeDrawer === 'snippets' ||
+        activeDrawer === 'nativeInbox';
       const overlayActive =
-        activeModal !== null || contextMenuServiceId !== null || isLocked || isPrivacyBlurred;
-      await getBridge().views.setOverlayActive(overlayActive);
+        activeModal !== null ||
+        isFloatingDrawer ||
+        contextMenuServiceId !== null ||
+        workspacePopoverId !== null ||
+        isAddWorkspaceOpen ||
+        isLayoutPopoverOpen ||
+        isSidebarMoreOpen ||
+        isLocked ||
+        isPrivacyBlurred;
+
+      const bridge = getBridge();
+      if (overlayActive) {
+        let previews: Record<string, string> = {};
+        if (bridge.views.capturePreviews) {
+          try {
+            previews = await bridge.views.capturePreviews();
+          } catch {
+            previews = {};
+          }
+        }
+        set({ viewPreviews: previews });
+        await bridge.views.setOverlayActive(true);
+      } else {
+        set({ viewPreviews: {} });
+        await bridge.views.setOverlayActive(false);
+      }
     },
 
     async handleShortcutCommand(command) {
@@ -1746,7 +2036,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         return;
       }
       if (command === 'toggle-notifications') {
-        state.toggleDrawer('notifications');
+        if (state.activeDrawer === 'notifications' || state.activeDrawer === 'nativeInbox') {
+          state.closeDrawer();
+        } else {
+          state.toggleDrawer('notifications');
+        }
         return;
       }
       if (command === 'toggle-snippets') {
@@ -1785,6 +2079,25 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         state.openModal('serviceCatalog', null);
         return;
       }
+      if (command === 'zoom-in' || command === 'zoom-out' || command === 'zoom-reset') {
+        const activeWs = getActiveWorkspace(state.config);
+        const activeService = activeWs?.activeServiceId
+          ? state.config.services.find((svc) => svc.id === activeWs.activeServiceId)
+          : null;
+        if (!activeService) {
+          return;
+        }
+        let nextZoom = 1;
+        if (command === 'zoom-in') {
+          nextZoom = stepZoomFactor(activeService.zoomFactor, 'in');
+        } else if (command === 'zoom-out') {
+          nextZoom = stepZoomFactor(activeService.zoomFactor, 'out');
+        } else {
+          nextZoom = clampZoomFactor(1);
+        }
+        await state.setServiceZoom(activeService.id, nextZoom);
+        return;
+      }
       if (command === 'reset-active-session') {
         const activeWs = getActiveWorkspace(state.config);
         if (activeWs?.activeServiceId) {
@@ -1814,8 +2127,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         await state.selectService(wsServices[nextIdx].id, false);
         return;
       }
-      if (command.startsWith('switch-service:')) {
-        const index = Number(command.split(':')[1]) - 1;
+      if (command.startsWith('switch-service:') || command.startsWith('switch-service-')) {
+        const sep = command.includes(':') ? ':' : '-';
+        const parts = command.split(sep);
+        const index = Number(parts[parts.length - 1]) - 1;
         const activeWs = getActiveWorkspace(state.config);
         if (!activeWs || Number.isNaN(index) || index < 0) {
           return;

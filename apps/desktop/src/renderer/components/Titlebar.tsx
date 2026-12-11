@@ -1,115 +1,280 @@
-import React from 'react';
-import { Cpu, HelpCircle, MessageSquare, Moon, Search } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, MessageSquare, Moon, Plus, Search, VolumeX } from 'lucide-react';
+import { isWorkspaceInQuietHours } from '@onechat/shared';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
-import { isDndCurrentlyActive, RAM_SAVED_PER_VIEW_MB } from '../lib/utils';
+import { computeWorkspaceBadges, isDndCurrentlyActive } from '../lib/utils';
+import { WorkspacePopover } from './WorkspacePopover';
 
 /**
- * Low-chrome 34px desktop titlebar displaying app identity, active workspace,
- * DND indicator, Ctrl+K quick switcher trigger, and live RAM savings.
+ * 38px desktop titlebar displaying app identity, horizontal workspace tabs
+ * with inline creation & right-click/caret customization popover, emergency DND pill,
+ * and Ctrl+K quick switcher button.
  */
 export function Titlebar(): React.ReactElement {
   const config = useAppStore((s) => s.config);
-  const sleepingIds = useAppStore((s) => s.sleepingIds);
+  const badges = useAppStore((s) => s.badges);
+  const workspacePopoverId = useAppStore((s) => s.workspacePopoverId);
+  const isAddWorkspaceOpen = useAppStore((s) => s.isAddWorkspaceOpen);
+
+  const switchWorkspace = useAppStore((s) => s.switchWorkspace);
+  const addWorkspace = useAppStore((s) => s.addWorkspace);
   const openModal = useAppStore((s) => s.openModal);
   const toggleGlobalDnd = useAppStore((s) => s.toggleGlobalDnd);
+  const setWorkspacePopoverId = useAppStore((s) => s.setWorkspacePopoverId);
+  const setAddWorkspaceOpen = useAppStore((s) => s.setAddWorkspaceOpen);
+
+  const [popoverLeftPx, setPopoverLeftPx] = useState(140);
+  const [addLeftPx, setAddLeftPx] = useState(260);
+  const [newWsIcon, setNewWsIcon] = useState('💼');
+  const [newWsName, setNewWsName] = useState('');
+  const newWsInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isAddWorkspaceOpen) {
+      newWsInputRef.current?.focus();
+    }
+  }, [isAddWorkspaceOpen]);
 
   const activeWorkspace = getActiveWorkspace(config);
+  const orderedWorkspaces = [...config.workspaces].sort((a, b) => a.order - b.order);
   const dndActive = isDndCurrentlyActive(config.settings);
-  const ramSavedMb = sleepingIds.length * RAM_SAVED_PER_VIEW_MB;
+
+  const handleOpenWorkspacePopover = (event: React.MouseEvent, workspaceId: string): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    setPopoverLeftPx(Math.round(rect.left));
+    setWorkspacePopoverId(workspacePopoverId === workspaceId ? null : workspaceId);
+  };
+
+  const handleOpenAddWorkspace = (event: React.MouseEvent): void => {
+    event.stopPropagation();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    setAddLeftPx(Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - 280)));
+    setAddWorkspaceOpen(!isAddWorkspaceOpen);
+  };
+
+  const handleCreateWorkspace = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
+    if (!newWsName.trim()) {
+      return;
+    }
+    await addWorkspace(newWsName.trim(), newWsIcon.trim() || '💼');
+    setNewWsName('');
+    setNewWsIcon('💼');
+    setAddWorkspaceOpen(false);
+  };
 
   return (
     <header
-      className="app-drag-region flex h-[34px] shrink-0 items-center justify-between border-b
-        border-slate-200 bg-slate-100/95 px-3 text-xs text-slate-700
+      className="app-drag-region relative flex h-[38px] shrink-0 items-center justify-between gap-2
+        border-b border-slate-200 bg-slate-100/95 px-2.5 text-xs text-slate-700
         dark:border-slate-800 dark:bg-slate-950/95 dark:text-slate-200"
       data-testid="app-titlebar"
     >
-      <div className="app-no-drag flex items-center gap-2.5">
-        <div className="flex items-center gap-1.5 font-semibold tracking-tight">
+      {/* Left: App Brand + Horizontal Workspace Tabs */}
+      <div className="app-no-drag flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+        <div className="mr-1 flex shrink-0 items-center gap-1.5 font-semibold tracking-tight">
           <span
             className="flex h-5 w-5 items-center justify-center rounded-md bg-blue-600
               text-white shadow-sm"
           >
             <MessageSquare className="h-3 w-3" />
           </span>
-          <span>OneChatApp</span>
+          <span className="hidden sm:inline">OneChat</span>
         </div>
 
-        {activeWorkspace && (
-          <span
-            className="flex items-center gap-1 rounded-full bg-slate-200/80 px-2 py-0.5
-              text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            data-testid="active-workspace-pill"
-          >
-            <span aria-hidden="true">{activeWorkspace.icon}</span>
-            <span>{activeWorkspace.name}</span>
-          </span>
-        )}
+        <nav className="flex items-center gap-1" aria-label="Bàn làm việc">
+          {orderedWorkspaces.map((ws) => {
+            const isActive = activeWorkspace?.id === ws.id;
+            const isQuiet = isWorkspaceInQuietHours(ws);
+            const hideWsBadges = isQuiet && ws.workSchedule?.hideBadges !== false;
+            const wsBadge = hideWsBadges
+              ? { direct: 0, indirect: 0 }
+              : computeWorkspaceBadges(ws.id, config.services, badges);
 
+            return (
+              <div key={ws.id} className="relative flex shrink-0 items-center">
+                <button
+                  type="button"
+                  onClick={() => switchWorkspace(ws.id)}
+                  onContextMenu={(event) => handleOpenWorkspacePopover(event, ws.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  aria-label={`Bàn làm việc ${ws.name}`}
+                  data-testid={`workspace-btn-${ws.id}`}
+                  className={`flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-medium
+                    transition ${
+                      isActive
+                        ? 'bg-white text-blue-700 shadow-sm ring-1 ring-blue-500/40 dark:bg-slate-800 dark:text-blue-300'
+                        : 'text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                    }`}
+                >
+                  <span aria-hidden="true">{ws.icon}</span>
+                  <span className="max-w-[110px] truncate">{ws.name}</span>
+
+                  {isQuiet && (
+                    <span
+                      data-testid={`ws-quiet-indicator-${ws.id}`}
+                      title="Đang trong giờ yên"
+                      className="text-[10px] leading-none"
+                    >
+                      🌙
+                    </span>
+                  )}
+
+                  {ws.isMuted && (
+                    <VolumeX
+                      className="h-3 w-3 text-amber-500"
+                      aria-label="Đã tắt tiếng bàn làm việc"
+                    />
+                  )}
+
+                  {wsBadge.direct > 0 && (
+                    <span
+                      data-testid={`ws-badge-direct-${ws.id}`}
+                      className="flex h-4 min-w-[16px] items-center justify-center rounded-full
+                        bg-rose-500 px-1 text-[10px] font-bold text-white"
+                    >
+                      {wsBadge.direct > 99 ? '99+' : wsBadge.direct}
+                    </span>
+                  )}
+
+                  {wsBadge.direct === 0 && wsBadge.indirect > 0 && (
+                    <span
+                      data-testid={`ws-badge-indirect-${ws.id}`}
+                      className="h-2 w-2 rounded-full bg-sky-500"
+                    />
+                  )}
+                </button>
+
+                {isActive && (
+                  <button
+                    type="button"
+                    onClick={(event) => handleOpenWorkspacePopover(event, ws.id)}
+                    aria-label={`Tùy chỉnh ${ws.name}`}
+                    data-testid={`workspace-options-btn-${ws.id}`}
+                    className="-ml-1 flex h-7 items-center rounded-r-lg px-1 text-slate-400
+                      hover:text-blue-600 dark:hover:text-blue-300"
+                  >
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={handleOpenAddWorkspace}
+            title="Thêm bàn làm việc mới"
+            aria-label="Thêm bàn làm việc"
+            data-testid="btn-add-workspace"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border
+              border-dashed border-slate-300 text-slate-500 transition hover:border-blue-500
+              hover:bg-blue-500/10 hover:text-blue-600 dark:border-slate-700 dark:text-slate-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </nav>
+      </div>
+
+      {/* Right: Emergency DND Pill & Ctrl+K Search Trigger */}
+      <div className="app-no-drag flex shrink-0 items-center gap-2">
         {dndActive && (
           <button
             type="button"
             onClick={() => toggleGlobalDnd()}
-            className="flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5
+            className="flex h-6 items-center gap-1 rounded-full bg-amber-500/15 px-2.5
               text-[11px] font-medium text-amber-700 hover:bg-amber-500/25
               dark:text-amber-300"
-            title="Do Not Disturb is active (click to turn off)"
+            title="Nhấn để tắt chế độ Không làm phiền"
             data-testid="titlebar-dnd-badge"
           >
             <Moon className="h-3 w-3" />
-            <span>DND</span>
+            <span>Không làm phiền · Tắt</span>
           </button>
         )}
-      </div>
-
-      <button
-        type="button"
-        onClick={() => openModal('quickSwitcher')}
-        className="app-no-drag flex h-6 w-64 items-center justify-between rounded-md border
-          border-slate-300/80 bg-white/80 px-2.5 text-[11px] text-slate-500
-          transition hover:border-blue-400 hover:text-slate-800
-          dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400
-          dark:hover:border-blue-500 dark:hover:text-slate-200"
-        data-testid="btn-quick-switcher"
-      >
-        <span className="flex items-center gap-1.5">
-          <Search className="h-3 w-3" />
-          <span>Jump to chat or command...</span>
-        </span>
-        <kbd
-          className="rounded border border-slate-300 bg-slate-100 px-1 py-0.2
-            font-mono text-[10px] dark:border-slate-700 dark:bg-slate-800"
-        >
-          Ctrl+K
-        </kbd>
-      </button>
-
-      <div className="app-no-drag flex items-center gap-2">
-        <span
-          className="flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5
-            text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
-          title="Estimated RAM saved by hibernating idle services"
-          data-testid="ram-saved-counter"
-        >
-          <Cpu className="h-3 w-3" />
-          <span>{`${ramSavedMb} MB saved`}</span>
-        </span>
 
         <button
           type="button"
-          onClick={() => openModal('help')}
-          title="Help & Keyboard Shortcuts (F1)"
-          aria-label="Help & Keyboard Shortcuts"
-          data-testid="btn-titlebar-help"
-          className="flex h-6 items-center gap-1 rounded-md border border-slate-300/80
-            bg-white/80 px-2 text-[11px] font-medium text-slate-600 transition
-            hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900
-            dark:text-slate-300 dark:hover:border-blue-500"
+          onClick={() => openModal('quickSwitcher')}
+          className="flex h-7 w-56 items-center justify-between rounded-md border
+            border-slate-300/80 bg-white/80 px-2.5 text-[11px] text-slate-500
+            transition hover:border-blue-400 hover:text-slate-800
+            dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400
+            dark:hover:border-blue-500 dark:hover:text-slate-200"
+          data-testid="btn-quick-switcher"
         >
-          <HelpCircle className="h-3.5 w-3.5" />
-          <span>Help</span>
+          <span className="flex items-center gap-1.5 truncate">
+            <Search className="h-3 w-3 shrink-0" />
+            <span className="truncate">Tìm nhanh hoặc gõ lệnh...</span>
+          </span>
+          <kbd
+            className="ml-1 shrink-0 rounded border border-slate-300 bg-slate-100 px-1 py-0.2
+              font-mono text-[10px] dark:border-slate-700 dark:bg-slate-800"
+          >
+            Ctrl+K
+          </kbd>
         </button>
       </div>
+
+      {/* Inline Add Workspace Popover */}
+      {isAddWorkspaceOpen && (
+        <>
+          <button
+            type="button"
+            aria-label="Đóng khung thêm bàn làm việc"
+            onClick={() => setAddWorkspaceOpen(false)}
+            className="fixed inset-0 z-40 cursor-default bg-transparent"
+          />
+          <form
+            onSubmit={handleCreateWorkspace}
+            data-testid="add-workspace-popover"
+            style={{ left: `${addLeftPx}px`, top: '42px' }}
+            className="app-no-drag fixed z-50 flex w-64 items-center gap-1.5 rounded-xl border
+              border-slate-200 bg-white p-2 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <input
+              type="text"
+              value={newWsIcon}
+              onChange={(event) => setNewWsIcon(event.target.value)}
+              aria-label="Biểu tượng bàn làm việc mới"
+              data-testid="input-new-workspace-icon"
+              className="w-10 rounded-lg border border-slate-300 bg-white px-1.5 py-1.5
+                text-center text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              ref={newWsInputRef}
+              type="text"
+              value={newWsName}
+              onChange={(event) => setNewWsName(event.target.value)}
+              placeholder="Tên bàn làm việc..."
+              aria-label="Tên bàn làm việc mới"
+              data-testid="input-new-workspace-name"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
+                text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700
+                dark:bg-slate-950"
+            />
+            <button
+              type="submit"
+              data-testid="btn-confirm-add-workspace"
+              className="shrink-0 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold
+                text-white hover:bg-blue-500"
+            >
+              Thêm
+            </button>
+          </form>
+        </>
+      )}
+
+      {/* Workspace Options Popover */}
+      {workspacePopoverId && (
+        <WorkspacePopover
+          workspaceId={workspacePopoverId}
+          anchorLeftPx={popoverLeftPx}
+          onClose={() => setWorkspacePopoverId(null)}
+        />
+      )}
     </header>
   );
 }

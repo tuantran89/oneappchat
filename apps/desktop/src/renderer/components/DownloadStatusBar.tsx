@@ -1,12 +1,18 @@
 import React from 'react';
-import { Download, FolderOpen, ExternalLink, ShieldCheck } from 'lucide-react';
+import { Download, ExternalLink, FolderOpen, ShieldCheck } from 'lucide-react';
 import { resolveServicePartition } from '@onechat/shared';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { formatBytes } from '../lib/utils';
 
+const DOWNLOAD_STATE_LABELS: Record<string, string> = {
+  completed: 'Đã tải xong',
+  cancelled: 'Đã hủy',
+  interrupted: 'Gián đoạn',
+};
+
 /**
  * Compact 24px footer bar showing active session isolation partition and
- * latest download progress with Open / Show in Folder actions.
+ * latest download progress with Mở tệp / Mở thư mục actions.
  */
 export function DownloadStatusBar(): React.ReactElement {
   const config = useAppStore((s) => s.config);
@@ -49,7 +55,7 @@ export function DownloadStatusBar(): React.ReactElement {
           <span className="text-[10px] text-slate-500">
             {latestDownload.state === 'progressing'
               ? `${progressPct}% (${formatBytes(latestDownload.receivedBytes)})`
-              : `${latestDownload.state} · ${formatBytes(latestDownload.totalBytes)}`}
+              : `${DOWNLOAD_STATE_LABELS[latestDownload.state] ?? latestDownload.state} · ${formatBytes(latestDownload.totalBytes)}`}
           </span>
           {latestDownload.state === 'completed' && (
             <>
@@ -60,7 +66,7 @@ export function DownloadStatusBar(): React.ReactElement {
                   font-medium text-blue-600 hover:bg-blue-500/10 dark:text-blue-400"
               >
                 <ExternalLink className="h-2.5 w-2.5" />
-                <span>Open</span>
+                <span>Mở tệp</span>
               </button>
               <button
                 type="button"
@@ -70,14 +76,14 @@ export function DownloadStatusBar(): React.ReactElement {
                   dark:hover:bg-slate-800"
               >
                 <FolderOpen className="h-2.5 w-2.5" />
-                <span>Show in Folder</span>
+                <span>Mở thư mục</span>
               </button>
             </>
           )}
         </div>
       ) : (
         <span className="text-[10px] text-slate-400 dark:text-slate-500">
-          Isolated sessions · Ready
+          Phiên cách ly an toàn · Sẵn sàng
         </span>
       )}
     </footer>

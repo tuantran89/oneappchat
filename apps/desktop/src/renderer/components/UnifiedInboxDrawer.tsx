@@ -1,40 +1,134 @@
 import React, { useState } from 'react';
-import { ExternalLink, Inbox, Lock, PlugZap, Send, Unplug, X } from 'lucide-react';
+import { ExternalLink, Lock, PlugZap, Send, Unplug } from 'lucide-react';
+import type { NativeConnectorId, RecipeId } from '@onechat/shared';
 import { useAppStore } from '../stores/useAppStore';
 import { formatShortTime } from '../lib/utils';
 
+interface ProviderMeta {
+  id: NativeConnectorId;
+  label: string;
+  shortCode: string;
+  badgeColor: string;
+  recipeIds: readonly RecipeId[];
+}
+
+const PROVIDERS: readonly ProviderMeta[] = [
+  {
+    id: 'telegram',
+    label: 'Telegram',
+    shortCode: 'TG',
+    badgeColor: '#229ED9',
+    recipeIds: ['telegram'],
+  },
+  {
+    id: 'slack',
+    label: 'Slack',
+    shortCode: 'SL',
+    badgeColor: '#611F69',
+    recipeIds: ['slack'],
+  },
+  {
+    id: 'discord',
+    label: 'Discord',
+    shortCode: 'DC',
+    badgeColor: '#5865F2',
+    recipeIds: ['discord'],
+  },
+  {
+    id: 'microsoft-graph',
+    label: 'Microsoft',
+    shortCode: 'MS',
+    badgeColor: '#5B5FC7',
+    recipeIds: ['teams', 'outlook'],
+  },
+  {
+    id: 'google',
+    label: 'Google',
+    shortCode: 'GG',
+    badgeColor: '#EA4335',
+    recipeIds: ['gmail'],
+  },
+];
+
+function getProviderMeta(id: NativeConnectorId): ProviderMeta {
+  return PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0];
+}
+
+interface UnifiedInboxDrawerProps {
+  embedded?: boolean;
+}
+
 /**
- * 330px slide-over drawer hosting the Unified Native Inbox (Telegram Hybrid Connector)
- * with OS DPAPI encrypted token setup, thread & message stream, quick-reply composer,
- * and 1-click WebView fallback for full Telegram features.
+ * Multi-provider Unified API Inbox supporting Telegram (Bot Token or MTProto + OTP/2FA),
+ * Slack, Discord, Microsoft Graph (Teams & Outlook), and Google (Gmail & Chat),
+ * with cross-account thread aggregation, quick replies, and "Mở WebView" fallback.
  */
-export function UnifiedInboxDrawer(): React.ReactElement {
+export function UnifiedInboxDrawer({
+  embedded = false,
+}: UnifiedInboxDrawerProps): React.ReactElement {
   const config = useAppStore((s) => s.config);
   const connectorStatuses = useAppStore((s) => s.connectorStatuses);
   const nativeThreads = useAppStore((s) => s.nativeThreads);
   const activeNativeChatId = useAppStore((s) => s.activeNativeChatId);
+  const activeNativeConnectorId = useAppStore((s) => s.activeNativeConnectorId);
   const nativeMessages = useAppStore((s) => s.nativeMessages);
   const closeDrawer = useAppStore((s) => s.closeDrawer);
   const selectService = useAppStore((s) => s.selectService);
   const openModal = useAppStore((s) => s.openModal);
-  const connectTelegramNative = useAppStore((s) => s.connectTelegramNative);
+  const connectNativeConnector = useAppStore((s) => s.connectNativeConnector);
+  const submitConnectorAuthStep = useAppStore((s) => s.submitConnectorAuthStep);
   const disconnectNativeConnector = useAppStore((s) => s.disconnectNativeConnector);
   const selectNativeThread = useAppStore((s) => s.selectNativeThread);
   const sendNativeReply = useAppStore((s) => s.sendNativeReply);
 
-  const [tokenInput, setTokenInput] = useState('');
+  const [selectedProvider, setSelectedProvider] = useState<NativeConnectorId>('telegram');
+  const [telegramMode, setTelegramMode] = useState<'bot' | 'mtproto'>('bot');
+
+  // Credential form states
+  const [tgBotToken, setTgBotToken] = useState('');
+  const [tgApiId, setTgApiId] = useState('');
+  const [tgApiHash, setTgApiHash] = useState('');
+  const [tgPhone, setTgPhone] = useState('');
+  const [tgOtpCode, setTgOtpCode] = useState('');
+  const [tg2faPassword, setTg2faPassword] = useState('');
+
+  const [slackToken, setSlackToken] = useState('');
+  const [discordToken, setDiscordToken] = useState('');
+  const [msClientId, setMsClientId] = useState('');
+  const [msTenantId, setMsTenantId] = useState('');
+  const [googleClientId, setGoogleClientId] = useState('');
+  const [googleClientSecret, setGoogleClientSecret] = useState('');
+
   const [replyText, setReplyText] = useState('');
   const [isConnecting, setIsConnecting] = useState(false);
   const [isSending, setIsSending] = useState(false);
 
-  const telegramStatus = connectorStatuses.find((entry) => entry.connectorId === 'telegram');
-  const isConnected = telegramStatus?.state === 'connected';
-  const telegramService = config.services.find((svc) => svc.recipeId === 'telegram') ?? null;
-  const activeThread = nativeThreads.find((thread) => thread.chatId === activeNativeChatId) ?? null;
+  const currentStatus = connectorStatuses.find((entry) => entry.connectorId === selectedProvider);
+  const isProviderConnected = currentStatus?.state === 'connected';
+  const anyConnected = connectorStatuses.some((entry) => entry.state === 'connected');
+
+  const activeThread =
+    nativeThreads.find(
+      (thread) =>
+        thread.chatId === activeNativeChatId &&
+        (!activeNativeConnectorId || thread.connectorId === activeNativeConnectorId),
+    ) ?? null;
+
+  const findLinkedService = (connectorId: NativeConnectorId) => {
+    const meta = getProviderMeta(connectorId);
+    const status = connectorStatuses.find((s) => s.connectorId === connectorId);
+    if (status?.linkedServiceId) {
+      const byId = config.services.find((svc) => svc.id === status.linkedServiceId);
+      if (byId) return byId;
+    }
+    return config.services.find((svc) => meta.recipeIds.includes(svc.recipeId)) ?? null;
+  };
 
   const handleOpenWebView = (): void => {
-    if (telegramService) {
-      selectService(telegramService.id, false);
+    const targetProvider = activeThread?.connectorId ?? selectedProvider;
+    const svc = findLinkedService(targetProvider);
+    if (svc) {
+      selectService(svc.id, false);
       closeDrawer();
       return;
     }
@@ -43,17 +137,81 @@ export function UnifiedInboxDrawer(): React.ReactElement {
 
   const handleConnect = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
-    if (!tokenInput.trim() || isConnecting) {
+    if (isConnecting) {
       return;
     }
+    const linkedServiceId = findLinkedService(selectedProvider)?.id ?? null;
     setIsConnecting(true);
     try {
-      const status = await connectTelegramNative({
-        botToken: tokenInput.trim(),
-        linkedServiceId: telegramService?.id ?? null,
-      });
-      if (status.state === 'connected') {
-        setTokenInput('');
+      if (selectedProvider === 'telegram') {
+        if (telegramMode === 'bot') {
+          if (!tgBotToken.trim()) return;
+          const res = await connectNativeConnector('telegram', {
+            mode: 'bot',
+            botToken: tgBotToken.trim(),
+            linkedServiceId,
+          });
+          if (res.state === 'connected') setTgBotToken('');
+        } else {
+          const parsedApiId = Number.parseInt(tgApiId.trim(), 10);
+          if (!parsedApiId || !tgApiHash.trim() || !tgPhone.trim()) return;
+          await connectNativeConnector('telegram', {
+            mode: 'mtproto',
+            apiId: parsedApiId,
+            apiHash: tgApiHash.trim(),
+            phoneNumber: tgPhone.trim(),
+            linkedServiceId,
+          });
+        }
+      } else if (selectedProvider === 'slack') {
+        if (!slackToken.trim()) return;
+        const res = await connectNativeConnector('slack', {
+          token: slackToken.trim(),
+          linkedServiceId,
+        });
+        if (res.state === 'connected') setSlackToken('');
+      } else if (selectedProvider === 'discord') {
+        if (!discordToken.trim()) return;
+        const res = await connectNativeConnector('discord', {
+          botToken: discordToken.trim(),
+          linkedServiceId,
+        });
+        if (res.state === 'connected') setDiscordToken('');
+      } else if (selectedProvider === 'microsoft-graph') {
+        await connectNativeConnector('microsoft-graph', {
+          ...(msClientId.trim() ? { clientId: msClientId.trim() } : {}),
+          ...(msTenantId.trim() ? { tenantId: msTenantId.trim() } : {}),
+          linkedServiceId,
+        });
+      } else {
+        await connectNativeConnector('google', {
+          ...(googleClientId.trim() ? { clientId: googleClientId.trim() } : {}),
+          ...(googleClientSecret.trim() ? { clientSecret: googleClientSecret.trim() } : {}),
+          linkedServiceId,
+        });
+      }
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handleSubmitAuthStep = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
+    if (isConnecting) return;
+    setIsConnecting(true);
+    try {
+      if (currentStatus?.authStep === 'telegram-code') {
+        if (!tgOtpCode.trim()) return;
+        const res = await submitConnectorAuthStep('telegram', { code: tgOtpCode.trim() });
+        if (res.state === 'connected' || res.authStep === 'telegram-password') {
+          setTgOtpCode('');
+        }
+      } else if (currentStatus?.authStep === 'telegram-password') {
+        if (!tg2faPassword) return;
+        const res = await submitConnectorAuthStep('telegram', { password: tg2faPassword });
+        if (res.state === 'connected') {
+          setTg2faPassword('');
+        }
       }
     } finally {
       setIsConnecting(false);
@@ -63,7 +221,7 @@ export function UnifiedInboxDrawer(): React.ReactElement {
   const handleDisconnect = async (): Promise<void> => {
     setIsConnecting(true);
     try {
-      await disconnectNativeConnector('telegram');
+      await disconnectNativeConnector(selectedProvider);
     } finally {
       setIsConnecting(false);
     }
@@ -76,7 +234,11 @@ export function UnifiedInboxDrawer(): React.ReactElement {
     }
     setIsSending(true);
     try {
-      const ok = await sendNativeReply(activeNativeChatId, replyText);
+      const ok = await sendNativeReply(
+        activeNativeChatId,
+        replyText,
+        activeThread?.connectorId ?? activeNativeConnectorId ?? undefined,
+      );
       if (ok) {
         setReplyText('');
       }
@@ -85,145 +247,372 @@ export function UnifiedInboxDrawer(): React.ReactElement {
     }
   };
 
+  const renderProviderBadgeText = (): string => {
+    if (currentStatus?.state === 'connected') return 'Đã kết nối';
+    if (currentStatus?.state === 'connecting') return 'Đang xác thực';
+    return 'Chưa kết nối';
+  };
+
+  const isTgOtpStep =
+    selectedProvider === 'telegram' &&
+    (currentStatus?.authStep === 'telegram-code' ||
+      currentStatus?.authStep === 'telegram-password');
+
   return (
-    <aside
-      className="flex w-[330px] shrink-0 flex-col border-l border-slate-200 bg-white
-        dark:border-slate-800 dark:bg-slate-900"
-      aria-label="Unified Native Inbox"
+    <div
+      className={embedded ? 'flex min-h-0 flex-1 flex-col' : 'flex h-full flex-col'}
+      aria-label="Hộp thư API hợp nhất"
       data-testid="drawer-native-inbox"
     >
-      {/* Header */}
-      <div
-        className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5
-          dark:border-slate-800"
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Inbox className="h-4 w-4 shrink-0 text-sky-500" />
-          <h2 className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
-            Telegram Hybrid Inbox
-          </h2>
+      {/* Provider Sub-header & Open WebView */}
+      <div className="space-y-2 border-b border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {PROVIDERS.map((provider) => {
+              const st = connectorStatuses.find((s) => s.connectorId === provider.id);
+              const connected = st?.state === 'connected';
+              const active = selectedProvider === provider.id;
+              return (
+                <button
+                  key={provider.id}
+                  type="button"
+                  onClick={() => setSelectedProvider(provider.id)}
+                  data-testid={`provider-tab-${provider.id}`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5
+                    text-[10px] font-semibold transition ${
+                      active
+                        ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      connected ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                    }`}
+                  />
+                  <span>{provider.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenWebView}
+            title="Mở giao diện web đầy đủ"
+            data-testid="btn-native-open-webview"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-500/15 px-2 py-1
+              text-[10px] font-semibold text-sky-700 hover:bg-sky-500/25 dark:text-sky-300"
+          >
+            <ExternalLink className="h-3 w-3" />
+            <span>Mở WebView</span>
+          </button>
+        </div>
+
+        {/* Status & Security Line */}
+        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+          <span className="flex items-center gap-1">
+            <Lock className="h-3 w-3 shrink-0 text-emerald-500" />
+            <span>Mã hóa cục bộ bằng Windows DPAPI / OS Keychain.</span>
+          </span>
           <span
             data-testid="native-connector-status-badge"
-            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-              isConnected
+            className={`shrink-0 rounded-full px-1.5 py-0.5 font-semibold ${
+              isProviderConnected
                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                 : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
             }`}
           >
-            {isConnected ? 'Connected' : 'Disconnected'}
+            {renderProviderBadgeText()}
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={handleOpenWebView}
-            title="Switch to full Telegram WebView"
-            data-testid="btn-native-open-webview"
-            className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-1 text-[10px]
-              font-semibold text-sky-700 hover:bg-sky-500/25 dark:text-sky-300"
-          >
-            <ExternalLink className="h-3 w-3" />
-            <span>Open WebView</span>
-          </button>
-          <button
-            type="button"
-            onClick={closeDrawer}
-            aria-label="Close Unified Native Inbox"
-            className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
+        {/* Connection Form / Connected Account Summary */}
+        <div data-testid="connector-form-panel">
+          {isProviderConnected && (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-white p-2 dark:bg-slate-900">
+              <div className="min-w-0">
+                <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                  {currentStatus?.accountLabel ?? getProviderMeta(selectedProvider).label}
+                </p>
+                {currentStatus?.username && (
+                  <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                    {currentStatus.username}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={isConnecting}
+                onClick={() => handleDisconnect()}
+                data-testid={`btn-disconnect-${selectedProvider}`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-600/15
+                  px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-600/25
+                  disabled:opacity-50 dark:text-rose-300"
+              >
+                <Unplug className="h-3 w-3" />
+                <span>Ngắt kết nối</span>
+              </button>
+            </div>
+          )}
 
-      {/* Connection Setup Card */}
-      <div
-        className="border-b border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800
-          dark:bg-slate-950/60"
-        data-testid="telegram-connector-form"
-      >
-        <div className="mb-2 flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-          <Lock className="h-3 w-3 shrink-0 text-emerald-500" />
-          <span>Encrypted locally with Windows DPAPI / OS Keychain. Never saved in plaintext.</span>
-        </div>
-
-        {isConnected ? (
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
-                {telegramStatus?.accountLabel ?? 'Telegram Connected'}
-              </p>
-              {telegramStatus?.username && (
-                <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
-                  {`@${telegramStatus.username}`}
+          {!isProviderConnected && isTgOtpStep && (
+            <form onSubmit={handleSubmitAuthStep} className="space-y-2">
+              {currentStatus?.authStep === 'telegram-code' ? (
+                <input
+                  type="text"
+                  value={tgOtpCode}
+                  onChange={(event) => setTgOtpCode(event.target.value)}
+                  placeholder="Nhập mã OTP Telegram..."
+                  aria-label="Mã OTP Telegram"
+                  data-testid="input-telegram-otp"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
+                    text-xs focus:border-sky-500 focus:outline-none dark:border-slate-700
+                    dark:bg-slate-900"
+                />
+              ) : (
+                <input
+                  type="password"
+                  value={tg2faPassword}
+                  onChange={(event) => setTg2faPassword(event.target.value)}
+                  placeholder="Nhập mật khẩu xác thực 2 bước (2FA)..."
+                  aria-label="Mật khẩu 2FA Telegram"
+                  data-testid="input-telegram-2fa"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
+                    text-xs focus:border-sky-500 focus:outline-none dark:border-slate-700
+                    dark:bg-slate-900"
+                />
+              )}
+              {currentStatus?.error && (
+                <p className="text-[10px] text-rose-600 dark:text-rose-400">
+                  {currentStatus.error}
                 </p>
               )}
-            </div>
-            <button
-              type="button"
-              disabled={isConnecting}
-              onClick={() => {
-                handleDisconnect();
-              }}
-              data-testid="btn-disconnect-telegram"
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-600/15 px-2.5
-                py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-600/25
-                disabled:opacity-50 dark:text-rose-300"
+              <button
+                type="submit"
+                disabled={isConnecting}
+                data-testid="btn-submit-telegram-auth-step"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg
+                  bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+              >
+                <PlugZap className="h-3.5 w-3.5" />
+                <span>Xác nhận đăng nhập</span>
+              </button>
+            </form>
+          )}
+
+          {!isProviderConnected && !isTgOtpStep && (
+            <form
+              onSubmit={handleConnect}
+              className="space-y-2"
+              data-testid="telegram-connector-form"
             >
-              <Unplug className="h-3.5 w-3.5" />
-              <span>Disconnect</span>
-            </button>
-          </div>
-        ) : (
-          <form onSubmit={handleConnect} className="space-y-2">
-            <input
-              type="password"
-              value={tokenInput}
-              onChange={(event) => setTokenInput(event.target.value)}
-              placeholder="Telegram Bot Token (e.g. 123456:ABC...)"
-              aria-label="Telegram Bot Token"
-              data-testid="input-telegram-token"
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs
-                focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
-            />
-            {telegramStatus?.error && (
-              <p className="text-[10px] text-rose-600 dark:text-rose-400">{telegramStatus.error}</p>
-            )}
-            <button
-              type="submit"
-              disabled={isConnecting || !tokenInput.trim()}
-              data-testid="btn-connect-telegram"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg
-                bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition
-                hover:bg-sky-500 disabled:opacity-50"
-            >
-              <PlugZap className="h-3.5 w-3.5" />
-              <span>Connect Telegram</span>
-            </button>
-          </form>
-        )}
+              {selectedProvider === 'telegram' && (
+                <>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={() => setTelegramMode('bot')}
+                      data-testid="btn-tg-mode-bot"
+                      className={`rounded-md py-1 text-[10px] font-semibold ${
+                        telegramMode === 'bot'
+                          ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Bot Token
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTelegramMode('mtproto')}
+                      data-testid="btn-tg-mode-mtproto"
+                      className={`rounded-md py-1 text-[10px] font-semibold ${
+                        telegramMode === 'mtproto'
+                          ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Tài khoản (MTProto)
+                    </button>
+                  </div>
+
+                  {telegramMode === 'bot' ? (
+                    <input
+                      type="password"
+                      value={tgBotToken}
+                      onChange={(event) => setTgBotToken(event.target.value)}
+                      placeholder="Telegram Bot Token (vd: 123456:ABC...)"
+                      aria-label="Telegram Bot Token"
+                      data-testid="input-telegram-token"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
+                        text-xs focus:border-sky-500 focus:outline-none dark:border-slate-700
+                        dark:bg-slate-900"
+                    />
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="number"
+                          value={tgApiId}
+                          onChange={(event) => setTgApiId(event.target.value)}
+                          placeholder="API ID"
+                          aria-label="Telegram API ID"
+                          data-testid="input-telegram-api-id"
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
+                            dark:border-slate-700 dark:bg-slate-900"
+                        />
+                        <input
+                          type="password"
+                          value={tgApiHash}
+                          onChange={(event) => setTgApiHash(event.target.value)}
+                          placeholder="API Hash"
+                          aria-label="Telegram API Hash"
+                          data-testid="input-telegram-api-hash"
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
+                            dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={tgPhone}
+                        onChange={(event) => setTgPhone(event.target.value)}
+                        placeholder="Số điện thoại (+84...)"
+                        aria-label="Số điện thoại Telegram"
+                        data-testid="input-telegram-phone"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1
+                          text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+
+              {selectedProvider === 'slack' && (
+                <input
+                  type="password"
+                  value={slackToken}
+                  onChange={(event) => setSlackToken(event.target.value)}
+                  placeholder="Slack Token (xoxb-... hoặc xoxp-...)"
+                  aria-label="Slack Token"
+                  data-testid="input-slack-token"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
+                    text-xs focus:border-sky-500 focus:outline-none dark:border-slate-700
+                    dark:bg-slate-900"
+                />
+              )}
+
+              {selectedProvider === 'discord' && (
+                <input
+                  type="password"
+                  value={discordToken}
+                  onChange={(event) => setDiscordToken(event.target.value)}
+                  placeholder="Discord Bot Token"
+                  aria-label="Discord Bot Token"
+                  data-testid="input-discord-token"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
+                    text-xs focus:border-sky-500 focus:outline-none dark:border-slate-700
+                    dark:bg-slate-900"
+                />
+              )}
+
+              {selectedProvider === 'microsoft-graph' && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={msClientId}
+                    onChange={(event) => setMsClientId(event.target.value)}
+                    placeholder="Client ID (tùy chọn)"
+                    aria-label="Microsoft Client ID"
+                    data-testid="input-ms-client-id"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
+                      dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  <input
+                    type="text"
+                    value={msTenantId}
+                    onChange={(event) => setMsTenantId(event.target.value)}
+                    placeholder="Tenant ID (tùy chọn)"
+                    aria-label="Microsoft Tenant ID"
+                    data-testid="input-ms-tenant-id"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
+                      dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+              )}
+
+              {selectedProvider === 'google' && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={googleClientId}
+                    onChange={(event) => setGoogleClientId(event.target.value)}
+                    placeholder="Client ID (tùy chọn)"
+                    aria-label="Google Client ID"
+                    data-testid="input-google-client-id"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
+                      dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  <input
+                    type="password"
+                    value={googleClientSecret}
+                    onChange={(event) => setGoogleClientSecret(event.target.value)}
+                    placeholder="Client Secret (tùy chọn)"
+                    aria-label="Google Client Secret"
+                    data-testid="input-google-client-secret"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
+                      dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+              )}
+
+              {currentStatus?.error && (
+                <p className="text-[10px] text-rose-600 dark:text-rose-400">
+                  {currentStatus.error}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isConnecting}
+                data-testid={`btn-connect-${selectedProvider}`}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg
+                  bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition
+                  hover:bg-sky-500 disabled:opacity-50"
+              >
+                <PlugZap className="h-3.5 w-3.5" />
+                <span>
+                  {selectedProvider === 'microsoft-graph' || selectedProvider === 'google'
+                    ? `Đăng nhập OAuth ${getProviderMeta(selectedProvider).label}`
+                    : `Kết nối ${getProviderMeta(selectedProvider).label}`}
+                </span>
+              </button>
+            </form>
+          )}
+        </div>
       </div>
 
-      {/* Threads List */}
+      {/* Cross-Account Threads List */}
       <div className="max-h-44 space-y-1 overflow-y-auto border-b border-slate-200 p-2 dark:border-slate-800">
         <p className="px-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-          {`Conversations (${nativeThreads.length})`}
+          {`Hội thoại hợp nhất (${nativeThreads.length})`}
         </p>
         {nativeThreads.length === 0 ? (
           <p className="py-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
-            {isConnected
-              ? 'Waiting for Telegram messages...'
-              : 'Connect Telegram above to sync native threads.'}
+            {anyConnected
+              ? 'Đang chờ tin nhắn mới từ các tài khoản đã kết nối...'
+              : 'Kết nối một tài khoản ở trên để xem hội thoại.'}
           </p>
         ) : (
           nativeThreads.map((thread) => {
-            const isActive = thread.chatId === activeNativeChatId;
+            const isActive =
+              thread.chatId === activeNativeChatId &&
+              (!activeNativeConnectorId || thread.connectorId === activeNativeConnectorId);
+            const meta = getProviderMeta(thread.connectorId);
             return (
               <button
-                key={thread.chatId}
+                key={`${thread.connectorId}:${thread.chatId}`}
                 type="button"
-                onClick={() => selectNativeThread(thread.chatId)}
+                onClick={() => selectNativeThread(thread.chatId, thread.connectorId)}
                 data-testid={`native-thread-${thread.chatId}`}
                 className={`flex w-full items-start justify-between rounded-xl border px-2.5 py-2
                   text-left text-xs transition ${
@@ -232,13 +621,23 @@ export function UnifiedInboxDrawer(): React.ReactElement {
                       : 'border-transparent hover:bg-slate-100 dark:hover:bg-slate-800/70'
                   }`}
               >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
-                    {thread.title}
-                  </p>
-                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {thread.lastMessagePreview}
-                  </p>
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <span
+                    style={{ backgroundColor: meta.badgeColor }}
+                    className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md
+                      text-[9px] font-bold text-white"
+                    title={meta.label}
+                  >
+                    {meta.shortCode}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                      {thread.title}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {thread.lastMessagePreview}
+                    </p>
+                  </div>
                 </div>
                 <div className="ml-2 flex shrink-0 flex-col items-end gap-1">
                   <span className="text-[10px] text-slate-400">
@@ -263,18 +662,18 @@ export function UnifiedInboxDrawer(): React.ReactElement {
       <div className="flex-1 space-y-2 overflow-y-auto p-2.5 text-xs">
         {!activeNativeChatId ? (
           <div className="py-8 text-center text-[11px] text-slate-500 dark:text-slate-400">
-            Select a conversation to view messages and send quick replies.
+            Chọn một hội thoại để xem tin nhắn và trả lời nhanh.
           </div>
         ) : (
           <>
             {activeThread && (
               <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                {activeThread.title}
+                {`${getProviderMeta(activeThread.connectorId).label} · ${activeThread.title}`}
               </p>
             )}
             {nativeMessages.length === 0 ? (
               <p className="py-6 text-center text-[11px] text-slate-500 dark:text-slate-400">
-                No messages yet in this thread.
+                Chưa có tin nhắn nào trong hội thoại này.
               </p>
             ) : (
               nativeMessages.map((msg) => (
@@ -320,9 +719,11 @@ export function UnifiedInboxDrawer(): React.ReactElement {
           type="text"
           value={replyText}
           onChange={(event) => setReplyText(event.target.value)}
-          disabled={!activeNativeChatId || !isConnected}
-          placeholder={activeNativeChatId ? 'Type a quick reply...' : 'Select a thread to reply...'}
-          aria-label="Quick reply message"
+          disabled={!activeNativeChatId || !anyConnected}
+          placeholder={
+            activeNativeChatId ? 'Nhập câu trả lời nhanh...' : 'Chọn hội thoại để trả lời...'
+          }
+          aria-label="Tin nhắn trả lời nhanh"
           data-testid="input-native-reply"
           className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs
             focus:border-sky-500 focus:outline-none disabled:opacity-50 dark:border-slate-700
@@ -330,15 +731,15 @@ export function UnifiedInboxDrawer(): React.ReactElement {
         />
         <button
           type="submit"
-          disabled={!activeNativeChatId || !isConnected || !replyText.trim() || isSending}
+          disabled={!activeNativeChatId || !anyConnected || !replyText.trim() || isSending}
           data-testid="btn-send-native-reply"
           className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs
             font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" />
-          <span>Send</span>
+          <span>Gửi</span>
         </button>
       </form>
-    </aside>
+    </div>
   );
 }

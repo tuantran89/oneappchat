@@ -5,16 +5,20 @@ import {
   type AppConfig,
   type BadgeMap,
   type BroadcastShelfResult,
+  type ConnectorAuthStepInput,
   type DesktopLoginQrSnapshot,
+  type DiscordConnectorConfigInput,
   type DownloadRecord,
   type ExportBackupResult,
   type FindInPageResult,
+  type GoogleConnectorConfigInput,
   type HibernationMap,
   type ImportBackupResult,
   type InternalUrlRoutedPayload,
   type LanSyncStatus,
   type LocalSearchHit,
   type MediaStateMap,
+  type MicrosoftGraphConnectorConfigInput,
   type NativeChatMessage,
   type NativeChatThread,
   type NativeConnectorId,
@@ -28,6 +32,7 @@ import {
   type ServiceMetricsMap,
   type SharedShelfItem,
   type ShortcutCommand,
+  type SlackConnectorConfigInput,
   type TelegramConnectorConfigInput,
   type Unsubscribe,
   type UpdaterStatus,
@@ -76,17 +81,18 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
     message: null,
     checkedAt: null,
   };
-  let connectorStatuses: NativeConnectorStatus[] = [
-    {
-      connectorId: 'telegram',
-      state: 'disconnected',
-      accountLabel: null,
-      username: null,
-      linkedServiceId: null,
-      lastSyncAt: null,
-      error: null,
-    },
-  ];
+  let connectorStatuses: NativeConnectorStatus[] = (
+    ['telegram', 'slack', 'discord', 'microsoft-graph', 'google'] as const
+  ).map((connectorId) => ({
+    connectorId,
+    state: 'disconnected',
+    accountLabel: null,
+    username: null,
+    linkedServiceId: null,
+    lastSyncAt: null,
+    error: null,
+    authStep: 'none',
+  }));
   let nativeMessages: NativeChatMessage[] = [];
 
   const badgeListeners = new Set<(badges: BadgeMap) => void>();
@@ -340,6 +346,9 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
       async insertText(serviceId: string, text: string): Promise<boolean> {
         return Boolean(serviceId) && text.length > 0;
       },
+      async capturePreviews(): Promise<Record<string, string>> {
+        return {};
+      },
     },
     shelf: {
       async list(): Promise<SharedShelfItem[]> {
@@ -514,14 +523,75 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
         return connectorStatuses.map((entry) => ({ ...entry }));
       },
       async connectTelegram(input: TelegramConnectorConfigInput): Promise<NativeConnectorStatus> {
-        const token = input.botToken?.trim() ?? '';
-        const session = input.sessionString?.trim() ?? '';
+        const updateStatus = (next: NativeConnectorStatus): NativeConnectorStatus => {
+          connectorStatuses = connectorStatuses.map((entry) =>
+            entry.connectorId === 'telegram' ? next : entry,
+          );
+          emitConnectorStatus(next);
+          return { ...next };
+        };
+
         const linkedServiceId =
           input.linkedServiceId ??
           config.services.find((svc) => svc.recipeId === 'telegram')?.id ??
           null;
+
+        if (input.mode === 'mtproto') {
+          if (!input.apiId || !input.apiHash?.trim() || !input.phoneNumber?.trim()) {
+            return updateStatus({
+              connectorId: 'telegram',
+              state: 'error',
+              accountLabel: null,
+              username: null,
+              linkedServiceId,
+              lastSyncAt: null,
+              error: 'API ID, API Hash, and phone number are required for MTProto.',
+              authStep: 'none',
+            });
+          }
+          if (!input.phoneCode?.trim() && !input.sessionString?.trim()) {
+            return updateStatus({
+              connectorId: 'telegram',
+              state: 'connecting',
+              accountLabel: input.phoneNumber.trim(),
+              username: null,
+              linkedServiceId,
+              lastSyncAt: null,
+              error: null,
+              authStep: 'telegram-code',
+            });
+          }
+          const connectedUser: NativeConnectorStatus = {
+            connectorId: 'telegram',
+            state: 'connected',
+            accountLabel: `Telegram (${input.phoneNumber.trim()})`,
+            username: 'mtproto_user',
+            linkedServiceId,
+            lastSyncAt: new Date().toISOString(),
+            error: null,
+            authStep: 'none',
+          };
+          if (!nativeMessages.some((m) => m.connectorId === 'telegram')) {
+            const msg: NativeChatMessage = {
+              id: createId('tg-msg'),
+              connectorId: 'telegram',
+              chatId: 'tg-chat-1001',
+              chatTitle: 'Product Team',
+              senderName: 'Alex',
+              text: 'Telegram MTProto connected and ready.',
+              timestamp: new Date().toISOString(),
+              outgoing: false,
+            };
+            nativeMessages = [...nativeMessages, msg];
+            emitConnectorMessage(msg);
+          }
+          return updateStatus(connectedUser);
+        }
+
+        const token = input.botToken?.trim() ?? '';
+        const session = input.sessionString?.trim() ?? '';
         if (!token && !session) {
-          const failed: NativeConnectorStatus = {
+          return updateStatus({
             connectorId: 'telegram',
             state: 'error',
             accountLabel: null,
@@ -529,10 +599,8 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
             linkedServiceId,
             lastSyncAt: null,
             error: 'Telegram Bot token is required.',
-          };
-          connectorStatuses = [failed];
-          emitConnectorStatus(failed);
-          return { ...failed };
+            authStep: 'none',
+          });
         }
         const connected: NativeConnectorStatus = {
           connectorId: 'telegram',
@@ -542,9 +610,9 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
           linkedServiceId,
           lastSyncAt: new Date().toISOString(),
           error: null,
+          authStep: 'none',
         };
-        connectorStatuses = [connected];
-        if (nativeMessages.length === 0) {
+        if (!nativeMessages.some((m) => m.connectorId === 'telegram')) {
           const welcomeMsg: NativeChatMessage = {
             id: createId('tg-msg'),
             connectorId: 'telegram',
@@ -555,8 +623,211 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
             timestamp: new Date().toISOString(),
             outgoing: false,
           };
-          nativeMessages = [welcomeMsg];
+          nativeMessages = [...nativeMessages, welcomeMsg];
           emitConnectorMessage(welcomeMsg);
+        }
+        return updateStatus(connected);
+      },
+      async connect(
+        connectorId: NativeConnectorId,
+        input: unknown,
+      ): Promise<NativeConnectorStatus> {
+        if (connectorId === 'telegram') {
+          return api.connectors!.connectTelegram(input as TelegramConnectorConfigInput);
+        }
+        const setConnector = (
+          next: NativeConnectorStatus,
+          seedChat?: { chatId: string; chatTitle: string; senderName: string; text: string },
+        ): NativeConnectorStatus => {
+          connectorStatuses = connectorStatuses.map((entry) =>
+            entry.connectorId === connectorId ? next : entry,
+          );
+          if (seedChat && !nativeMessages.some((m) => m.connectorId === connectorId)) {
+            const msg: NativeChatMessage = {
+              id: createId(connectorId),
+              connectorId,
+              chatId: seedChat.chatId,
+              chatTitle: seedChat.chatTitle,
+              senderName: seedChat.senderName,
+              text: seedChat.text,
+              timestamp: new Date().toISOString(),
+              outgoing: false,
+            };
+            nativeMessages = [...nativeMessages, msg];
+            emitConnectorMessage(msg);
+          }
+          emitConnectorStatus(next);
+          return { ...next };
+        };
+
+        if (connectorId === 'slack') {
+          const cfg = (input ?? {}) as SlackConnectorConfigInput;
+          const token = cfg.token?.trim() ?? '';
+          const linkedServiceId =
+            cfg.linkedServiceId ?? config.services.find((s) => s.recipeId === 'slack')?.id ?? null;
+          if (!token) {
+            return setConnector({
+              connectorId,
+              state: 'error',
+              accountLabel: null,
+              username: null,
+              linkedServiceId,
+              lastSyncAt: null,
+              error: 'Slack token is required.',
+              authStep: 'none',
+            });
+          }
+          return setConnector(
+            {
+              connectorId,
+              state: 'connected',
+              accountLabel: 'Slack Workspace',
+              username: 'slack_user',
+              linkedServiceId,
+              lastSyncAt: new Date().toISOString(),
+              error: null,
+              authStep: 'none',
+            },
+            {
+              chatId: 'sl-general',
+              chatTitle: '#general',
+              senderName: 'Minh',
+              text: 'Slack connector ready.',
+            },
+          );
+        }
+
+        if (connectorId === 'discord') {
+          const cfg = (input ?? {}) as DiscordConnectorConfigInput;
+          const botToken = cfg.botToken?.trim() ?? '';
+          const linkedServiceId =
+            cfg.linkedServiceId ??
+            config.services.find((s) => s.recipeId === 'discord')?.id ??
+            null;
+          if (!botToken) {
+            return setConnector({
+              connectorId,
+              state: 'error',
+              accountLabel: null,
+              username: null,
+              linkedServiceId,
+              lastSyncAt: null,
+              error: 'Discord Bot token is required.',
+              authStep: 'none',
+            });
+          }
+          return setConnector(
+            {
+              connectorId,
+              state: 'connected',
+              accountLabel: 'Discord Bot',
+              username: 'discord_bot',
+              linkedServiceId,
+              lastSyncAt: new Date().toISOString(),
+              error: null,
+              authStep: 'none',
+            },
+            {
+              chatId: 'dc-lobby',
+              chatTitle: '#lobby',
+              senderName: 'Linh',
+              text: 'Discord connector ready.',
+            },
+          );
+        }
+
+        if (connectorId === 'microsoft-graph') {
+          const cfg = (input ?? {}) as MicrosoftGraphConnectorConfigInput;
+          const linkedServiceId =
+            cfg.linkedServiceId ??
+            config.services.find((s) => s.recipeId === 'teams' || s.recipeId === 'outlook')?.id ??
+            null;
+          return setConnector(
+            {
+              connectorId,
+              state: 'connected',
+              accountLabel: 'Microsoft 365 (Teams & Outlook)',
+              username: 'm365@company.com',
+              linkedServiceId,
+              lastSyncAt: new Date().toISOString(),
+              error: null,
+              authStep: 'none',
+            },
+            {
+              chatId: 'ms-teams-1',
+              chatTitle: 'Teams Standup',
+              senderName: 'Hoa',
+              text: 'Microsoft Graph sync active.',
+            },
+          );
+        }
+
+        const cfg = (input ?? {}) as GoogleConnectorConfigInput;
+        const linkedServiceId =
+          cfg.linkedServiceId ?? config.services.find((s) => s.recipeId === 'gmail')?.id ?? null;
+        return setConnector(
+          {
+            connectorId: 'google',
+            state: 'connected',
+            accountLabel: 'Google (Gmail & Chat)',
+            username: 'user@gmail.com',
+            linkedServiceId,
+            lastSyncAt: new Date().toISOString(),
+            error: null,
+            authStep: 'none',
+          },
+          {
+            chatId: 'gg-inbox-1',
+            chatTitle: 'Gmail Priority',
+            senderName: 'An',
+            text: 'Google connector active.',
+          },
+        );
+      },
+      async submitAuthStep(
+        connectorId: NativeConnectorId,
+        input: ConnectorAuthStepInput,
+      ): Promise<NativeConnectorStatus> {
+        const current = connectorStatuses.find((entry) => entry.connectorId === connectorId);
+        if (current?.authStep === 'telegram-code' && input.code?.trim() === '2fa') {
+          const next: NativeConnectorStatus = {
+            ...current,
+            state: 'connecting',
+            authStep: 'telegram-password',
+            error: null,
+          };
+          connectorStatuses = connectorStatuses.map((entry) =>
+            entry.connectorId === connectorId ? next : entry,
+          );
+          emitConnectorStatus(next);
+          return { ...next };
+        }
+        const connected: NativeConnectorStatus = {
+          connectorId,
+          state: 'connected',
+          accountLabel: current?.accountLabel ?? 'Telegram User',
+          username: 'mtproto_user',
+          linkedServiceId: current?.linkedServiceId ?? null,
+          lastSyncAt: new Date().toISOString(),
+          error: null,
+          authStep: 'none',
+        };
+        connectorStatuses = connectorStatuses.map((entry) =>
+          entry.connectorId === connectorId ? connected : entry,
+        );
+        if (!nativeMessages.some((m) => m.connectorId === connectorId)) {
+          const msg: NativeChatMessage = {
+            id: createId('tg-msg'),
+            connectorId,
+            chatId: 'tg-chat-1001',
+            chatTitle: 'Product Team',
+            senderName: 'Alex',
+            text: 'Telegram MTProto connected and ready.',
+            timestamp: new Date().toISOString(),
+            outgoing: false,
+          };
+          nativeMessages = [...nativeMessages, msg];
+          emitConnectorMessage(msg);
         }
         emitConnectorStatus(connected);
         return { ...connected };
@@ -570,6 +841,7 @@ export function createMemoryBridge(initialConfig?: AppConfig): OneChatApi {
           linkedServiceId: null,
           lastSyncAt: null,
           error: null,
+          authStep: 'none',
         };
         connectorStatuses = connectorStatuses.map((entry) =>
           entry.connectorId === connectorId ? disconnected : entry,

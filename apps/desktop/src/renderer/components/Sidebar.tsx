@@ -8,9 +8,10 @@ import {
   HelpCircle,
   Inbox,
   Lock,
-  Mic,
   Moon,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Paperclip,
   Plus,
   RefreshCw,
@@ -19,6 +20,7 @@ import {
   Sliders,
   Sun,
   Trash2,
+  UserCheck,
   Volume2,
   VolumeX,
   Zap,
@@ -27,13 +29,15 @@ import {
   isWorkspaceInQuietHours,
   resolveEffectiveRecipe,
   type ServiceInstance,
+  type ServiceProfileMode,
 } from '@onechat/shared';
 import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
-import { computeWorkspaceBadges, isDndCurrentlyActive } from '../lib/utils';
+import { isDndCurrentlyActive } from '../lib/utils';
 
 /**
- * 68px left navigation rail housing workspace switchers, ordered service icons
- * with unread/audio/sleep/split badges, context action menu, and bottom utility stack.
+ * Collapsible left service navigation rail (200px expanded, 64px collapsed)
+ * displaying ordered services for the active workspace with drag-to-reorder,
+ * clean status indicators, right-click service management, and a 3-button + overflow footer.
  */
 export function Sidebar(): React.ReactElement {
   const config = useAppStore((s) => s.config);
@@ -43,32 +47,38 @@ export function Sidebar(): React.ReactElement {
   const activeAudioIds = useAppStore((s) => s.activeAudioIds);
   const shelfItems = useAppStore((s) => s.shelfItems);
   const notifications = useAppStore((s) => s.notifications);
-  const connectorStatuses = useAppStore((s) => s.connectorStatuses);
   const nativeThreads = useAppStore((s) => s.nativeThreads);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const isPrivacyBlurred = useAppStore((s) => s.isPrivacyBlurred);
   const menuServiceId = useAppStore((s) => s.contextMenuServiceId);
+  const isSidebarMoreOpen = useAppStore((s) => s.isSidebarMoreOpen);
 
-  const switchWorkspace = useAppStore((s) => s.switchWorkspace);
-  const toggleWorkspaceMute = useAppStore((s) => s.toggleWorkspaceMute);
   const selectService = useAppStore((s) => s.selectService);
+  const reorderWorkspaceServices = useAppStore((s) => s.reorderWorkspaceServices);
+  const updateService = useAppStore((s) => s.updateService);
   const reloadService = useAppStore((s) => s.reloadService);
   const resetServiceSession = useAppStore((s) => s.resetServiceSession);
   const hibernateService = useAppStore((s) => s.hibernateService);
   const wakeService = useAppStore((s) => s.wakeService);
   const toggleServiceMute = useAppStore((s) => s.toggleServiceMute);
   const deleteService = useAppStore((s) => s.deleteService);
+  const toggleSidebarCollapsed = useAppStore((s) => s.toggleSidebarCollapsed);
   const toggleDrawer = useAppStore((s) => s.toggleDrawer);
+  const setActiveDrawerTab = useAppStore((s) => s.setActiveDrawerTab);
   const openModal = useAppStore((s) => s.openModal);
   const setMenuServiceId = useAppStore((s) => s.setContextMenuServiceId);
+  const setSidebarMoreOpen = useAppStore((s) => s.setSidebarMoreOpen);
   const toggleGlobalDnd = useAppStore((s) => s.toggleGlobalDnd);
   const togglePrivacyBlur = useAppStore((s) => s.togglePrivacyBlur);
   const lockApp = useAppStore((s) => s.lockApp);
 
   const [menuTopPx, setMenuTopPx] = useState<number>(96);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [draggedServiceId, setDraggedServiceId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!menuServiceId) {
+      setConfirmDeleteId(null);
       return undefined;
     }
     const handleGlobalClick = (): void => setMenuServiceId(null);
@@ -76,16 +86,24 @@ export function Sidebar(): React.ReactElement {
     return () => window.removeEventListener('click', handleGlobalClick);
   }, [menuServiceId, setMenuServiceId]);
 
+  useEffect(() => {
+    if (!isSidebarMoreOpen) {
+      return undefined;
+    }
+    const handleGlobalClick = (): void => setSidebarMoreOpen(false);
+    window.addEventListener('click', handleGlobalClick);
+    return () => window.removeEventListener('click', handleGlobalClick);
+  }, [isSidebarMoreOpen, setSidebarMoreOpen]);
+
   const activeWorkspace = getActiveWorkspace(config);
+  const isCollapsed = Boolean(config.settings.sidebarCollapsed);
   const activeWsQuiet = activeWorkspace ? isWorkspaceInQuietHours(activeWorkspace) : false;
   const hideActiveWsBadges = activeWsQuiet && activeWorkspace?.workSchedule?.hideBadges !== false;
-  const orderedWorkspaces = [...config.workspaces].sort((a, b) => a.order - b.order);
   const services = activeWorkspace ? getWorkspaceServices(config, activeWorkspace.id) : [];
+
   const unreadNotifCount = notifications.filter((item) => !item.read).length;
-  const isTelegramNativeConnected = connectorStatuses.some(
-    (entry) => entry.connectorId === 'telegram' && entry.state === 'connected',
-  );
   const nativeUnreadCount = nativeThreads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+  const totalNotifBadge = unreadNotifCount + nativeUnreadCount;
   const dndActive = isDndCurrentlyActive(config.settings);
 
   const handleServiceClick = (event: React.MouseEvent, service: ServiceInstance): void => {
@@ -96,116 +114,78 @@ export function Sidebar(): React.ReactElement {
     event.preventDefault();
     event.stopPropagation();
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const maxTop = Math.max(24, window.innerHeight - 330);
+    const maxTop = Math.max(24, window.innerHeight - 360);
     setMenuTopPx(Math.min(Math.max(16, Math.round(rect.top)), maxTop));
+    setConfirmDeleteId(null);
     setMenuServiceId(menuServiceId === serviceId ? null : serviceId);
   };
 
+  const handleDropService = (targetId: string): void => {
+    if (!activeWorkspace || !draggedServiceId || draggedServiceId === targetId) {
+      setDraggedServiceId(null);
+      return;
+    }
+    const ids = services.map((svc) => svc.id);
+    const fromIdx = ids.indexOf(draggedServiceId);
+    const toIdx = ids.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) {
+      setDraggedServiceId(null);
+      return;
+    }
+    const nextOrder = [...ids];
+    const [moved] = nextOrder.splice(fromIdx, 1);
+    nextOrder.splice(toIdx, 0, moved);
+    setDraggedServiceId(null);
+    reorderWorkspaceServices(activeWorkspace.id, nextOrder);
+  };
+
   const menuService = services.find((svc) => svc.id === menuServiceId) ?? null;
+  const menuServiceMetric = menuService ? serviceMetrics[menuService.id] : undefined;
+  const menuSleepRamLabel =
+    menuServiceMetric && menuServiceMetric.memoryMb > 0
+      ? ` (${Math.round(menuServiceMetric.memoryMb)} MB)`
+      : '';
+  const sidebarWidthPx = isCollapsed ? 64 : 200;
 
   return (
     <aside
-      className="relative flex w-[68px] shrink-0 flex-col items-center justify-between border-r
-        border-slate-200 bg-slate-100/80 py-2 dark:border-slate-800 dark:bg-slate-900/95"
-      aria-label="Workspaces and Services"
+      className={`relative flex shrink-0 flex-col justify-between border-r border-slate-200
+        bg-slate-100/80 py-2 transition-[width] duration-150 dark:border-slate-800
+        dark:bg-slate-900/95 ${isCollapsed ? 'w-[64px]' : 'w-[200px]'}`}
+      aria-label="Ứng dụng trò chuyện"
       data-testid="app-sidebar"
     >
-      {/* Top: Workspace Switcher */}
-      <div className="flex w-full flex-col items-center gap-1.5 border-b border-slate-200/80 pb-2 dark:border-slate-800">
-        {orderedWorkspaces.map((ws) => {
-          const isActive = activeWorkspace?.id === ws.id;
-          const isQuiet = isWorkspaceInQuietHours(ws);
-          const hideWsBadges = isQuiet && ws.workSchedule?.hideBadges !== false;
-          const wsBadge = hideWsBadges
-            ? { direct: 0, indirect: 0 }
-            : computeWorkspaceBadges(ws.id, config.services, badges);
-          return (
-            <div key={ws.id} className="group relative flex w-full items-center justify-center">
-              <button
-                type="button"
-                onClick={() => switchWorkspace(ws.id)}
-                title={`${ws.name}${ws.isMuted ? ' (Muted)' : ''}${isQuiet ? ' (Quiet Hours)' : ''}`}
-                aria-label={`Workspace ${ws.name}`}
-                data-testid={`workspace-btn-${ws.id}`}
-                className={`relative flex h-9 w-11 items-center justify-center rounded-xl text-base
-                  transition ${
-                    isActive
-                      ? 'bg-blue-600/15 text-blue-600 ring-2 ring-blue-500/70 dark:bg-blue-500/20 dark:text-blue-300'
-                      : 'bg-white/70 text-slate-600 hover:bg-slate-200/70 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700'
-                  }`}
-              >
-                <span aria-hidden="true">{ws.icon}</span>
-                {isQuiet && (
-                  <span
-                    data-testid={`ws-quiet-indicator-${ws.id}`}
-                    title="Workspace in quiet hours"
-                    className="absolute -bottom-1 -left-1 text-[10px] leading-none"
-                  >
-                    🌙
-                  </span>
-                )}
-                {wsBadge.direct > 0 && (
-                  <span
-                    data-testid={`ws-badge-direct-${ws.id}`}
-                    className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center
-                      justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white"
-                  >
-                    {wsBadge.direct > 99 ? '99+' : wsBadge.direct}
-                  </span>
-                )}
-                {wsBadge.direct === 0 && wsBadge.indirect > 0 && (
-                  <span
-                    data-testid={`ws-badge-indirect-${ws.id}`}
-                    className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-blue-500"
-                  />
-                )}
-                {ws.isMuted && (
-                  <span
-                    className="absolute -bottom-1 -right-1 rounded-full bg-slate-700 p-0.5
-                      text-white"
-                    title="Workspace muted"
-                  >
-                    <VolumeX className="h-2.5 w-2.5" />
-                  </span>
-                )}
-              </button>
-            </div>
-          );
-        })}
-
-        {activeWorkspace && (
-          <button
-            type="button"
-            onClick={() => toggleWorkspaceMute(activeWorkspace.id)}
-            title={
-              activeWorkspace.isMuted
-                ? `Unmute ${activeWorkspace.name}`
-                : `Mute ${activeWorkspace.name}`
-            }
-            aria-label={
-              activeWorkspace.isMuted ? 'Unmute active workspace' : 'Mute active workspace'
-            }
-            data-testid="btn-workspace-mute"
-            className={`mt-0.5 flex h-6 w-10 items-center justify-center rounded-md text-[10px]
-              transition ${
-                activeWorkspace.isMuted
-                  ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
-                  : 'text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-800'
-              }`}
-          >
-            {activeWorkspace.isMuted ? (
-              <VolumeX className="h-3.5 w-3.5" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5" />
-            )}
-          </button>
+      {/* Top: Collapse Toggle */}
+      <div
+        className={`flex items-center border-b border-slate-200/80 px-2 pb-1.5
+          dark:border-slate-800 ${isCollapsed ? 'justify-center' : 'justify-between'}`}
+      >
+        {!isCollapsed && (
+          <span className="truncate px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            {activeWorkspace?.name ?? 'Ứng dụng'}
+          </span>
         )}
+        <button
+          type="button"
+          onClick={() => toggleSidebarCollapsed()}
+          title={isCollapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
+          aria-label={isCollapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
+          data-testid="btn-toggle-sidebar"
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500
+            transition hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-800"
+        >
+          {isCollapsed ? (
+            <PanelLeftOpen className="h-4 w-4" />
+          ) : (
+            <PanelLeftClose className="h-4 w-4" />
+          )}
+        </button>
       </div>
 
-      {/* Middle: Ordered Service Icons */}
+      {/* Middle: Ordered Service Rows for Active Workspace */}
       <nav
-        className="flex w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-2"
-        aria-label="Chat services"
+        className="flex w-full flex-1 flex-col gap-1 overflow-y-auto px-2 py-2"
+        aria-label="Danh sách ứng dụng"
       >
         {services.map((service) => {
           const recipe = resolveEffectiveRecipe(service);
@@ -219,20 +199,41 @@ export function Sidebar(): React.ReactElement {
           const metric = serviceMetrics[service.id];
           let ramTooltipSuffix = '';
           if (isSleeping && metric && metric.lastKnownMemoryMb > 0) {
-            ramTooltipSuffix = ` · Freed ${Math.round(metric.lastKnownMemoryMb)} MB`;
+            ramTooltipSuffix = ` · Đã giải phóng ${Math.round(metric.lastKnownMemoryMb)} MB`;
           } else if (!isSleeping && metric && metric.memoryMb > 0) {
             ramTooltipSuffix = ` · ${Math.round(metric.memoryMb)} MB`;
+          }
+
+          let stateOpacityClass = '';
+          if (isSleeping) {
+            stateOpacityClass = 'opacity-40 grayscale';
+          } else if (isMuted) {
+            stateOpacityClass = 'opacity-60';
+          }
+
+          let rowToneClass =
+            'text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800/70';
+          if (isPrimary) {
+            rowToneClass =
+              'bg-blue-600/12 text-blue-700 ring-1 ring-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200';
+          } else if (isSplit || isTertiary) {
+            rowToneClass =
+              'bg-violet-500/10 text-slate-800 ring-1 ring-violet-500/35 dark:text-slate-100';
           }
 
           return (
             <div
               key={service.id}
-              className="group relative flex w-full items-center justify-center"
+              draggable
+              onDragStart={() => setDraggedServiceId(service.id)}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={() => handleDropService(service.id)}
+              onDragEnd={() => setDraggedServiceId(null)}
+              className="group relative flex w-full items-center"
             >
-              {/* Left active indicator pill */}
               {isPrimary && (
                 <span
-                  className="absolute left-0 h-7 w-1 rounded-r-full bg-blue-500"
+                  className="absolute -left-2 h-6 w-1 rounded-r-full bg-blue-500"
                   aria-hidden="true"
                 />
               )}
@@ -243,81 +244,69 @@ export function Sidebar(): React.ReactElement {
                 onContextMenu={(event) => handleOpenContextMenu(event, service.id)}
                 title={
                   `${service.name}${ramTooltipSuffix} ` +
-                  '(Click: Open, Shift+Click: Split Pane, Right-Click: Options)'
+                  '(Nhấn: Mở, Shift+Nhấn: Xem cạnh nhau, Chuột phải: Tùy chọn)'
                 }
                 aria-label={service.name}
                 data-testid={`service-icon-${service.id}`}
-                style={{ backgroundColor: recipe.accentColor }}
-                className={`relative flex h-11 w-11 items-center justify-center rounded-xl
-                  text-xs font-bold text-white shadow-sm transition hover:brightness-110 ${
-                    isPrimary ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-slate-900' : ''
-                  } ${
-                    isSplit ? 'ring-2 ring-violet-500 ring-offset-2 dark:ring-offset-slate-900' : ''
-                  } ${isSleeping ? 'opacity-45 grayscale-[35%]' : ''}`}
+                className={`relative flex w-full items-center rounded-xl transition ${
+                  isCollapsed ? 'h-11 justify-center px-1' : 'h-10 gap-2.5 px-2'
+                } ${rowToneClass}`}
               >
-                <span>{recipe.shortCode}</span>
+                <span
+                  style={{ backgroundColor: recipe.accentColor }}
+                  className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg
+                    text-[11px] font-bold text-white shadow-sm transition ${stateOpacityClass}`}
+                >
+                  <span>{recipe.shortCode}</span>
 
-                {/* Right split pane badge */}
-                {isSplit && (
-                  <span
-                    className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center
-                      rounded-full bg-violet-600 text-[9px] font-bold text-white shadow"
-                    title="Right split pane"
-                  >
-                    R
-                  </span>
-                )}
+                  {/* Pulsing green dot for active call/audio */}
+                  {hasAudio && (
+                    <span
+                      data-testid={`service-audio-dot-${service.id}`}
+                      className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse
+                        rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                    />
+                  )}
 
-                {/* Tertiary pane badge */}
-                {isTertiary && (
-                  <span
-                    className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center
-                      rounded-full bg-emerald-600 text-[9px] font-bold text-white shadow"
-                    title="Third tiled pane"
-                  >
-                    3
-                  </span>
-                )}
+                  {/* Collapsed-mode unread indicators on icon corner */}
+                  {isCollapsed && badge && badge.direct > 0 && (
+                    <span
+                      className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center
+                        justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold
+                        text-white shadow"
+                    >
+                      {badge.direct > 99 ? '99+' : badge.direct}
+                    </span>
+                  )}
+                  {isCollapsed && badge && badge.direct === 0 && badge.indirect > 0 && (
+                    <span
+                      className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-sky-400
+                        ring-2 ring-white dark:ring-slate-900"
+                    />
+                  )}
+                </span>
 
-                {/* Direct unread count badge */}
-                {badge && badge.direct > 0 && (
-                  <span
-                    className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center
-                      justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white
-                      shadow"
-                  >
-                    {badge.direct > 99 ? '99+' : badge.direct}
-                  </span>
-                )}
+                {!isCollapsed && (
+                  <>
+                    <span
+                      className={`min-w-0 flex-1 truncate text-left text-xs font-medium ${stateOpacityClass}`}
+                    >
+                      {service.name}
+                    </span>
 
-                {/* Indirect unread dot */}
-                {badge && badge.direct === 0 && badge.indirect > 0 && (
-                  <span
-                    className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-sky-400
-                      ring-2 ring-white dark:ring-slate-900"
-                  />
-                )}
+                    {badge && badge.direct > 0 && (
+                      <span
+                        className="flex h-4 min-w-[18px] shrink-0 items-center justify-center
+                          rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white"
+                      >
+                        {badge.direct > 99 ? '99+' : badge.direct}
+                      </span>
+                    )}
 
-                {/* Pulsing active audio / call badge */}
-                {hasAudio && (
-                  <span
-                    className="absolute -bottom-1 -left-1 flex h-4 w-4 animate-pulse items-center
-                      justify-center rounded-full bg-emerald-500 text-white shadow"
-                    title="Active audio or call"
-                  >
-                    <Mic className="h-2.5 w-2.5" />
-                  </span>
-                )}
-
-                {/* Muted badge */}
-                {isMuted && (
-                  <span
-                    className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center
-                      rounded-full bg-slate-800 text-slate-200 shadow"
-                    title="Muted"
-                  >
-                    <VolumeX className="h-2.5 w-2.5" />
-                  </span>
+                    {badge && badge.direct === 0 && badge.indirect > 0 && (
+                      <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sky-400" />
+                    )}
+                  </>
                 )}
               </button>
 
@@ -325,82 +314,58 @@ export function Sidebar(): React.ReactElement {
               <button
                 type="button"
                 onClick={(event) => handleOpenContextMenu(event, service.id)}
-                aria-label={`Service options for ${service.name}`}
+                aria-label={`Tùy chọn cho ${service.name}`}
                 data-testid={`service-menu-trigger-${service.id}`}
-                className="absolute right-0.5 top-0 flex h-4 w-4 items-center justify-center
-                  rounded bg-slate-900/70 text-white opacity-0 transition hover:bg-slate-900
-                  group-hover:opacity-100 focus:opacity-100"
+                className="absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center
+                  justify-center rounded bg-slate-900/75 text-white opacity-0 transition
+                  hover:bg-slate-900 group-hover:opacity-100 focus:opacity-100"
               >
                 <MoreHorizontal className="h-3 w-3" />
               </button>
             </div>
           );
         })}
+      </nav>
 
-        {/* Add Service button */}
+      {/* Bottom Utility Footer: 3 everyday buttons + overflow menu */}
+      <div className="relative flex w-full flex-col gap-1 border-t border-slate-200/80 px-2 pt-2 dark:border-slate-800">
         <button
           type="button"
           onClick={() => openModal('serviceCatalog', null)}
-          title="Add Chat Service"
-          aria-label="Add Chat Service"
+          title="Thêm ứng dụng"
+          aria-label="Thêm ứng dụng"
           data-testid="btn-add-service"
-          className="flex h-11 w-11 items-center justify-center rounded-xl border border-dashed
-            border-slate-400/80 text-slate-500 transition hover:border-blue-500 hover:bg-blue-500/10
-            hover:text-blue-600 dark:border-slate-600 dark:text-slate-400
-            dark:hover:border-blue-400 dark:hover:text-blue-300"
+          className={`flex h-9 w-full items-center rounded-lg text-xs font-medium text-slate-700
+            transition hover:bg-blue-500/10 hover:text-blue-600 dark:text-slate-200
+            dark:hover:text-blue-300 ${isCollapsed ? 'justify-center px-1' : 'gap-2.5 px-2.5'}`}
         >
-          <Plus className="h-5 w-5" />
-        </button>
-      </nav>
-
-      {/* Bottom Utility Stack */}
-      <div className="flex w-full flex-col items-center gap-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
-        <button
-          type="button"
-          onClick={() => toggleDrawer('nativeInbox')}
-          title="Unified Native Inbox (Telegram Hybrid)"
-          aria-label="Unified Native Inbox"
-          data-testid="btn-drawer-native-inbox"
-          className={`relative flex h-9 w-11 items-center justify-center rounded-lg transition ${
-            activeDrawer === 'nativeInbox'
-              ? 'bg-sky-600 text-white'
-              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Inbox className="h-4 w-4" />
-          {nativeUnreadCount > 0 && (
-            <span
-              className="absolute right-1 top-0.5 flex h-4 min-w-[14px] items-center
-                justify-center rounded-full bg-sky-500 px-1 text-[9px] font-bold text-white"
-            >
-              {nativeUnreadCount > 99 ? '99+' : nativeUnreadCount}
-            </span>
-          )}
-          {nativeUnreadCount === 0 && isTelegramNativeConnected && (
-            <span
-              className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-500"
-              title="Telegram native connector online"
-            />
-          )}
+          <Plus className="h-4 w-4 shrink-0 text-blue-500" />
+          {!isCollapsed && <span className="truncate">Thêm ứng dụng</span>}
         </button>
 
         <button
           type="button"
           onClick={() => toggleDrawer('shelf')}
-          title="Shared Files & Photos Shelf"
-          aria-label="Shared Files & Photos Shelf"
+          title="Kệ tệp"
+          aria-label="Kệ tệp"
           data-testid="btn-drawer-shelf"
-          className={`relative flex h-9 w-11 items-center justify-center rounded-lg transition ${
-            activeDrawer === 'shelf'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
+          className={`relative flex h-9 w-full items-center rounded-lg text-xs font-medium
+            transition ${isCollapsed ? 'justify-center px-1' : 'justify-between px-2.5'} ${
+              activeDrawer === 'shelf'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-700 hover:bg-slate-200/80 dark:text-slate-200 dark:hover:bg-slate-800'
+            }`}
         >
-          <Paperclip className="h-4 w-4" />
+          <span className="flex items-center gap-2.5">
+            <Paperclip className="h-4 w-4 shrink-0" />
+            {!isCollapsed && <span>Kệ tệp</span>}
+          </span>
           {shelfItems.length > 0 && (
             <span
-              className="absolute right-1 top-0.5 flex h-4 min-w-[14px] items-center
-                justify-center rounded-full bg-blue-500 px-1 text-[9px] font-bold text-white"
+              className={`${
+                isCollapsed ? 'absolute right-1 top-0.5' : ''
+              } flex h-4 min-w-[16px] items-center justify-center rounded-full bg-blue-500
+              px-1 text-[10px] font-bold text-white`}
             >
               {shelfItems.length}
             </span>
@@ -410,109 +375,202 @@ export function Sidebar(): React.ReactElement {
         <button
           type="button"
           onClick={() => toggleDrawer('notifications')}
-          title="Notification History"
-          aria-label="Notification History"
+          title="Thông báo"
+          aria-label="Thông báo"
           data-testid="btn-drawer-notifications"
-          className={`relative flex h-9 w-11 items-center justify-center rounded-lg transition ${
-            activeDrawer === 'notifications'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
+          className={`relative flex h-9 w-full items-center rounded-lg text-xs font-medium
+            transition ${isCollapsed ? 'justify-center px-1' : 'justify-between px-2.5'} ${
+              activeDrawer === 'notifications' || activeDrawer === 'nativeInbox'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-700 hover:bg-slate-200/80 dark:text-slate-200 dark:hover:bg-slate-800'
+            }`}
         >
-          <Bell className="h-4 w-4" />
-          {unreadNotifCount > 0 && (
+          <span className="flex items-center gap-2.5">
+            <Bell className="h-4 w-4 shrink-0" />
+            {!isCollapsed && <span>Thông báo</span>}
+          </span>
+          {totalNotifBadge > 0 && (
             <span
-              className="absolute right-1 top-0.5 flex h-4 min-w-[14px] items-center
-                justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white"
+              className={`${
+                isCollapsed ? 'absolute right-1 top-0.5' : ''
+              } flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500
+              px-1 text-[10px] font-bold text-white`}
             >
-              {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+              {totalNotifBadge > 99 ? '99+' : totalNotifBadge}
             </span>
           )}
         </button>
 
         <button
           type="button"
-          onClick={() => toggleDrawer('snippets')}
-          title="Quick Snippets"
-          aria-label="Quick Snippets"
-          data-testid="btn-drawer-snippets"
-          className={`flex h-9 w-11 items-center justify-center rounded-lg transition ${
-            activeDrawer === 'snippets'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
+          onClick={(event) => {
+            event.stopPropagation();
+            setSidebarMoreOpen(!isSidebarMoreOpen);
+          }}
+          title="Tiện ích khác"
+          aria-label="Tiện ích khác"
+          data-testid="btn-sidebar-more"
+          className={`flex h-9 w-full items-center rounded-lg text-xs font-medium transition ${
+            isCollapsed ? 'justify-center px-1' : 'gap-2.5 px-2.5'
+          } ${
+            isSidebarMoreOpen
+              ? 'bg-slate-200 text-slate-900 dark:bg-slate-800 dark:text-white'
+              : 'text-slate-600 hover:bg-slate-200/80 dark:text-slate-300 dark:hover:bg-slate-800'
           }`}
         >
-          <Zap className="h-4 w-4" />
+          <MoreHorizontal className="h-4 w-4 shrink-0" />
+          {!isCollapsed && <span>Thêm</span>}
         </button>
 
-        <button
-          type="button"
-          onClick={() => toggleGlobalDnd()}
-          title="Toggle Global Do Not Disturb (Ctrl+Shift+M)"
-          aria-label="Toggle Global Do Not Disturb"
-          data-testid="btn-toggle-dnd"
-          className={`flex h-9 w-11 items-center justify-center rounded-lg transition ${
-            dndActive
-              ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
-              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Moon className="h-4 w-4" />
-        </button>
+        {/* Overflow Floating Menu */}
+        {isSidebarMoreOpen && (
+          <div
+            role="menu"
+            tabIndex={-1}
+            data-testid="sidebar-more-menu"
+            style={{ left: `${sidebarWidthPx + 6}px`, bottom: '12px' }}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setSidebarMoreOpen(false);
+              }
+            }}
+            className="fixed z-50 w-64 space-y-0.5 rounded-xl border border-slate-200 bg-white p-1.5
+              text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="btn-drawer-snippets"
+              onClick={() => {
+                setSidebarMoreOpen(false);
+                toggleDrawer('snippets');
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
+                hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <span className="flex items-center gap-2">
+                <Zap className="h-3.5 w-3.5 text-amber-500" />
+                <span>Tin nhắn mẫu</span>
+              </span>
+              <span className="text-[10px] text-slate-400">Ctrl+Shift+P</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={togglePrivacyBlur}
-          title="Privacy Blur Screen (Ctrl+Shift+B)"
-          aria-label="Privacy Blur"
-          data-testid="btn-privacy-blur"
-          className={`flex h-9 w-11 items-center justify-center rounded-lg transition ${
-            isPrivacyBlurred
-              ? 'bg-violet-600 text-white'
-              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          {isPrivacyBlurred ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-        </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="btn-drawer-native-inbox"
+              onClick={() => {
+                setSidebarMoreOpen(false);
+                setActiveDrawerTab('nativeInbox');
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
+                hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Inbox className="h-3.5 w-3.5 text-sky-500" />
+              <span>Hộp thư API</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => lockApp()}
-          title="Lock App (Ctrl+Shift+L)"
-          aria-label="Lock App"
-          data-testid="btn-lock-app"
-          className="flex h-9 w-11 items-center justify-center rounded-lg text-slate-600
-            transition hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          <Lock className="h-4 w-4" />
-        </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="btn-toggle-dnd"
+              onClick={() => {
+                setSidebarMoreOpen(false);
+                toggleGlobalDnd();
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
+                hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <span className="flex items-center gap-2">
+                <Moon className={`h-3.5 w-3.5 ${dndActive ? 'text-amber-500' : ''}`} />
+                <span>Không làm phiền</span>
+              </span>
+              <span className="text-[10px] text-slate-400">Ctrl+Shift+M</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => openModal('help', null)}
-          title="Help & Keyboard Shortcuts (F1)"
-          aria-label="Help and Keyboard Shortcuts"
-          data-testid="btn-sidebar-help"
-          className="flex h-9 w-11 items-center justify-center rounded-lg text-slate-600
-            transition hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          <HelpCircle className="h-4 w-4" />
-        </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="btn-privacy-blur"
+              onClick={() => {
+                setSidebarMoreOpen(false);
+                togglePrivacyBlur();
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
+                hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <span className="flex items-center gap-2">
+                {isPrivacyBlurred ? (
+                  <EyeOff className="h-3.5 w-3.5 text-violet-500" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
+                <span>Làm mờ màn hình</span>
+              </span>
+              <span className="text-[10px] text-slate-400">Ctrl+Shift+B</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => openModal('settings', null)}
-          title="Settings"
-          aria-label="Settings"
-          data-testid="btn-settings"
-          className="flex h-9 w-11 items-center justify-center rounded-lg text-slate-600
-            transition hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          <Settings className="h-4 w-4" />
-        </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="btn-lock-app"
+              onClick={() => {
+                setSidebarMoreOpen(false);
+                lockApp();
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
+                hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <span className="flex items-center gap-2">
+                <Lock className="h-3.5 w-3.5" />
+                <span>Khóa ứng dụng</span>
+              </span>
+              <span className="text-[10px] text-slate-400">Ctrl+Shift+L</span>
+            </button>
+
+            <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="btn-sidebar-help"
+              onClick={() => {
+                setSidebarMoreOpen(false);
+                openModal('help', null);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
+                hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <span className="flex items-center gap-2">
+                <HelpCircle className="h-3.5 w-3.5 text-blue-500" />
+                <span>Trợ giúp &amp; Phím tắt</span>
+              </span>
+              <span className="text-[10px] text-slate-400">F1</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="btn-settings"
+              onClick={() => {
+                setSidebarMoreOpen(false);
+                openModal('settings', null);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
+                hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <span className="flex items-center gap-2">
+                <Settings className="h-3.5 w-3.5" />
+                <span>Cài đặt</span>
+              </span>
+              <span className="text-[10px] text-slate-400">Ctrl+,</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Service Quick Action Popover Menu */}
+      {/* Service Right-Click Context Menu */}
       {menuService && (
         <div
           role="menu"
@@ -524,9 +582,9 @@ export function Sidebar(): React.ReactElement {
             }
           }}
           tabIndex={-1}
-          style={{ top: `${menuTopPx}px` }}
-          className="fixed left-[72px] z-50 w-52 rounded-xl border border-slate-200
-            bg-white p-1.5 text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          style={{ top: `${menuTopPx}px`, left: `${sidebarWidthPx + 6}px` }}
+          className="fixed z-50 w-60 rounded-xl border border-slate-200 bg-white p-1.5 text-xs
+            shadow-2xl dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="border-b border-slate-200 px-2.5 py-1.5 font-semibold dark:border-slate-800">
             {menuService.name}
@@ -536,56 +594,37 @@ export function Sidebar(): React.ReactElement {
             type="button"
             role="menuitem"
             onClick={() => {
-              selectService(menuService.id, true);
+              openModal('serviceCatalog', menuService.id);
               setMenuServiceId(null);
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            <Columns2 className="h-3.5 w-3.5 text-violet-500" />
-            <span>Open in Split Pane</span>
+            <Sliders className="h-3.5 w-3.5" />
+            <span>Đổi tên / Chỉnh sửa</span>
           </button>
 
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              reloadService(menuService.id, false);
+              toggleServiceMute(menuService.id);
               setMenuServiceId(null);
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Reload</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              reloadService(menuService.id, true);
-              setMenuServiceId(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
-              hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Hard Reload</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              resetServiceSession(menuService.id);
-              setMenuServiceId(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
-              hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-amber-500" />
-            <span>Reset Session</span>
+            {menuService.isMuted || menuService.audioMuted ? (
+              <>
+                <Volume2 className="h-3.5 w-3.5" />
+                <span>Bật tiếng</span>
+              </>
+            ) : (
+              <>
+                <VolumeX className="h-3.5 w-3.5" />
+                <span>Tắt tiếng</span>
+              </>
+            )}
           </button>
 
           <button
@@ -605,68 +644,159 @@ export function Sidebar(): React.ReactElement {
             {sleepingIds.includes(menuService.id) ? (
               <>
                 <Sun className="h-3.5 w-3.5 text-emerald-500" />
-                <span>Wake Service</span>
+                <span>Đánh thức</span>
               </>
             ) : (
               <>
                 <BedDouble className="h-3.5 w-3.5 text-sky-500" />
-                <span>Sleep Service</span>
+                <span>{`Cho ngủ${menuSleepRamLabel}`}</span>
               </>
             )}
+          </button>
+
+          {/* Phiên đăng nhập */}
+          <div className="my-1 border-t border-slate-200 pt-1 dark:border-slate-800">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold uppercase text-slate-400">
+              <UserCheck className="h-3 w-3" />
+              <span>Phiên đăng nhập</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1 px-1.5 pb-1">
+              {(
+                [
+                  { id: 'private', label: 'Riêng' },
+                  { id: 'workspace-shared', label: 'SSO chung' },
+                  { id: 'custom-profile', label: 'Hồ sơ' },
+                ] as ReadonlyArray<{ id: ServiceProfileMode; label: string }>
+              ).map((mode) => {
+                const isCurrent = (menuService.profileMode ?? 'private') === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => {
+                      if (mode.id === 'custom-profile') {
+                        openModal('serviceCatalog', menuService.id);
+                        setMenuServiceId(null);
+                      } else {
+                        updateService(menuService.id, { profileMode: mode.id, profileId: null });
+                        setMenuServiceId(null);
+                      }
+                    }}
+                    className={`rounded-md px-1.5 py-1 text-[10px] font-medium transition ${
+                      isCurrent
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              updateService(menuService.id, {
+                disableInternalRouting: !(menuService.disableInternalRouting === true),
+              });
+              setMenuServiceId(null);
+            }}
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
+              hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <span>Mở link trong app</span>
+            <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+              {menuService.disableInternalRouting !== true ? 'Bật' : 'Tắt'}
+            </span>
           </button>
 
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              toggleServiceMute(menuService.id);
+              selectService(menuService.id, true);
               setMenuServiceId(null);
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            {menuService.isMuted || menuService.audioMuted ? (
-              <>
-                <Volume2 className="h-3.5 w-3.5" />
-                <span>Unmute Service</span>
-              </>
-            ) : (
-              <>
-                <VolumeX className="h-3.5 w-3.5" />
-                <span>Mute Service</span>
-              </>
-            )}
+            <Columns2 className="h-3.5 w-3.5 text-violet-500" />
+            <span>Xem cạnh nhau</span>
           </button>
 
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              openModal('serviceCatalog', menuService.id);
+              reloadService(menuService.id, false);
               setMenuServiceId(null);
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            <Sliders className="h-3.5 w-3.5" />
-            <span>Edit / Custom CSS</span>
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Tải lại</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              resetServiceSession(menuService.id);
+              setMenuServiceId(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
+              hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-amber-500" />
+            <span>Đặt lại phiên</span>
           </button>
 
           <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              deleteService(menuService.id);
-              setMenuServiceId(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
-              text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Delete Service</span>
-          </button>
+          {confirmDeleteId === menuService.id ? (
+            <div className="flex items-center justify-between gap-1.5 rounded-lg bg-rose-500/10 px-2 py-1.5">
+              <span className="truncate font-semibold text-rose-700 dark:text-rose-300">
+                {`Xóa ${menuService.name}?`}
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="btn-confirm-context-delete"
+                  onClick={() => {
+                    deleteService(menuService.id);
+                    setMenuServiceId(null);
+                  }}
+                  className="rounded bg-rose-600 px-2 py-0.5 font-semibold text-white
+                    hover:bg-rose-500"
+                >
+                  Xóa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(null)}
+                  className="rounded border border-slate-300 px-1.5 py-0.5 text-slate-600
+                    dark:border-slate-700 dark:text-slate-300"
+                >
+                  Hủy
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => setConfirmDeleteId(menuService.id)}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
+                text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Xóa</span>
+            </button>
+          )}
         </div>
       )}
     </aside>

@@ -7,7 +7,6 @@ import { DownloadStatusBar } from './components/DownloadStatusBar';
 import { SharedShelfDrawer } from './components/SharedShelfDrawer';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { SnippetsDrawer } from './components/SnippetsDrawer';
-import { UnifiedInboxDrawer } from './components/UnifiedInboxDrawer';
 import { QuickSwitcher } from './components/QuickSwitcher';
 import { ServiceCatalogModal } from './components/ServiceCatalogModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -28,10 +27,16 @@ export function App(): React.ReactElement {
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const activeModal = useAppStore((s) => s.activeModal);
   const contextMenuServiceId = useAppStore((s) => s.contextMenuServiceId);
+  const workspacePopoverId = useAppStore((s) => s.workspacePopoverId);
+  const isAddWorkspaceOpen = useAppStore((s) => s.isAddWorkspaceOpen);
+  const isLayoutPopoverOpen = useAppStore((s) => s.isLayoutPopoverOpen);
+  const isSidebarMoreOpen = useAppStore((s) => s.isSidebarMoreOpen);
   const isLocked = useAppStore((s) => s.isLocked);
   const isPrivacyBlurred = useAppStore((s) => s.isPrivacyBlurred);
   const toastMessage = useAppStore((s) => s.toastMessage);
   const showToast = useAppStore((s) => s.showToast);
+  const closeDrawer = useAppStore((s) => s.closeDrawer);
+  const closeAllPopovers = useAppStore((s) => s.closeAllPopovers);
   const syncOverlayState = useAppStore((s) => s.syncOverlayState);
   const handleShortcutCommand = useAppStore((s) => s.handleShortcutCommand);
 
@@ -85,7 +90,18 @@ export function App(): React.ReactElement {
   // Keep native WebContentsView visibility synced whenever overlays toggle
   useEffect(() => {
     syncOverlayState();
-  }, [activeModal, contextMenuServiceId, isLocked, isPrivacyBlurred, syncOverlayState]);
+  }, [
+    activeModal,
+    activeDrawer,
+    contextMenuServiceId,
+    workspacePopoverId,
+    isAddWorkspaceOpen,
+    isLayoutPopoverOpen,
+    isSidebarMoreOpen,
+    isLocked,
+    isPrivacyBlurred,
+    syncOverlayState,
+  ]);
 
   // Auto-dismiss transient toast notifications
   useEffect(() => {
@@ -99,6 +115,27 @@ export function App(): React.ReactElement {
   // Renderer-side keyboard shortcuts complementing main-process IPC shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        if (
+          workspacePopoverId ||
+          isAddWorkspaceOpen ||
+          isLayoutPopoverOpen ||
+          isSidebarMoreOpen ||
+          contextMenuServiceId
+        ) {
+          closeAllPopovers();
+          return;
+        }
+        if (
+          activeDrawer === 'notifications' ||
+          activeDrawer === 'snippets' ||
+          activeDrawer === 'nativeInbox'
+        ) {
+          closeDrawer();
+          return;
+        }
+      }
+
       if (event.key === 'F1') {
         event.preventDefault();
         handleShortcutCommand('open-help');
@@ -125,6 +162,31 @@ export function App(): React.ReactElement {
         handleShortcutCommand('toggle-split-view');
         return;
       }
+      if (key === '/' && !event.shiftKey) {
+        event.preventDefault();
+        handleShortcutCommand('open-help');
+        return;
+      }
+      if (key === ',' && !event.shiftKey) {
+        event.preventDefault();
+        handleShortcutCommand('open-settings');
+        return;
+      }
+      if ((event.key === '+' || event.key === '=') && !event.shiftKey) {
+        event.preventDefault();
+        handleShortcutCommand('zoom-in');
+        return;
+      }
+      if (event.key === '-' && !event.shiftKey) {
+        event.preventDefault();
+        handleShortcutCommand('zoom-out');
+        return;
+      }
+      if (event.key === '0' && !event.shiftKey) {
+        event.preventDefault();
+        handleShortcutCommand('zoom-reset');
+        return;
+      }
       if (event.shiftKey && key === 'b') {
         event.preventDefault();
         handleShortcutCommand('toggle-privacy-blur');
@@ -140,6 +202,21 @@ export function App(): React.ReactElement {
         handleShortcutCommand('lock-app');
         return;
       }
+      if (event.shiftKey && key === 'n') {
+        event.preventDefault();
+        handleShortcutCommand('toggle-notifications');
+        return;
+      }
+      if (event.shiftKey && key === 'p') {
+        event.preventDefault();
+        handleShortcutCommand('toggle-snippets');
+        return;
+      }
+      if (event.shiftKey && key === 's') {
+        event.preventDefault();
+        handleShortcutCommand('toggle-shelf');
+        return;
+      }
       if (!event.shiftKey && /^[1-9]$/.test(key)) {
         event.preventDefault();
         handleShortcutCommand(`switch-service:${Number(key)}`);
@@ -148,7 +225,19 @@ export function App(): React.ReactElement {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleShortcutCommand]);
+  }, [
+    activeDrawer,
+    closeAllPopovers,
+    closeDrawer,
+    contextMenuServiceId,
+    handleShortcutCommand,
+    isAddWorkspaceOpen,
+    isLayoutPopoverOpen,
+    isSidebarMoreOpen,
+    workspacePopoverId,
+  ]);
+
+  const isFloatingNotifOpen = activeDrawer === 'notifications' || activeDrawer === 'nativeInbox';
 
   return (
     <div
@@ -168,14 +257,15 @@ export function App(): React.ReactElement {
             <ChatViewport />
 
             {activeDrawer === 'shelf' && <SharedShelfDrawer />}
-            {activeDrawer === 'notifications' && <NotificationDrawer />}
-            {activeDrawer === 'snippets' && <SnippetsDrawer />}
-            {activeDrawer === 'nativeInbox' && <UnifiedInboxDrawer />}
           </div>
 
           <DownloadStatusBar />
         </div>
       </div>
+
+      {/* Floating Esc-dismissible drawers (never shrink ChatViewport) */}
+      {isFloatingNotifOpen && <NotificationDrawer />}
+      {activeDrawer === 'snippets' && <SnippetsDrawer />}
 
       {/* Transient Toast Banner */}
       {toastMessage && (

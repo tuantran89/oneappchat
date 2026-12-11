@@ -2,6 +2,7 @@ import '@testing-library/jest-dom';
 import { createDefaultConfig } from '@onechat/shared';
 import { createMemoryBridge, resetFallbackBridge } from '../lib/bridge';
 import {
+  clampZoomFactor,
   computeDndUntil,
   computeWorkspaceBadges,
   createId,
@@ -10,6 +11,8 @@ import {
   fuzzyMatch,
   getNextZoomFactor,
   isDndCurrentlyActive,
+  normalizeSearchText,
+  stepZoomFactor,
 } from '../lib/utils';
 import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
 import { computeTileBounds } from '../components/ChatViewport';
@@ -25,10 +28,25 @@ describe('renderer utils', () => {
 
   test('formatShortTime formats relative timestamps and invalid values', () => {
     expect(formatShortTime('not-a-date')).toBe('');
-    expect(formatShortTime(new Date(Date.now() - 15 * 1000).toISOString())).toBe('Just now');
-    expect(formatShortTime(new Date(Date.now() - 10 * 60 * 1000).toISOString())).toBe('10m ago');
-    expect(formatShortTime(new Date(Date.now() - 3 * 3600 * 1000).toISOString())).toBe('3h ago');
+    expect(formatShortTime(new Date(Date.now() - 15 * 1000).toISOString())).toBe('Vừa xong');
+    expect(formatShortTime(new Date(Date.now() - 10 * 60 * 1000).toISOString())).toBe(
+      '10 phút trước',
+    );
+    expect(formatShortTime(new Date(Date.now() - 3 * 3600 * 1000).toISOString())).toBe(
+      '3 giờ trước',
+    );
     expect(formatShortTime(new Date(Date.now() - 5 * 86400 * 1000).toISOString())).toBeTruthy();
+  });
+
+  test('normalizeSearchText, clampZoomFactor, and stepZoomFactor handle Vietnamese & zoom bounds', () => {
+    expect(normalizeSearchText('Nhắn tin · Tiếng Việt ĐẶC BIỆT')).toBe(
+      'nhan tin · tieng viet dac biet',
+    );
+    expect(clampZoomFactor(0.2)).toBe(0.5);
+    expect(clampZoomFactor(3.1)).toBe(2.5);
+    expect(clampZoomFactor(Number.NaN)).toBe(1);
+    expect(stepZoomFactor(1, 'in')).toBe(1.1);
+    expect(stepZoomFactor(1, 'out')).toBe(0.9);
   });
 
   test('isDndCurrentlyActive checks boolean toggle and future expiry', () => {
@@ -63,10 +81,11 @@ describe('renderer utils', () => {
     });
   });
 
-  test('fuzzyMatch matches substrings and ordered subsequences', () => {
+  test('fuzzyMatch matches substrings, Vietnamese diacritic-insensitively, and ordered subsequences', () => {
     expect(fuzzyMatch('', 'Zalo')).toBe(true);
     expect(fuzzyMatch('zal', 'Zalo Personal')).toBe(true);
     expect(fuzzyMatch('zp', 'Zalo Personal')).toBe(true);
+    expect(fuzzyMatch('lich hop', 'Lịch họp công việc')).toBe(true);
     expect(fuzzyMatch('xyz', 'Zalo Personal')).toBe(false);
   });
 
@@ -209,7 +228,7 @@ describe('useAppStore and memory bridge', () => {
 
     await useAppStore.getState().reloadService(added.id, true);
     await useAppStore.getState().resetServiceSession(added.id);
-    expect(useAppStore.getState().toastMessage).toContain('Session cleared');
+    expect(useAppStore.getState().toastMessage).toContain('Đã xóa phiên đăng nhập');
 
     await useAppStore.getState().deleteService(added.id);
     expect(useAppStore.getState().config.services.find((s) => s.id === added.id)).toBeUndefined();
@@ -268,6 +287,10 @@ describe('useAppStore and memory bridge', () => {
     await useAppStore.getState().handleShortcutCommand('next-service');
     await useAppStore.getState().handleShortcutCommand('prev-service');
     await useAppStore.getState().handleShortcutCommand('reload-service');
+    await useAppStore.getState().handleShortcutCommand('zoom-in');
+    await useAppStore.getState().handleShortcutCommand('zoom-out');
+    await useAppStore.getState().handleShortcutCommand('zoom-reset');
+    await useAppStore.getState().handleShortcutCommand('switch-service-1');
   });
 
   test('handles event callbacks from bridge and edge-case guards', async () => {
@@ -460,7 +483,7 @@ describe('useAppStore and memory bridge', () => {
     // Switch to Personal (1 service) -> 2-pane & 3-pane show helpful toasts
     await useAppStore.getState().switchWorkspace('ws-personal');
     await useAppStore.getState().setTileLayout('2-col');
-    expect(useAppStore.getState().toastMessage).toContain('Add at least 2 services');
+    expect(useAppStore.getState().toastMessage).toContain('Cần ít nhất 2 ứng dụng');
 
     // Trigger onInternalUrlRouted event -> switches active service & shows toast
     expect(routedRef.cb).toBeTruthy();
@@ -476,9 +499,9 @@ describe('useAppStore and memory bridge', () => {
     expect(getActiveWorkspace(useAppStore.getState().config)?.activeServiceId).toBe(
       'svc-teams-work',
     );
-    expect(useAppStore.getState().toastMessage).toBe('Routed link inside OneChatApp.');
+    expect(useAppStore.getState().toastMessage).toBe('Đã mở liên kết ngay trong OneChatApp.');
 
-    // computeTileBounds geometry checks across all presets
+    // computeTileBounds geometry checks across all presets including 2-top-1-bottom
     const rect = { x: 0, y: 0, width: 1000, height: 600 };
     expect(computeTileBounds(rect, 'single', true, false, false, 0.5, 0.5).primary).toEqual(rect);
     expect(computeTileBounds(rect, '2-row', true, true, false, 0.5, 0.5).secondary?.y).toBe(302);
@@ -492,6 +515,10 @@ describe('useAppStore and memory bridge', () => {
     const mr2 = computeTileBounds(rect, 'main-right-2', true, true, true, 0.5, 0.5);
     expect(mr2.primary?.x).toBe(502);
     expect(mr2.secondary?.x).toBe(0);
+    const top2bot1 = computeTileBounds(rect, '2-top-1-bottom', true, true, true, 0.5, 0.5);
+    expect(top2bot1.primary).toEqual({ x: 0, y: 0, width: 498, height: 298 });
+    expect(top2bot1.secondary).toEqual({ x: 502, y: 0, width: 498, height: 298 });
+    expect(top2bot1.tertiary).toEqual({ x: 0, y: 302, width: 1000, height: 298 });
 
     cleanup();
   });

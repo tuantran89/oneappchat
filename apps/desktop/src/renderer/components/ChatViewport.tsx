@@ -40,10 +40,10 @@ function HibernationCard({
         <BedDouble className="h-7 w-7" />
       </div>
       <h2 className="text-base font-semibold text-slate-800 dark:text-slate-100">
-        {`${service.name} is Hibernating`}
+        {`${service.name} đang ngủ`}
       </h2>
       <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
-        {`This chat service was put to sleep to save ${savedMbLabel} of RAM while idle.`}
+        {`Ứng dụng đang tạm nghỉ để tiết kiệm ${savedMbLabel} RAM khi không sử dụng.`}
       </p>
       <button
         type="button"
@@ -53,7 +53,7 @@ function HibernationCard({
           text-xs font-semibold text-white shadow transition hover:bg-blue-500"
       >
         <Sparkles className="h-3.5 w-3.5" />
-        <span>Wake Now</span>
+        <span>Đánh thức ngay</span>
       </button>
     </div>
   );
@@ -140,6 +140,20 @@ export function computeTileBounds(
     };
   }
 
+  if (layout === '2-top-1-bottom' && hasTertiary) {
+    const topHeight = Math.max(0, Math.round(height * primaryRatio) - DIVIDER_GAP / 2);
+    const bottomY = y + topHeight + DIVIDER_GAP;
+    const bottomHeight = Math.max(0, height - topHeight - DIVIDER_GAP);
+    const topLeftWidth = Math.max(0, Math.round(width * secondaryRatio) - DIVIDER_GAP / 2);
+    const topRightX = x + topLeftWidth + DIVIDER_GAP;
+    const topRightWidth = Math.max(0, width - topLeftWidth - DIVIDER_GAP);
+    return {
+      primary: { x, y, width: topLeftWidth, height: topHeight },
+      secondary: { x: topRightX, y, width: topRightWidth, height: topHeight },
+      tertiary: { x, y: bottomY, width, height: bottomHeight },
+    };
+  }
+
   // Default 2-col layout (also fallback when a 3-pane preset lacks a 3rd service)
   const primaryWidth = Math.max(0, Math.round(width * primaryRatio) - DIVIDER_GAP / 2);
   const secondaryX = x + primaryWidth + DIVIDER_GAP;
@@ -154,7 +168,8 @@ export function computeTileBounds(
 /**
  * Center chat viewport container. Observes its bounding box via ResizeObserver
  * to position 1-to-3 native Electron WebContentsViews, renders draggable 4px
- * dividers matching the active TileLayoutPreset, and displays hibernation cards.
+ * dividers matching the active TileLayoutPreset, frozen snapshot previews behind
+ * floating overlays, and hibernation cards.
  */
 export function ChatViewport(): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -163,6 +178,7 @@ export function ChatViewport(): React.ReactElement {
   const config = useAppStore((s) => s.config);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
   const serviceMetrics = useAppStore((s) => s.serviceMetrics);
+  const viewPreviews = useAppStore((s) => s.viewPreviews);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const findBarOpen = useAppStore((s) => s.findBarOpen);
   const syncViewportBounds = useAppStore((s) => s.syncViewportBounds);
@@ -293,17 +309,29 @@ export function ChatViewport(): React.ReactElement {
     window.addEventListener('mouseup', handleMouseUp);
   };
 
-  const renderHibernationIfNeeded = (service: ServiceInstance): React.ReactElement | null => {
-    if (!sleepingIds.includes(service.id)) {
-      return null;
+  const renderPaneContent = (service: ServiceInstance): React.ReactElement | null => {
+    if (sleepingIds.includes(service.id)) {
+      return (
+        <HibernationCard
+          service={service}
+          lastKnownMemoryMb={serviceMetrics[service.id]?.lastKnownMemoryMb ?? 0}
+          onWake={(id) => wakeService(id)}
+        />
+      );
     }
-    return (
-      <HibernationCard
-        service={service}
-        lastKnownMemoryMb={serviceMetrics[service.id]?.lastKnownMemoryMb ?? 0}
-        onWake={(id) => wakeService(id)}
-      />
-    );
+    const previewSrc = viewPreviews[service.id];
+    if (previewSrc) {
+      return (
+        <img
+          src={previewSrc}
+          alt=""
+          aria-hidden="true"
+          data-testid={`pane-preview-${service.id}`}
+          className="pointer-events-none h-full w-full object-cover"
+        />
+      );
+    }
+    return null;
   };
 
   const renderPanes = (): React.ReactElement => {
@@ -314,10 +342,10 @@ export function ChatViewport(): React.ReactElement {
           data-testid="empty-workspace-state"
         >
           <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-            No services in this workspace yet
+            Chưa có ứng dụng nào trong bàn làm việc này
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Add Zalo, Telegram, Messenger, WhatsApp, Discord, Slack, or any custom web app.
+            Thêm Zalo, Telegram, Messenger, WhatsApp, Discord, Slack hoặc trang web bất kỳ.
           </p>
           <button
             type="button"
@@ -326,7 +354,7 @@ export function ChatViewport(): React.ReactElement {
               text-xs font-semibold text-white hover:bg-blue-500"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Add First Service</span>
+            <span>Thêm ứng dụng đầu tiên</span>
           </button>
         </div>
       );
@@ -335,7 +363,7 @@ export function ChatViewport(): React.ReactElement {
     if (effectiveLayout === 'single' || !splitService) {
       return (
         <div className="relative h-full w-full shrink-0" data-testid="primary-pane">
-          {renderHibernationIfNeeded(primaryService)}
+          {renderPaneContent(primaryService)}
         </div>
       );
     }
@@ -348,11 +376,11 @@ export function ChatViewport(): React.ReactElement {
             className="relative w-full shrink-0"
             data-testid="primary-pane"
           >
-            {renderHibernationIfNeeded(primaryService)}
+            {renderPaneContent(primaryService)}
           </div>
           <button
             type="button"
-            aria-label="Resize split view panes"
+            aria-label="Thay đổi kích thước khung chia"
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'vertical', 'primary')}
             onKeyDown={(event) => {
@@ -366,7 +394,7 @@ export function ChatViewport(): React.ReactElement {
               hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
           />
           <div className="relative w-full flex-1" data-testid="split-pane">
-            {renderHibernationIfNeeded(splitService)}
+            {renderPaneContent(splitService)}
           </div>
         </div>
       );
@@ -383,11 +411,11 @@ export function ChatViewport(): React.ReactElement {
             className="relative h-full shrink-0"
             data-testid="primary-pane"
           >
-            {renderHibernationIfNeeded(primaryService)}
+            {renderPaneContent(primaryService)}
           </div>
           <button
             type="button"
-            aria-label="Resize split view panes"
+            aria-label="Thay đổi kích thước khung chia"
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
             onKeyDown={(event) => {
@@ -402,11 +430,11 @@ export function ChatViewport(): React.ReactElement {
             className="relative h-full shrink-0"
             data-testid="split-pane"
           >
-            {renderHibernationIfNeeded(splitService)}
+            {renderPaneContent(splitService)}
           </div>
           <button
             type="button"
-            aria-label="Resize tertiary pane"
+            aria-label="Thay đổi kích thước khung thứ ba"
             data-testid="secondary-split-divider"
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'secondary')}
             onKeyDown={(event) => {
@@ -417,7 +445,7 @@ export function ChatViewport(): React.ReactElement {
               hover:bg-emerald-500 focus:bg-emerald-500 focus:outline-none dark:bg-slate-700"
           />
           <div className="relative h-full flex-1" data-testid="tertiary-pane">
-            {renderHibernationIfNeeded(tertiaryService)}
+            {renderPaneContent(tertiaryService)}
           </div>
         </>
       );
@@ -431,11 +459,11 @@ export function ChatViewport(): React.ReactElement {
             className="relative h-full shrink-0"
             data-testid="primary-pane"
           >
-            {renderHibernationIfNeeded(primaryService)}
+            {renderPaneContent(primaryService)}
           </div>
           <button
             type="button"
-            aria-label="Resize split view panes"
+            aria-label="Thay đổi kích thước khung chia"
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
             onKeyDown={(event) => {
@@ -451,11 +479,11 @@ export function ChatViewport(): React.ReactElement {
               className="relative w-full shrink-0"
               data-testid="split-pane"
             >
-              {renderHibernationIfNeeded(splitService)}
+              {renderPaneContent(splitService)}
             </div>
             <button
               type="button"
-              aria-label="Resize stacked panes"
+              aria-label="Thay đổi kích thước khung xếp chồng"
               data-testid="secondary-split-divider"
               onMouseDown={(event) => startDragResize(event, 'vertical', 'secondary')}
               onKeyDown={(event) => {
@@ -466,7 +494,7 @@ export function ChatViewport(): React.ReactElement {
                 hover:bg-emerald-500 focus:bg-emerald-500 focus:outline-none dark:bg-slate-700"
             />
             <div className="relative w-full flex-1" data-testid="tertiary-pane">
-              {renderHibernationIfNeeded(tertiaryService)}
+              {renderPaneContent(tertiaryService)}
             </div>
           </div>
         </>
@@ -485,11 +513,11 @@ export function ChatViewport(): React.ReactElement {
               className="relative w-full shrink-0"
               data-testid="split-pane"
             >
-              {renderHibernationIfNeeded(splitService)}
+              {renderPaneContent(splitService)}
             </div>
             <button
               type="button"
-              aria-label="Resize stacked panes"
+              aria-label="Thay đổi kích thước khung xếp chồng"
               data-testid="secondary-split-divider"
               onMouseDown={(event) => startDragResize(event, 'vertical', 'secondary')}
               onKeyDown={(event) => {
@@ -500,12 +528,12 @@ export function ChatViewport(): React.ReactElement {
                 hover:bg-emerald-500 focus:bg-emerald-500 focus:outline-none dark:bg-slate-700"
             />
             <div className="relative w-full flex-1" data-testid="tertiary-pane">
-              {renderHibernationIfNeeded(tertiaryService)}
+              {renderPaneContent(tertiaryService)}
             </div>
           </div>
           <button
             type="button"
-            aria-label="Resize split view panes"
+            aria-label="Thay đổi kích thước khung chia"
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary', true)}
             onKeyDown={(event) => {
@@ -516,9 +544,58 @@ export function ChatViewport(): React.ReactElement {
               hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
           />
           <div className="relative h-full flex-1" data-testid="primary-pane">
-            {renderHibernationIfNeeded(primaryService)}
+            {renderPaneContent(primaryService)}
           </div>
         </>
+      );
+    }
+
+    if (effectiveLayout === '2-top-1-bottom' && tertiaryService) {
+      return (
+        <div className="flex h-full w-full flex-col">
+          <div style={{ height: `${primaryRatio * 100}%` }} className="flex w-full shrink-0">
+            <div
+              style={{ width: `${secondaryRatio * 100}%` }}
+              className="relative h-full shrink-0"
+              data-testid="primary-pane"
+            >
+              {renderPaneContent(primaryService)}
+            </div>
+            <button
+              type="button"
+              aria-label="Thay đổi kích thước hai khung trên"
+              data-testid="secondary-split-divider"
+              onMouseDown={(event) => startDragResize(event, 'horizontal', 'secondary')}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowLeft') setSecondarySplitRatio(secondaryRatio - 0.05);
+                if (event.key === 'ArrowRight') setSecondarySplitRatio(secondaryRatio + 0.05);
+              }}
+              className="z-10 h-full w-1 shrink-0 cursor-col-resize bg-slate-300 p-0 transition
+                hover:bg-emerald-500 focus:bg-emerald-500 focus:outline-none dark:bg-slate-700"
+            />
+            <div className="relative h-full flex-1" data-testid="split-pane">
+              {renderPaneContent(splitService)}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Thay đổi kích thước hàng trên và dưới"
+            data-testid="split-view-divider"
+            onMouseDown={(event) => startDragResize(event, 'vertical', 'primary')}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+                setSplitRatio(primaryRatio - 0.05);
+              } else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+                setSplitRatio(primaryRatio + 0.05);
+              }
+            }}
+            className="z-10 h-1 w-full shrink-0 cursor-row-resize bg-slate-300 p-0 transition
+              hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
+          />
+          <div className="relative w-full flex-1" data-testid="tertiary-pane">
+            {renderPaneContent(tertiaryService)}
+          </div>
+        </div>
       );
     }
 
@@ -530,11 +607,11 @@ export function ChatViewport(): React.ReactElement {
           className="relative h-full shrink-0"
           data-testid="primary-pane"
         >
-          {renderHibernationIfNeeded(primaryService)}
+          {renderPaneContent(primaryService)}
         </div>
         <button
           type="button"
-          aria-label="Resize split view panes"
+          aria-label="Thay đổi kích thước khung chia"
           data-testid="split-view-divider"
           onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
           onKeyDown={(event) => {
@@ -548,7 +625,7 @@ export function ChatViewport(): React.ReactElement {
             hover:bg-violet-500 focus:bg-violet-500 focus:outline-none dark:bg-slate-700"
         />
         <div className="relative h-full flex-1" data-testid="split-pane">
-          {renderHibernationIfNeeded(splitService)}
+          {renderPaneContent(splitService)}
         </div>
       </>
     );
