@@ -313,7 +313,7 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK (API 35)
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android API 35 platform and build-tools
         run: |
