@@ -1,0 +1,11 @@
+# Default owner for the entire repository
+* @tuantran89
+
+# Protect CI/CD, release automation, and security-sensitive modules
+/.github/ @tuantran89
+/scripts/ @tuantran89
+/SECURITY.md @tuantran89
+/apps/desktop/src/main/security.ts @tuantran89
+/apps/desktop/src/main/connectors/credential-vault.ts @tuantran89
+/apps/desktop/src/main/lan-sync.ts @tuantran89
+/apps/desktop/src/preload/ @tuantran89
