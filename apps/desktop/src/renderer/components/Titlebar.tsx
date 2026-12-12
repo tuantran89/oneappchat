@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, MessageSquare, Moon, Plus, Search, VolumeX } from 'lucide-react';
 import { isWorkspaceInQuietHours } from '@onechat/shared';
+import { useTranslation } from '../lib/i18n';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { computeWorkspaceBadges, isDndCurrentlyActive } from '../lib/utils';
 import { WorkspacePopover } from './WorkspacePopover';
@@ -11,6 +12,7 @@ import { WorkspacePopover } from './WorkspacePopover';
  * and Ctrl+K quick switcher button.
  */
 export function Titlebar(): React.ReactElement {
+  const t = useTranslation();
   const config = useAppStore((s) => s.config);
   const badges = useAppStore((s) => s.badges);
   const workspacePopoverId = useAppStore((s) => s.workspacePopoverId);
@@ -84,7 +86,7 @@ export function Titlebar(): React.ReactElement {
           <span className="hidden sm:inline">OneChat</span>
         </div>
 
-        <nav className="flex items-center gap-1" aria-label="Bàn làm việc">
+        <nav className="flex items-center gap-1" aria-label={t("Workspaces")}>
           {orderedWorkspaces.map((ws) => {
             const isActive = activeWorkspace?.id === ws.id;
             const isQuiet = isWorkspaceInQuietHours(ws);
@@ -100,7 +102,7 @@ export function Titlebar(): React.ReactElement {
                   onClick={() => switchWorkspace(ws.id)}
                   onContextMenu={(event) => handleOpenWorkspacePopover(event, ws.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  aria-label={`Bàn làm việc ${ws.name}`}
+                  aria-label={`${t('Workspace')} ${ws.name}`}
                   data-testid={`workspace-btn-${ws.id}`}
                   className={`flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-medium
                     transition ${
@@ -115,7 +117,7 @@ export function Titlebar(): React.ReactElement {
                   {isQuiet && (
                     <span
                       data-testid={`ws-quiet-indicator-${ws.id}`}
-                      title="Đang trong giờ yên"
+                      title={t("Quiet hours")}
                       className="text-[10px] leading-none"
                     >
                       🌙
@@ -125,7 +127,7 @@ export function Titlebar(): React.ReactElement {
                   {ws.isMuted && (
                     <VolumeX
                       className="h-3 w-3 text-amber-500"
-                      aria-label="Đã tắt tiếng bàn làm việc"
+                      aria-label={t("Workspace muted")}
                     />
                   )}
 
@@ -151,7 +153,7 @@ export function Titlebar(): React.ReactElement {
                   <button
                     type="button"
                     onClick={(event) => handleOpenWorkspacePopover(event, ws.id)}
-                    aria-label={`Tùy chỉnh ${ws.name}`}
+                        aria-label={`${t('Customize')} ${ws.name}`}
                     data-testid={`workspace-options-btn-${ws.id}`}
                     className="-ml-1 flex h-7 items-center rounded-r-lg px-1 text-slate-400
                       hover:text-blue-600 dark:hover:text-blue-300"
@@ -166,8 +168,8 @@ export function Titlebar(): React.ReactElement {
           <button
             type="button"
             onClick={handleOpenAddWorkspace}
-            title="Thêm bàn làm việc mới"
-            aria-label="Thêm bàn làm việc"
+            title={t("Add a new workspace")}
+            aria-label={t("Add workspace")}
             data-testid="btn-add-workspace"
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border
               border-dashed border-slate-300 text-slate-500 transition hover:border-blue-500
@@ -187,11 +189,11 @@ export function Titlebar(): React.ReactElement {
             className="flex h-6 items-center gap-1 rounded-full bg-amber-500/15 px-2.5
               text-[11px] font-medium text-amber-700 hover:bg-amber-500/25
               dark:text-amber-300"
-            title="Nhấn để tắt chế độ Không làm phiền"
+            title={t("Click to turn off Do Not Disturb")}
             data-testid="titlebar-dnd-badge"
           >
             <Moon className="h-3 w-3" />
-            <span>Không làm phiền · Tắt</span>
+            <span>{t("Do Not Disturb · Off")}</span>
           </button>
         )}
 
@@ -207,7 +209,7 @@ export function Titlebar(): React.ReactElement {
         >
           <span className="flex items-center gap-1.5 truncate">
             <Search className="h-3 w-3 shrink-0" />
-            <span className="truncate">Tìm nhanh hoặc gõ lệnh...</span>
+            <span className="truncate">{t("Search or type a command...")}</span>
           </span>
           <kbd
             className="ml-1 shrink-0 rounded border border-slate-300 bg-slate-100 px-1 py-0.2
@@ -223,7 +225,7 @@ export function Titlebar(): React.ReactElement {
         <>
           <button
             type="button"
-            aria-label="Đóng khung thêm bàn làm việc"
+            aria-label={t("Close add workspace")}
             onClick={() => setAddWorkspaceOpen(false)}
             className="fixed inset-0 z-40 cursor-default bg-transparent"
           />
@@ -238,7 +240,7 @@ export function Titlebar(): React.ReactElement {
               type="text"
               value={newWsIcon}
               onChange={(event) => setNewWsIcon(event.target.value)}
-              aria-label="Biểu tượng bàn làm việc mới"
+              aria-label={t("New workspace icon")}
               data-testid="input-new-workspace-icon"
               className="w-10 rounded-lg border border-slate-300 bg-white px-1.5 py-1.5
                 text-center text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -248,8 +250,8 @@ export function Titlebar(): React.ReactElement {
               type="text"
               value={newWsName}
               onChange={(event) => setNewWsName(event.target.value)}
-              placeholder="Tên bàn làm việc..."
-              aria-label="Tên bàn làm việc mới"
+              placeholder={t("Workspace name...")}
+              aria-label={t("New workspace name")}
               data-testid="input-new-workspace-name"
               className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
                 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700
@@ -261,7 +263,7 @@ export function Titlebar(): React.ReactElement {
               className="shrink-0 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold
                 text-white hover:bg-blue-500"
             >
-              Thêm
+              {t('Add')}
             </button>
           </form>
         </>

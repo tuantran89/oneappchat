@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { resolveEffectiveRecipe, type DesktopPaneMode } from '@onechat/shared';
+import { useTranslation } from '../lib/i18n';
 import {
   getActiveWorkspace,
   getWorkspaceServices,
@@ -27,22 +28,22 @@ import {
 import { clampZoomFactor, stepZoomFactor } from '../lib/utils';
 import { TileLayoutPopover } from './TileLayoutPopover';
 
-const LAYOUT_SHORT_LABELS: Record<string, string> = {
-  single: 'Một cột',
-  '2-col': 'Hai cột',
-  '2-row': 'Hai hàng',
-  '3-col': 'Ba cột',
-  'main-left-2': 'Trái + 2',
-  'main-right-2': 'Phải + 2',
-  '2-top-1-bottom': '2 trên 1 dưới',
-};
-
 /**
  * 36px context toolbar above the chat viewport with active service info,
  * inline first-time split hint, editable zoom (+/-/%), <700px compact lock toggle,
  * mute, hibernation, phone link, edit/remove actions, 4-shape layout popover, and Ctrl+F bar.
  */
 export function ContextToolbar(): React.ReactElement {
+  const t = useTranslation();
+  const LAYOUT_SHORT_LABELS: Record<string, string> = {
+    single: t("One column"),
+    '2-col': t("Two columns"),
+    '2-row': t("Two rows"),
+    '3-col': t("Three columns"),
+    'main-left-2': t("Left + 2"),
+    'main-right-2': t("Right + 2"),
+    '2-top-1-bottom': t("2 above 1 below"),
+  };
   const config = useAppStore((s) => s.config);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
   const serviceMetrics = useAppStore((s) => s.serviceMetrics);
@@ -124,9 +125,9 @@ export function ContextToolbar(): React.ReactElement {
     desktop: 'auto',
   };
   const paneModeLabels: Record<DesktopPaneMode, string> = {
-    auto: 'Tự động <700px',
-    compact: 'Khóa gọn',
-    desktop: 'Bản desktop',
+    auto: t("Auto <700px"),
+    compact: t("Lock compact"),
+    desktop: t("Desktop"),
   };
 
   return (
@@ -149,7 +150,7 @@ export function ContextToolbar(): React.ReactElement {
               {!isPrimarySleeping && primaryMemoryMb > 0 && (
                 <span
                   data-testid="active-service-ram"
-                  title="RAM tiến trình đang dùng"
+                  title={t("Process memory usage")}
                   className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px]
                     font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                 >
@@ -189,11 +190,11 @@ export function ContextToolbar(): React.ReactElement {
                     bg-violet-500/12 px-2 py-0.5 text-[11px] font-medium text-violet-700
                     dark:text-violet-300"
                 >
-                  <span>Shift+click để xem cạnh nhau</span>
+                  <span>{t("Shift+click to view side by side")}</span>
                   <button
                     type="button"
                     onClick={() => dismissSplitHint()}
-                    aria-label="Ẩn gợi ý chia khung"
+                    aria-label={t("Hide split view hint")}
                     data-testid="btn-dismiss-split-hint"
                     className="rounded-full p-0.5 hover:bg-violet-500/20"
                   >
@@ -203,7 +204,7 @@ export function ContextToolbar(): React.ReactElement {
               )}
             </>
           ) : (
-            <span className="text-slate-500 dark:text-slate-400">Chưa chọn ứng dụng</span>
+            <span className="text-slate-500 dark:text-slate-400">{t("No app selected")}</span>
           )}
         </div>
 
@@ -213,7 +214,7 @@ export function ContextToolbar(): React.ReactElement {
             type="button"
             disabled={!primaryService}
             onClick={() => setFindBarOpen(!findBarOpen)}
-            title="Tìm trong trang (Ctrl+F)"
+            title={t('Find in page (Ctrl+F)')}
             data-testid="btn-find-toggle"
             className={`flex h-7 items-center gap-1 rounded-md px-2 transition
               disabled:opacity-40 ${
@@ -223,7 +224,7 @@ export function ContextToolbar(): React.ReactElement {
               }`}
           >
             <Search className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Tìm</span>
+            <span className="hidden sm:inline">{t('Find')}</span>
           </button>
 
           {/* Zoom - / editable % / + */}
@@ -239,8 +240,8 @@ export function ContextToolbar(): React.ReactElement {
                   );
                 }
               }}
-              title="Thu nhỏ (Ctrl+-)"
-              aria-label="Thu nhỏ"
+              title={t("Zoom out (Ctrl+-)")}
+              aria-label={t("Zoom out")}
               data-testid="btn-zoom-out"
               className="flex h-full items-center px-1.5 text-slate-600 hover:bg-slate-200/70
                 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700"
@@ -258,7 +259,7 @@ export function ContextToolbar(): React.ReactElement {
                   commitZoomInput();
                 }
               }}
-              aria-label="Mức thu phóng (%)"
+              aria-label={t("Zoom level (%)")}
               data-testid="input-zoom-percent"
               className="w-11 bg-transparent text-center font-mono text-[11px] font-medium
                 text-slate-700 focus:outline-none disabled:opacity-40 dark:text-slate-200"
@@ -274,8 +275,8 @@ export function ContextToolbar(): React.ReactElement {
                   );
                 }
               }}
-              title="Phóng to (Ctrl++)"
-              aria-label="Phóng to"
+              title={t('Zoom in (Ctrl++)')}
+              aria-label={t('Zoom in')}
               data-testid="btn-zoom-in"
               className="flex h-full items-center px-1.5 text-slate-600 hover:bg-slate-200/70
                 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700"
@@ -292,7 +293,7 @@ export function ContextToolbar(): React.ReactElement {
                 toggleServiceMute(primaryService.id);
               }
             }}
-            title={isPrimaryMuted ? 'Bật tiếng ứng dụng' : 'Tắt tiếng ứng dụng'}
+            title={isPrimaryMuted ? t("Unmute app") : t("Mute app")}
             data-testid="btn-service-mute"
             className={`flex h-7 items-center gap-1 rounded-md px-2 transition
               disabled:opacity-40 ${
@@ -306,7 +307,7 @@ export function ContextToolbar(): React.ReactElement {
             ) : (
               <Volume2 className="h-3.5 w-3.5" />
             )}
-            <span className="hidden md:inline">{isPrimaryMuted ? 'Đã tắt tiếng' : 'Âm thanh'}</span>
+            <span className="hidden md:inline">{isPrimaryMuted ? t("Muted") : t("Audio")}</span>
           </button>
 
           <button
@@ -322,7 +323,7 @@ export function ContextToolbar(): React.ReactElement {
                 hibernateService(primaryService.id);
               }
             }}
-            title={isPrimarySleeping ? 'Đánh thức ứng dụng' : 'Cho ngủ để tiết kiệm RAM'}
+            title={isPrimarySleeping ? t("Wake app") : t("Sleep to save RAM")}
             data-testid="btn-service-sleep"
             className="flex h-7 items-center gap-1 rounded-md px-2 text-slate-600 transition
               hover:bg-slate-100 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -330,12 +331,12 @@ export function ContextToolbar(): React.ReactElement {
             {isPrimarySleeping ? (
               <>
                 <Sun className="h-3.5 w-3.5 text-emerald-500" />
-                <span className="hidden md:inline">Đánh thức</span>
+                <span className="hidden md:inline">{t("Wake")}</span>
               </>
             ) : (
               <>
                 <BedDouble className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Cho ngủ</span>
+                <span className="hidden md:inline">{t("Put to sleep")}</span>
               </>
             )}
           </button>
@@ -343,7 +344,7 @@ export function ContextToolbar(): React.ReactElement {
           {/* <700px Compact / Desktop Mode Lock Toggle */}
           <button
             type="button"
-            disabled={!primaryService}
+            disabled={!primaryService || primaryService.recipeId === 'messenger'}
             onClick={() => {
               if (primaryService) {
                 updateService(primaryService.id, {
@@ -351,8 +352,8 @@ export function ContextToolbar(): React.ReactElement {
                 });
               }
             }}
-            title={`Chế độ hiển thị khung hẹp <700px: ${paneModeLabels[currentPaneMode]}`}
-            aria-label="Khóa chế độ hiển thị khung hẹp"
+            title={`${t('Narrow pane display mode <700px')}: ${paneModeLabels[currentPaneMode]}`}
+            aria-label={t("Lock narrow pane display mode")}
             data-testid="btn-pane-compact-mode"
             className={`flex h-7 items-center gap-1 rounded-md px-2 transition
               disabled:opacity-40 ${
@@ -378,14 +379,14 @@ export function ContextToolbar(): React.ReactElement {
                 openModal('phoneLink');
               }
             }}
-            title="Liên kết tài khoản điện thoại (QR / LAN)"
-            aria-label="Liên kết điện thoại"
+            title={t("Phone account link (QR / LAN)")}
+            aria-label={t("Link phone")}
             data-testid="btn-toolbar-link-phone"
             className="flex h-7 items-center gap-1 rounded-md px-2 text-blue-600 transition
               hover:bg-blue-500/10 disabled:opacity-40 dark:text-blue-400"
           >
             <span aria-hidden="true">📱</span>
-            <span className="hidden lg:inline">Liên kết ĐT</span>
+            <span className="hidden lg:inline">{t("Phone link")}</span>
           </button>
 
           <button
@@ -396,14 +397,14 @@ export function ContextToolbar(): React.ReactElement {
                 openModal('serviceCatalog', primaryService.id);
               }
             }}
-            title="Chỉnh sửa ứng dụng đang mở"
-            aria-label="Chỉnh sửa ứng dụng"
+            title={t("Edit active app")}
+            aria-label={t("Edit app")}
             data-testid="btn-toolbar-edit-service"
             className="flex h-7 items-center gap-1 rounded-md px-2 text-slate-600 transition
               hover:bg-slate-100 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <Sliders className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Sửa</span>
+            <span className="hidden lg:inline">{t("Edit")}</span>
           </button>
 
           {primaryService && confirmRemoveId === primaryService.id ? (
@@ -419,12 +420,12 @@ export function ContextToolbar(): React.ReactElement {
                   text-white hover:bg-rose-500"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Xóa?</span>
+                <span>{t("Delete?")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmRemoveId(null)}
-                aria-label="Hủy xóa ứng dụng"
+                aria-label={t("Cancel app removal")}
                 className="flex h-7 items-center rounded-md px-1.5 text-slate-500
                   hover:bg-slate-100 dark:hover:bg-slate-800"
               >
@@ -440,14 +441,14 @@ export function ContextToolbar(): React.ReactElement {
                   setConfirmRemoveId(primaryService.id);
                 }
               }}
-              title="Xóa ứng dụng khỏi bàn làm việc"
-              aria-label="Xóa ứng dụng"
+              title={t("Remove app from workspace")}
+              aria-label={t("Remove app")}
               data-testid="btn-toolbar-remove-service"
               className="flex h-7 items-center gap-1 rounded-md px-2 text-rose-600 transition
                 hover:bg-rose-500/10 disabled:opacity-40 dark:text-rose-400"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Xóa</span>
+              <span className="hidden lg:inline">{t('Delete')}</span>
             </button>
           )}
 
@@ -460,8 +461,8 @@ export function ContextToolbar(): React.ReactElement {
               event.stopPropagation();
               setLayoutPopoverOpen(!isLayoutPopoverOpen);
             }}
-            title="Chọn bố cục chia khung (Ctrl+\)"
-            aria-label="Bố cục chia khung"
+            title={t('Choose split layout (Ctrl+\\)')}
+            aria-label={t("Split layout")}
             data-testid="btn-layout-popover"
             className={`flex h-7 items-center gap-1.5 rounded-md px-2.5 font-medium transition ${
               effectiveLayout !== 'single' || isLayoutPopoverOpen
@@ -470,7 +471,7 @@ export function ContextToolbar(): React.ReactElement {
             }`}
           >
             <Columns2 className="h-3.5 w-3.5" />
-            <span>{LAYOUT_SHORT_LABELS[effectiveLayout] ?? 'Chia khung'}</span>
+            <span>{LAYOUT_SHORT_LABELS[effectiveLayout] ?? t('Split view')}</span>
             <ChevronDown className="h-3 w-3" />
           </button>
         </div>
@@ -508,8 +509,8 @@ export function ContextToolbar(): React.ReactElement {
                 setFindBarOpen(false);
               }
             }}
-            placeholder="Tìm nội dung trong khung chat đang mở..."
-            aria-label="Tìm trong trang đang mở"
+            placeholder={t("Search the active chat...")}
+            aria-label={t("Find in active page")}
             className="h-6 flex-1 rounded border border-slate-300 bg-white px-2 text-xs
               text-slate-800 focus:border-blue-500 focus:outline-none
               dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
@@ -517,7 +518,7 @@ export function ContextToolbar(): React.ReactElement {
           <button
             type="button"
             onClick={() => findNext(false)}
-            aria-label="Kết quả trước"
+            aria-label={t("Previous result")}
             className="flex h-6 w-6 items-center justify-center rounded hover:bg-slate-200
               dark:hover:bg-slate-800"
           >
@@ -526,7 +527,7 @@ export function ContextToolbar(): React.ReactElement {
           <button
             type="button"
             onClick={() => findNext(true)}
-            aria-label="Kết quả tiếp theo"
+            aria-label={t("Next result")}
             className="flex h-6 w-6 items-center justify-center rounded hover:bg-slate-200
               dark:hover:bg-slate-800"
           >
@@ -535,7 +536,7 @@ export function ContextToolbar(): React.ReactElement {
           <button
             type="button"
             onClick={() => setFindBarOpen(false)}
-            aria-label="Đóng thanh tìm kiếm"
+            aria-label={t("Close find bar")}
             className="flex h-6 w-6 items-center justify-center rounded hover:bg-slate-200
               dark:hover:bg-slate-800"
           >

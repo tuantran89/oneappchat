@@ -131,6 +131,20 @@ describe('release-utils', () => {
       expect(signedNoAab).not.toContain('debug fallback keystore');
     });
 
+    it('lists only the packaged artifacts for a Windows-only release', () => {
+      const downloads = buildDownloadsTableMarkdown({
+        tag: 'v1.3.1',
+        version: '1.3.1',
+        androidVersionCode: '0',
+        androidSigningMode: '',
+        includeAab: false,
+      });
+      expect(downloads).toContain('OneChatApp-Setup-1.3.1-x64.exe');
+      expect(downloads).toContain('OneChatApp-Portable-1.3.1-x64.exe');
+      expect(downloads).toContain('SHA256SUMS.txt');
+      expect(downloads).not.toContain('Android');
+    });
+
     it('generates grouped release notes with highlights and compare link', () => {
       const md = buildReleaseNotesMarkdown({
         version: '1.1.0',

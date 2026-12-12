@@ -13,6 +13,7 @@ import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 
 function setupCoverageApp(): { bridge: OneChatApi } {
   const initial = createDefaultConfig();
+  initial.settings.language = 'vi';
   initial.services.push({
     id: 'svc-gmail-test',
     workspaceId: 'ws-work',

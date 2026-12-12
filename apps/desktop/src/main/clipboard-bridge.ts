@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
@@ -193,7 +194,7 @@ export function writeFileToOsClipboard(
     throw new Error(`File does not exist: ${absPath}`);
   }
 
-  if (isImageExtension(absPath)) {
+  if (platform !== 'win32' && isImageExtension(absPath)) {
     const img = nativeImage.createFromPath(absPath);
     if (!img.isEmpty()) {
       clipboard.writeImage(img);
@@ -201,7 +202,28 @@ export function writeFileToOsClipboard(
   }
 
   if (platform === 'win32') {
-    clipboard.writeBuffer('CF_HDROP', buildWindowsCfHdropBuffer([absPath]));
+    // Electron's writeBuffer registers a custom format named CF_HDROP instead of
+    // the standard Windows file-drop format. SetFileDropList creates the real one.
+    const script = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$files = New-Object System.Collections.Specialized.StringCollection',
+      '[void]$files.Add($env:ONECHAT_CLIPBOARD_FILE)',
+      '$data = New-Object System.Windows.Forms.DataObject',
+      '$data.SetFileDropList($files)',
+      'if ($env:ONECHAT_CLIPBOARD_IMAGE -eq "1") { Add-Type -AssemblyName System.Drawing; $image = [System.Drawing.Image]::FromFile($env:ONECHAT_CLIPBOARD_FILE); $data.SetImage($image) }',
+      '[System.Windows.Forms.Clipboard]::SetDataObject($data, $true)',
+      'if ($image) { $image.Dispose() }',
+    ].join('; ');
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', script], {
+      env: {
+        ...process.env,
+        ONECHAT_CLIPBOARD_FILE: absPath,
+        ONECHAT_CLIPBOARD_IMAGE: isImageExtension(absPath) ? '1' : '0',
+      },
+      windowsHide: true,
+      timeout: 5000,
+      stdio: 'ignore',
+    });
   } else if (platform === 'darwin') {
     clipboard.writeBuffer('NSFilenamesPboardType', buildMacFilenamesPlist([absPath]));
   } else {

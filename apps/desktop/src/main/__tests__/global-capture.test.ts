@@ -9,6 +9,11 @@ import {
   GlobalShortcutAdapter,
 } from '../global-capture';
 
+const mockExecFileSync = jest.fn();
+jest.mock('child_process', () => ({
+  execFileSync: (...args: unknown[]) => mockExecFileSync(...args),
+}));
+
 const mockClipboardWriteImage = jest.fn();
 const mockClipboardWriteBuffer = jest.fn();
 const mockClipboardReadImage = jest.fn();
@@ -119,8 +124,7 @@ describe('GlobalCaptureManager and ClipboardBridge multi-chat broadcast', () => 
     expect(result.deliveredServiceIds).toEqual(['svc-a', 'svc-b']);
     expect(result.failedServiceIds).toEqual(['svc-dead', 'svc-hibernated']);
     // Clipboard written only ONCE for the whole multi-service broadcast
-    expect(mockClipboardWriteImage).toHaveBeenCalledTimes(1);
-    expect(mockClipboardWriteBuffer).toHaveBeenCalledTimes(1);
+    expect(mockExecFileSync).toHaveBeenCalledTimes(1);
     expect(wcA.focus).toHaveBeenCalledTimes(1);
     expect(wcA.paste).toHaveBeenCalledTimes(1);
     expect(wcB.focus).toHaveBeenCalledTimes(1);

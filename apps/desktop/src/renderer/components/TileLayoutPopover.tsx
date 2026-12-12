@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowLeftRight, X } from 'lucide-react';
 import { type ServiceInstance, type TileLayoutPreset } from '@onechat/shared';
 import { useAppStore } from '../stores/useAppStore';
+import { useTranslation } from '../lib/i18n';
 
 interface TileLayoutPopoverProps {
   effectiveLayout: TileLayoutPreset;
@@ -27,6 +28,7 @@ export function TileLayoutPopover({
   tertiaryCandidates,
   onClose,
 }: TileLayoutPopoverProps): React.ReactElement {
+  const t = useTranslation();
   const setTileLayout = useAppStore((s) => s.setTileLayout);
   const setSplitService = useAppStore((s) => s.setSplitService);
   const setTertiaryService = useAppStore((s) => s.setTertiaryService);
@@ -39,14 +41,14 @@ export function TileLayoutPopover({
   }> = [
     {
       id: 'single',
-      label: 'Một cột',
+      label: t("One column"),
       renderDiagram: () => (
         <div className="h-9 w-12 rounded-md border-2 border-current bg-current/15" />
       ),
     },
     {
       id: '2-col',
-      label: 'Hai cột',
+      label: t("Two columns"),
       renderDiagram: () => (
         <div className="grid h-9 w-12 grid-cols-2 gap-1">
           <div className="rounded border-2 border-current bg-current/15" />
@@ -56,7 +58,7 @@ export function TileLayoutPopover({
     },
     {
       id: '3-col',
-      label: 'Ba cột',
+      label: t("Three columns"),
       renderDiagram: () => (
         <div className="grid h-9 w-12 grid-cols-3 gap-0.5">
           <div className="rounded-sm border-2 border-current bg-current/15" />
@@ -67,7 +69,7 @@ export function TileLayoutPopover({
     },
     {
       id: '2-top-1-bottom',
-      label: 'Hai trên một dưới',
+      label: t("Two above one below"),
       renderDiagram: () => (
         <div className="grid h-9 w-12 grid-rows-2 gap-0.5">
           <div className="grid grid-cols-2 gap-0.5">
@@ -84,25 +86,25 @@ export function TileLayoutPopover({
     <>
       <button
         type="button"
-        aria-label="Đóng bảng bố cục"
+        aria-label={t("Close layout picker")}
         onClick={onClose}
         className="fixed inset-0 z-40 cursor-default bg-transparent"
       />
       <div
         role="dialog"
-        aria-label="Bố cục khung trò chuyện"
+        aria-label={t("Chat pane layout")}
         data-testid="tile-layout-popover"
         className="fixed right-3 top-[78px] z-50 w-80 space-y-3 rounded-2xl border border-slate-200
           bg-white p-3.5 text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
       >
         <div className="flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
           <span className="font-semibold text-slate-800 dark:text-slate-100">
-            Bố cục chia khung
+            {t("Split layout")}
           </span>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Đóng"
+            aria-label={t("Close")}
             className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-3.5 w-3.5" />
@@ -138,11 +140,11 @@ export function TileLayoutPopover({
           <div className="space-y-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
             <label htmlFor="popover-split-service" className="block space-y-1">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Ứng dụng khung 2
+                {t("App in pane 2")}
               </span>
               <select
                 id="popover-split-service"
-                aria-label="Chọn ứng dụng khung 2"
+                aria-label={t("Select app for pane 2")}
                 data-testid="select-split-service"
                 value={splitService.id}
                 onChange={(event) => setSplitService(event.target.value)}
@@ -161,11 +163,11 @@ export function TileLayoutPopover({
             {isThreePane && tertiaryService && (
               <label htmlFor="popover-tertiary-service" className="block space-y-1">
                 <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Ứng dụng khung 3
+                  {t("App in pane 3")}
                 </span>
                 <select
                   id="popover-tertiary-service"
-                  aria-label="Chọn ứng dụng khung 3"
+                  aria-label={t("Select app for pane 3")}
                   data-testid="select-tertiary-service"
                   value={tertiaryService.id}
                   onChange={(event) => setTertiaryService(event.target.value)}
@@ -192,7 +194,7 @@ export function TileLayoutPopover({
                 dark:hover:bg-slate-800"
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span>Đổi vị trí khung 1 &amp; 2</span>
+              <span>{t("Swap panes 1 & 2")}</span>
             </button>
           </div>
         )}

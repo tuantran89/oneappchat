@@ -99,6 +99,7 @@ test.describe('OneChatApp Electron E2E', () => {
     await page.getByTestId('btn-settings').click();
     await expect(page.getByTestId('modal-settings')).toBeVisible();
     await page.getByTestId('settings-tab-general').click();
+    await page.getByTestId('setting-language').selectOption('vi');
     await page.getByTestId('btn-theme-dark').click();
     await expect
       .poll(async () => page.evaluate(() => document.documentElement.classList.contains('dark')))

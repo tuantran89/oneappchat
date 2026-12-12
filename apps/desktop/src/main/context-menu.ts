@@ -10,6 +10,7 @@ import { isSafeHttpUrl } from '@onechat/shared';
 
 /** Dependencies required to build and handle a service WebContents context menu. */
 export interface ContextMenuDeps {
+  getLanguage?: () => 'en' | 'vi';
   hasSplitPane: () => boolean;
   onCopyPhoto: (x: number, y: number) => void;
   onSendPhotoToSplit: (x: number, y: number) => void;
@@ -33,6 +34,7 @@ export function buildContextMenuTemplate(
   params: ContextMenuParams,
   deps: ContextMenuDeps,
 ): MenuItemConstructorOptions[] {
+  const t = (en: string, vi: string): string => deps.getLanguage?.() === 'vi' ? vi : en;
   const template: MenuItemConstructorOptions[] = [];
   const openExternal =
     deps.openExternal ??
@@ -48,16 +50,16 @@ export function buildContextMenuTemplate(
   if (params.mediaType === 'image') {
     template.push(
       {
-        label: 'Copy Photo',
+        label: t('Copy Photo', 'Sao chép ảnh'),
         click: () => deps.onCopyPhoto(params.x, params.y),
       },
       {
-        label: 'Send Photo to Split Pane',
+        label: t('Send Photo to Split Pane', 'Gửi ảnh sang khung bên cạnh'),
         enabled: deps.hasSplitPane(),
         click: () => deps.onSendPhotoToSplit(params.x, params.y),
       },
       {
-        label: 'Pin Photo to Shared Shelf',
+        label: t('Pin Photo to Shared Shelf', 'Ghim ảnh vào kệ tệp'),
         click: () => deps.onPinPhotoToShelf(params.x, params.y),
       },
     );
@@ -69,11 +71,11 @@ export function buildContextMenuTemplate(
     }
     template.push(
       {
-        label: 'Open Link in Default Browser',
+        label: t('Open Link in Default Browser', 'Mở liên kết trong trình duyệt'),
         click: () => openExternal(params.linkURL),
       },
       {
-        label: 'Copy Link',
+        label: t('Copy Link', 'Sao chép liên kết'),
         click: () => copyText(params.linkURL),
       },
     );
@@ -99,7 +101,7 @@ export function buildContextMenuTemplate(
 
     if (params.isEditable) {
       template.push({
-        label: 'Cut',
+        label: t('Cut', 'Cắt'),
         enabled: hasSelection,
         click: () => wc.cut(),
       });
@@ -107,7 +109,7 @@ export function buildContextMenuTemplate(
 
     if (hasSelection || params.isEditable) {
       template.push({
-        label: 'Copy',
+        label: t('Copy', 'Sao chép'),
         enabled: hasSelection,
         click: () => wc.copy(),
       });
@@ -116,18 +118,18 @@ export function buildContextMenuTemplate(
     if (params.isEditable) {
       template.push(
         {
-          label: 'Paste',
+          label: t('Paste', 'Dán'),
           click: () => wc.paste(),
         },
         {
-          label: 'Paste as Plain Text',
+          label: t('Paste as Plain Text', 'Dán dưới dạng văn bản thuần'),
           click: () => wc.pasteAndMatchStyle(),
         },
       );
     }
 
     template.push({
-      label: 'Select All',
+      label: t('Select All', 'Chọn tất cả'),
       click: () => wc.selectAll(),
     });
   }

@@ -258,13 +258,21 @@ jobs:
             Copy-Item -Path $file -Destination $stageDir -Force
           }
 
-          if (Test-Path "apps/desktop/release/latest.yml") {
-            Copy-Item -Path "apps/desktop/release/latest.yml" -Destination $stageDir -Force
+          $setupName = "OneChatApp-Setup-$env:APP_VERSION-x64.exe"
+          $metadata = "apps/desktop/release/latest.yml"
+          $blockmap = "apps/desktop/release/$setupName.blockmap"
+          if (-not (Test-Path -LiteralPath $metadata) -or -not (Test-Path -LiteralPath $blockmap)) {
+            throw "Expected NSIS update metadata or blockmap is missing"
           }
-
-          Get-ChildItem -Path "apps/desktop/release" -Filter "*.blockmap" -ErrorAction SilentlyContinue | ForEach-Object {
-            Copy-Item -Path $_.FullName -Destination $stageDir -Force
+          $yaml = Get-Content -LiteralPath $metadata -Raw
+          $escapedVersion = [regex]::Escape($env:APP_VERSION)
+          $escapedName = [regex]::Escape($setupName)
+          if ($yaml -notmatch "(?m)^version:\s*$escapedVersion\s*$" -or
+              $yaml -notmatch "(?m)^path:\s*$escapedName\s*$" -or
+              $yaml -notmatch "(?m)^\s*-\s*url:\s*$escapedName\s*$") {
+            throw "NSIS update metadata does not match the release version and installer"
           }
+          Copy-Item -LiteralPath $metadata, $blockmap -Destination $stageDir -Force
 
           Get-ChildItem -Path $stageDir
 

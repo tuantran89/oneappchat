@@ -19,6 +19,7 @@ import {
   resolveServicePartition,
 } from '@onechat/shared';
 import { ClipboardBridge } from './clipboard-bridge';
+import { insertDraftFile, insertDraftText } from './draft-insertion';
 import { buildCompactPaneAdaptationScript, shouldUseCompactPane } from './compact-css';
 import { attachContextMenu } from './context-menu';
 import type { PermissionStore } from './permission-store';
@@ -66,6 +67,7 @@ export interface ViewManagerOptions {
   onDownloadUpdated?: (record: DownloadRecord) => void;
   onShortcutCommand?: (command: ShortcutCommand) => void;
   onInternalUrlRouted?: (payload: InternalUrlRoutedPayload) => void;
+  onServiceLoadFailureChanged?: (serviceId: string, failed: boolean) => void;
   permissionStore?: PermissionStore;
   promptPermission?: PermissionPromptHandler;
   proxyManager?: ProxyManager;
@@ -77,7 +79,8 @@ interface ManagedView {
   view: WebContentsView;
   notifNonce: string;
   customCssKey: string | null;
-  appliedCompact?: boolean;
+  appliedCompact?: 'en' | 'vi' | false;
+  loadFailed?: boolean;
   lastPaneWidth?: number;
   lastActiveAt: number;
   detachContextMenu: () => void;
@@ -612,6 +615,8 @@ export class ViewManager {
 
   private readonly onInternalUrlRouted?: (payload: InternalUrlRoutedPayload) => void;
 
+  private readonly onServiceLoadFailureChanged?: (serviceId: string, failed: boolean) => void;
+
   private readonly permissionStore?: PermissionStore;
 
   private readonly promptPermission?: PermissionPromptHandler;
@@ -671,6 +676,7 @@ export class ViewManager {
     this.onDownloadUpdated = options.onDownloadUpdated;
     this.onShortcutCommand = options.onShortcutCommand;
     this.onInternalUrlRouted = options.onInternalUrlRouted;
+    this.onServiceLoadFailureChanged = options.onServiceLoadFailureChanged;
     this.permissionStore = options.permissionStore;
     this.promptPermission = options.promptPermission;
     this.proxyManager = options.proxyManager;
@@ -827,7 +833,13 @@ export class ViewManager {
       return false;
     }
 
-    if (ignoreCache) {
+    if (managed.loadFailed) {
+      const service = this.findService(serviceId);
+      if (!service || !isSafeHttpUrl(service.url)) {
+        return false;
+      }
+      managed.view.webContents.loadURL(service.url).catch(() => {});
+    } else if (ignoreCache) {
       managed.view.webContents.reloadIgnoringCache();
     } else {
       managed.view.webContents.reload();
@@ -1059,14 +1071,36 @@ export class ViewManager {
    * @returns Promise resolving to true if inserted.
    */
   public async insertText(serviceId: string, text: string): Promise<boolean> {
-    const managed = this.views.get(serviceId);
-    if (!managed || managed.view.webContents.isDestroyed()) {
-      return false;
-    }
+    const wc = this.getVisibleDraftTarget(serviceId);
+    const origin = this.getDraftOrigin(serviceId, wc);
+    return wc && origin ? insertDraftText(wc, text, origin) : false;
+  }
 
-    managed.view.webContents.focus();
-    await managed.view.webContents.insertText(text);
-    return true;
+  private getVisibleDraftTarget(serviceId: string): WebContents | null {
+    if (this.overlayActive || this.forceHidden || !this.attachedIds.has(serviceId)) return null;
+    if (![this.activePrimaryId, this.activeSecondaryId, this.activeTertiaryId].includes(serviceId))
+      return null;
+    return this.getWebContents(serviceId);
+  }
+
+  private getDraftOrigin(serviceId: string, wc: WebContents | null): string | null {
+    const service = this.findService(serviceId);
+    if (!wc || !service) return null;
+    try {
+      const { origin } = new URL(service.url);
+      return origin !== 'null' && new URL(wc.getURL()).origin === origin ? origin : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async insertShelfItem(serviceId: string, itemId: string): Promise<boolean> {
+    const wc = this.getVisibleDraftTarget(serviceId);
+    const item = this.clipboardBridge.list().find((entry) => entry.id === itemId);
+    const origin = this.getDraftOrigin(serviceId, wc);
+    return wc && item && origin
+      ? insertDraftFile(wc, item, origin, () => this.clipboardBridge.copyItemToClipboard(itemId))
+      : false;
   }
 
   /**
@@ -1649,6 +1683,7 @@ export class ViewManager {
     });
 
     const detachContextMenu = attachContextMenu(webContents, {
+      getLanguage: () => this.getConfig().settings.language ?? 'en',
       hasSplitPane: () => Boolean(this.getOtherSplitWebContents(service.id)),
       onCopyPhoto: (x, y) => {
         this.clipboardBridge.copyImageFromView(webContents, x, y, {
@@ -1689,6 +1724,20 @@ export class ViewManager {
       detachContextMenu,
       detachShortcuts,
     };
+
+    if (recipe.id === 'messenger') {
+      webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+        if (isMainFrame && errorCode !== -3) {
+          this.setLoadFailure(managed, true);
+        }
+      });
+      webContents.on('did-navigate', (_event, _url, statusCode) => {
+        if (statusCode >= 0) {
+          this.setLoadFailure(managed, statusCode >= 400);
+        }
+      });
+      webContents.on('render-process-gone', () => this.setLoadFailure(managed, true));
+    }
 
     const effectiveMuted = Boolean(service.isMuted || service.audioMuted || workspace?.isMuted);
     webContents.setAudioMuted(effectiveMuted);
@@ -1888,7 +1937,12 @@ export class ViewManager {
 
     this.views.forEach((managed, serviceId) => {
       const targetBounds = visibleBounds.get(serviceId);
-      if (targetBounds && targetBounds.width > 0 && targetBounds.height > 0) {
+      if (
+        !managed.loadFailed &&
+        targetBounds &&
+        targetBounds.width > 0 &&
+        targetBounds.height > 0
+      ) {
         if (!this.attachedIds.has(serviceId)) {
           contentView.addChildView(managed.view);
           this.attachedIds.add(serviceId);
@@ -1912,6 +1966,16 @@ export class ViewManager {
     });
   }
 
+  private setLoadFailure(managed: ManagedView, failed: boolean): void {
+    const current = this.views.get(managed.serviceId);
+    if (current !== managed || Boolean(current.loadFailed) === failed) {
+      return;
+    }
+    current.loadFailed = failed;
+    this.layoutViews();
+    this.onServiceLoadFailureChanged?.(current.serviceId, failed);
+  }
+
   /** Detaches and destroys a single service view from memory. */
   private destroyView(serviceId: string): void {
     const managed = this.views.get(serviceId);
@@ -1927,6 +1991,9 @@ export class ViewManager {
     }
     this.attachedIds.delete(serviceId);
     this.views.delete(serviceId);
+    if (managed.loadFailed) {
+      this.onServiceLoadFailureChanged?.(serviceId, false);
+    }
 
     const wc = managed.view.webContents;
     if (!wc.isDestroyed()) {
@@ -1945,19 +2012,22 @@ export class ViewManager {
     if (wc.isDestroyed()) {
       return;
     }
-    const service = this.findService(serviceId);
+    const config = this.getConfig();
+    const service = config.services.find((entry) => entry.id === serviceId);
     if (!service) {
       return;
     }
     const recipe = resolveEffectiveRecipe(service);
-    const shouldCompact = shouldUseCompactPane(paneWidth, service.desktopPaneMode);
-    if (!force && managed.appliedCompact === shouldCompact) {
+    const shouldCompact =
+      recipe.id !== 'messenger' && shouldUseCompactPane(paneWidth, service.desktopPaneMode);
+    const language = config.settings.language ?? 'en';
+    const compactState = shouldCompact && language;
+    if (!force && managed.appliedCompact === compactState) {
       return;
     }
-    managed.appliedCompact = shouldCompact;
-    wc.executeJavaScript(buildCompactPaneAdaptationScript(recipe.id, shouldCompact)).catch(
-      () => {},
-    );
+    managed.appliedCompact = compactState;
+    wc.executeJavaScript(buildCompactPaneAdaptationScript(recipe.id, shouldCompact, language))
+      .catch(() => {});
   }
 
   /** Looks up a ServiceInstance by ID from the live AppConfig. */

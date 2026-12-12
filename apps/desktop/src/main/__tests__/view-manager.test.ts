@@ -283,6 +283,44 @@ describe('view-manager module', () => {
     ]);
   });
 
+  it('keeps Messenger in its native layout and restores the pane after a successful retry', () => {
+    const config = createDefaultConfig();
+    const messenger = config.services.find(({ recipeId }) => recipeId === 'messenger')!;
+    messenger.desktopPaneMode = 'compact';
+    const onServiceLoadFailureChanged = jest.fn();
+    const manager = new ViewManager({
+      mainWindow: {
+        isDestroyed: () => false,
+        contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+      } as unknown as BrowserWindow,
+      servicePreloadPath: '/preload/service.js',
+      getConfig: () => config,
+      clipboardBridge: new ClipboardBridge(tmpDir),
+      onServiceLoadFailureChanged,
+    });
+
+    manager.setBounds({ x: 0, y: 0, width: 550, height: 700 });
+    manager.activate(messenger.id);
+    const [view] = createdViews;
+    const wc = view.webContents;
+    expect(wc.loadURL).toHaveBeenCalledWith('https://www.facebook.com/messages/');
+    expect(wc.executeJavaScript).toHaveBeenCalledWith(
+      expect.stringContaining("removeAttribute('data-onechat-compact-view')"),
+    );
+    wc.emit('did-fail-load', {}, -3, 'ERR_ABORTED', messenger.url, true);
+    wc.emit('did-fail-load', {}, -106, 'ERR_INTERNET_DISCONNECTED', messenger.url, false);
+    expect(view.visible).toBe(true);
+    wc.emit('did-fail-load', {}, -106, 'ERR_INTERNET_DISCONNECTED', messenger.url, true);
+    expect(view.visible).toBe(false);
+    expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith(messenger.id, true);
+
+    expect(manager.reload(messenger.id)).toBe(true);
+    expect(wc.loadURL).toHaveBeenCalledTimes(2);
+    wc.emit('did-navigate', {}, 'https://www.facebook.com/login.php', 200, 'OK');
+    expect(view.visible).toBe(true);
+    expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith(messenger.id, false);
+  });
+
   it('creates sandboxed isolated views, handles split layout, overlay suspension, and controls', async () => {
     const config = createDefaultConfig();
     config.services[0].customCss = 'body { color: #fff; }';
@@ -417,9 +455,16 @@ describe('view-manager module', () => {
     });
     expect(vmgr.stopFindInPage('svc-zalo-work')).toBe(true);
 
+    zaloView.webContents.executeJavaScript.mockResolvedValueOnce(true);
     expect(await vmgr.insertText('svc-zalo-work', 'On my way!')).toBe(true);
     expect(zaloView.webContents.focus).toHaveBeenCalled();
-    expect(zaloView.webContents.insertText).toHaveBeenCalledWith('On my way!');
+    zaloView.webContents.executeJavaScript.mockResolvedValueOnce(null);
+    expect(await vmgr.insertText('svc-zalo-work', 'No composer')).toBe(false);
+    zaloView.webContents.getURL.mockReturnValueOnce('https://external.example/');
+    expect(await vmgr.insertText('svc-zalo-work', 'Secret')).toBe(false);
+    vmgr.setOverlayActive(true);
+    expect(await vmgr.insertText('svc-zalo-work', 'Hidden')).toBe(false);
+    vmgr.setOverlayActive(false);
 
     expect(vmgr.reload('svc-zalo-work', false)).toBe(true);
     expect(zaloView.webContents.reload).toHaveBeenCalled();
@@ -904,7 +949,10 @@ describe('view-manager module', () => {
     expect(attrs.get('data-onechat-compact-view')).toBe('chat');
     const backBtn = elementsById.get('__onechat_back_to_list') as
       { textContent: string; listeners: Map<string, (ev: unknown) => void> } | undefined;
+    expect(backBtn?.textContent).toBe('← Back to list');
+    vm.runInNewContext(buildCompactPaneAdaptationScript('zalo', true, 'vi'), sandbox);
     expect(backBtn?.textContent).toBe('← Danh sách');
+    expect(attrs.get('data-onechat-compact-view')).toBe('chat');
 
     // Clicking the back pill returns to list view and removes the pill
     backBtn?.listeners.get('click')?.({ stopPropagation: jest.fn() });
@@ -954,12 +1002,18 @@ describe('view-manager module', () => {
       expect.stringContaining('__onechat_compact_css'),
     );
     expect(zaloView.webContents.executeJavaScript).toHaveBeenCalledWith(
-      expect.stringContaining('← Danh sách'),
+      expect.stringContaining('← Back to list'),
     );
     const teamsFirstScript = String(
       teamsView.webContents.executeJavaScript.mock.calls[0]?.[0] ?? '',
     );
-    expect(teamsFirstScript).not.toContain('← Danh sách');
+    expect(teamsFirstScript).not.toContain('← Back to list');
+
+    config.settings.language = 'vi';
+    vmgr.syncWithConfig(config);
+    expect(zaloView.webContents.executeJavaScript).toHaveBeenLastCalledWith(
+      expect.stringContaining('← Danh sách'),
+    );
 
     // dom-ready re-applies compact adaptation
     zaloView.webContents.executeJavaScript.mockClear();

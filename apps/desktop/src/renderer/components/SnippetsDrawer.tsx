@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Plus, Send, Trash2, X, Zap } from 'lucide-react';
+import { useTranslation } from '../lib/i18n';
 import { useAppStore } from '../stores/useAppStore';
 
 /**
@@ -7,6 +8,7 @@ import { useAppStore } from '../stores/useAppStore';
  * 1-click inserting canned Quick Snippets into the active WebContentsView.
  */
 export function SnippetsDrawer(): React.ReactElement {
+  const t = useTranslation();
   const snippets = useAppStore((s) => s.config.snippets);
   const closeDrawer = useAppStore((s) => s.closeDrawer);
   const addSnippet = useAppStore((s) => s.addSnippet);
@@ -30,7 +32,7 @@ export function SnippetsDrawer(): React.ReactElement {
     <>
       <button
         type="button"
-        aria-label="Đóng bảng tin nhắn mẫu"
+        aria-label={t('Close quick snippets')}
         onClick={closeDrawer}
         className="fixed inset-0 z-30 cursor-default bg-transparent"
       />
@@ -38,20 +40,20 @@ export function SnippetsDrawer(): React.ReactElement {
         className="fixed bottom-8 right-3 top-[80px] z-40 flex w-[310px] flex-col overflow-hidden
           rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700
           dark:bg-slate-900"
-        aria-label="Tin nhắn mẫu"
+        aria-label={t('Quick snippets')}
         data-testid="drawer-snippets"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
           <div className="flex items-center gap-1.5">
             <Zap className="h-4 w-4 text-amber-500" />
             <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-              Tin nhắn mẫu
+              {t('Quick snippets')}
             </h2>
           </div>
           <button
             type="button"
             onClick={closeDrawer}
-            aria-label="Đóng tin nhắn mẫu"
+            aria-label={t('Close quick snippets')}
             className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-3.5 w-3.5" />
@@ -67,8 +69,8 @@ export function SnippetsDrawer(): React.ReactElement {
             type="text"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="Tiêu đề mẫu (vd: Đang họp, gửi lại sau)"
-            aria-label="Tiêu đề mẫu"
+            placeholder={t('Snippet title')}
+            aria-label={t('Snippet title')}
             data-testid="input-snippet-title"
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs
               focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
@@ -77,8 +79,8 @@ export function SnippetsDrawer(): React.ReactElement {
             rows={2}
             value={content}
             onChange={(event) => setContent(event.target.value)}
-            placeholder="Nội dung tin nhắn để chèn nhanh..."
-            aria-label="Nội dung mẫu"
+            placeholder={t('Snippet text')}
+            aria-label={t('Snippet text')}
             data-testid="input-snippet-content"
             className="w-full resize-none rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
               text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700
@@ -91,7 +93,7 @@ export function SnippetsDrawer(): React.ReactElement {
               py-1.5 text-xs font-semibold text-white transition hover:bg-blue-500"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Thêm mẫu tin nhắn</span>
+            <span>{t('Add snippet')}</span>
           </button>
         </form>
 
@@ -99,7 +101,7 @@ export function SnippetsDrawer(): React.ReactElement {
         <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
           {snippets.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              Lưu các câu trả lời hay dùng tại đây để chèn chỉ với 1 lần nhấn.
+              {t('Save frequently used replies here for one-click insertion.')}
             </div>
           ) : (
             snippets.map((snippet) => (
@@ -116,7 +118,7 @@ export function SnippetsDrawer(): React.ReactElement {
                   <button
                     type="button"
                     onClick={() => deleteSnippet(snippet.id)}
-                    aria-label={`Xóa mẫu ${snippet.title}`}
+                    aria-label={`${t('Delete snippet')} ${snippet.title}`}
                     className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-rose-500
                       dark:hover:bg-slate-800"
                   >
@@ -130,7 +132,6 @@ export function SnippetsDrawer(): React.ReactElement {
                   type="button"
                   onClick={() => {
                     insertSnippet(snippet.content);
-                    closeDrawer();
                   }}
                   data-testid={`btn-insert-snippet-${snippet.id}`}
                   className="mt-2 inline-flex items-center gap-1 rounded-md bg-blue-600/15 px-2.5
@@ -138,7 +139,7 @@ export function SnippetsDrawer(): React.ReactElement {
                     dark:text-blue-300"
                 >
                   <Send className="h-3 w-3" />
-                  <span>Chèn vào chat</span>
+                  <span>{t('Add to draft')}</span>
                 </button>
               </div>
             ))

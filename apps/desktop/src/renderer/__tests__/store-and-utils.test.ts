@@ -228,7 +228,7 @@ describe('useAppStore and memory bridge', () => {
 
     await useAppStore.getState().reloadService(added.id, true);
     await useAppStore.getState().resetServiceSession(added.id);
-    expect(useAppStore.getState().toastMessage).toContain('Đã xóa phiên đăng nhập');
+    expect(useAppStore.getState().toastMessage).toBe('Session cleared. Please sign in again.');
 
     await useAppStore.getState().deleteService(added.id);
     expect(useAppStore.getState().config.services.find((s) => s.id === added.id)).toBeUndefined();
@@ -483,7 +483,9 @@ describe('useAppStore and memory bridge', () => {
     // Switch to Personal (1 service) -> 2-pane & 3-pane show helpful toasts
     await useAppStore.getState().switchWorkspace('ws-personal');
     await useAppStore.getState().setTileLayout('2-col');
-    expect(useAppStore.getState().toastMessage).toContain('Cần ít nhất 2 ứng dụng');
+    expect(useAppStore.getState().toastMessage).toBe(
+      'Add at least two apps to this workspace for a two-pane layout.',
+    );
 
     // Trigger onInternalUrlRouted event -> switches active service & shows toast
     expect(routedRef.cb).toBeTruthy();
@@ -499,7 +501,7 @@ describe('useAppStore and memory bridge', () => {
     expect(getActiveWorkspace(useAppStore.getState().config)?.activeServiceId).toBe(
       'svc-teams-work',
     );
-    expect(useAppStore.getState().toastMessage).toBe('Đã mở liên kết ngay trong OneChatApp.');
+    expect(useAppStore.getState().toastMessage).toBe('Opened link in OneChatApp.');
 
     // computeTileBounds geometry checks across all presets including 2-top-1-bottom
     const rect = { x: 0, y: 0, width: 1000, height: 600 };

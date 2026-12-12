@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, Image as ImageIcon, Send, Share2, X } from 'lucide-react';
 import { resolveEffectiveRecipe } from '@onechat/shared';
+import { useTranslation } from '../lib/i18n';
 import { useAppStore } from '../stores/useAppStore';
 import { formatBytes } from '../lib/utils';
 
@@ -9,6 +10,7 @@ import { formatBytes } from '../lib/utils';
  * chat services in a single workflow.
  */
 export function BroadcastMediaModal(): React.ReactElement | null {
+  const t = useTranslation();
   const config = useAppStore((s) => s.config);
   const item = useAppStore((s) => s.broadcastShelfItem);
   const closeModal = useAppStore((s) => s.closeModal);
@@ -62,12 +64,12 @@ export function BroadcastMediaModal(): React.ReactElement | null {
         backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Gửi tệp tới nhiều cuộc trò chuyện"
+      aria-label={t('Add file to multiple drafts')}
       data-testid="modal-broadcast-media"
     >
       <button
         type="button"
-        aria-label="Đóng nền gửi nhiều chat"
+        aria-label={t('Close')}
         onClick={closeModal}
         className="fixed inset-0 cursor-default bg-transparent"
       />
@@ -83,13 +85,13 @@ export function BroadcastMediaModal(): React.ReactElement | null {
           <div className="flex items-center gap-2">
             <Share2 className="h-4 w-4 text-blue-500" />
             <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              Gửi tệp tới nhiều cuộc trò chuyện
+              {t('Add file to multiple drafts')}
             </h2>
           </div>
           <button
             type="button"
             onClick={closeModal}
-            aria-label="Đóng Gửi nhiều chat"
+            aria-label={t('Close')}
             data-testid="btn-close-broadcast"
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -136,7 +138,7 @@ export function BroadcastMediaModal(): React.ReactElement | null {
         {/* Target Services Multi-Select */}
         <div className="max-h-64 space-y-1.5 overflow-y-auto p-4 text-xs">
           <p className="mb-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            Chọn các ứng dụng trò chuyện muốn dán tệp này:
+            {t('Select conversations for this file:')}
           </p>
           {config.services.map((svc) => {
             const ws = workspaceMap.get(svc.workspaceId);
@@ -186,7 +188,7 @@ export function BroadcastMediaModal(): React.ReactElement | null {
             text-xs dark:border-slate-800"
         >
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            {`Đã chọn ${selectedIds.length}`}
+            {`${t('Selected')}: ${selectedIds.length}`}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -196,7 +198,7 @@ export function BroadcastMediaModal(): React.ReactElement | null {
                 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200
                 dark:hover:bg-slate-800"
             >
-              Hủy
+              {t('Cancel')}
             </button>
             <button
               type="button"
@@ -207,7 +209,7 @@ export function BroadcastMediaModal(): React.ReactElement | null {
                 font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>Gửi tới các chat đã chọn</span>
+              <span>{t('Add to selected drafts')}</span>
             </button>
           </div>
         </div>

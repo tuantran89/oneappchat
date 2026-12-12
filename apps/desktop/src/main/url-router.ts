@@ -3,6 +3,7 @@ import {
   COMMON_SSO_AUTH_HOSTS,
   RecipeId,
   ServiceInstance,
+  isFacebookMessagesUrl,
   isSafeHttpUrl,
 } from '@onechat/shared';
 import { isLikelyOAuthPopupUrl } from './security';
@@ -178,6 +179,21 @@ export function matchInternalServiceForUrl(
         isExactHost: true,
         pathPrefixLength: svcPath === '/' ? 0 : svcPath.length,
       });
+      return;
+    }
+
+    if (
+      service.recipeId === 'messenger' &&
+      (targetHost === 'facebook.com' || targetHost.endsWith('.facebook.com'))
+    ) {
+      if (isFacebookMessagesUrl(target)) {
+        matches.push({
+          service,
+          inActiveWorkspace: service.workspaceId === config.activeWorkspaceId,
+          isExactHost: stripWww(targetHost) === stripWww(svcHost),
+          pathPrefixLength: 0,
+        });
+      }
       return;
     }
 

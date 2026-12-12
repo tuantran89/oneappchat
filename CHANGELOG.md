@@ -2,6 +2,13 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.3.1] - 2026-12-12
+
+- Added an English and Vietnamese language menu on Windows. English is the default, and the current selection is also shown in Settings.
+- Moved Messenger to the Facebook Messages inbox and added a retry option for navigation failures.
+- Fixed quick replies and file attachment from the shared shelf so content is added to the active conversation draft for review.
+- Added update checks for Windows Installer and Portable, with checksum verification and rollback for portable replacement.
+
 ## [v1.2.0] - 2026-12-11
 
 ### Highlights

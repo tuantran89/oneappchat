@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Bell, CheckCheck, Inbox, Trash2, X } from 'lucide-react';
+import { useTranslation } from '../lib/i18n';
 import { useAppStore } from '../stores/useAppStore';
 import { formatShortTime } from '../lib/utils';
 import { UnifiedInboxDrawer } from './UnifiedInboxDrawer';
@@ -9,6 +10,7 @@ import { UnifiedInboxDrawer } from './UnifiedInboxDrawer';
  * with two header tabs: "Thông báo" and "Hộp thư API". Does not push or narrow ChatViewport.
  */
 export function NotificationDrawer(): React.ReactElement {
+  const t = useTranslation();
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const notifications = useAppStore((s) => s.notifications);
   const nativeThreads = useAppStore((s) => s.nativeThreads);
@@ -29,7 +31,7 @@ export function NotificationDrawer(): React.ReactElement {
     <>
       <button
         type="button"
-        aria-label="Đóng bảng thông báo"
+        aria-label={t('Close notification drawer')}
         onClick={closeDrawer}
         className="fixed inset-0 z-30 cursor-default bg-transparent"
       />
@@ -37,12 +39,12 @@ export function NotificationDrawer(): React.ReactElement {
         className="fixed bottom-8 right-3 top-[80px] z-40 flex w-[348px] flex-col overflow-hidden
           rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700
           dark:bg-slate-900"
-        aria-label="Thông báo và Hộp thư API"
+        aria-label={t('Notifications and API inbox')}
         data-testid="drawer-notifications"
       >
         {/* Header with 2 Tabs */}
         <div className="flex items-center justify-between border-b border-slate-200 px-2.5 py-2 dark:border-slate-800">
-          <div className="flex items-center gap-1" role="tablist" aria-label="Chế độ thông báo">
+          <div className="flex items-center gap-1" role="tablist" aria-label={t('Notification tabs')}>
             <button
               type="button"
               role="tab"
@@ -57,7 +59,7 @@ export function NotificationDrawer(): React.ReactElement {
                 }`}
             >
               <Bell className="h-3.5 w-3.5" />
-              <span>Thông báo</span>
+              <span>{t('Notifications')}</span>
               {unreadNotifCount > 0 && (
                 <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
                   {unreadNotifCount}
@@ -79,7 +81,7 @@ export function NotificationDrawer(): React.ReactElement {
                 }`}
             >
               <Inbox className="h-3.5 w-3.5" />
-              <span>Hộp thư API</span>
+              <span>{t('API inbox')}</span>
               {nativeUnreadCount > 0 && (
                 <span className="rounded-full bg-sky-500 px-1.5 text-[10px] font-bold text-white">
                   {nativeUnreadCount}
@@ -91,7 +93,7 @@ export function NotificationDrawer(): React.ReactElement {
           <button
             type="button"
             onClick={closeDrawer}
-            aria-label="Đóng thông báo"
+            aria-label={t('Close notifications')}
             data-testid="btn-close-notifications"
             className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -116,31 +118,31 @@ export function NotificationDrawer(): React.ReactElement {
                   onChange={(event) => setUnreadOnly(event.target.checked)}
                   className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                 />
-                <span className="text-slate-600 dark:text-slate-300">Chỉ chưa đọc</span>
+                <span className="text-slate-600 dark:text-slate-300">{t('Unread only')}</span>
               </label>
 
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => markAllNotificationsRead()}
-                  title="Đánh dấu tất cả đã đọc"
+                  title={t('Mark all as read')}
                   data-testid="btn-notif-mark-read"
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-blue-600
                     hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
                 >
                   <CheckCheck className="h-3 w-3" />
-                  <span>Đọc hết</span>
+                  <span>{t('Mark all as read')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => clearNotifications()}
-                  title="Xóa tất cả thông báo"
+                  title={t('Clear all notifications')}
                   data-testid="btn-notif-clear"
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-rose-600
                     hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
                 >
                   <Trash2 className="h-3 w-3" />
-                  <span>Xóa</span>
+                  <span>{t('Clear all')}</span>
                 </button>
               </div>
             </div>
@@ -148,7 +150,7 @@ export function NotificationDrawer(): React.ReactElement {
             <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
               {visibleItems.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                  {unreadOnly ? 'Không có thông báo chưa đọc.' : 'Chưa có thông báo nào gần đây.'}
+                  {t(unreadOnly ? 'No unread notifications.' : 'No recent notifications.')}
                 </div>
               ) : (
                 visibleItems.map((record) => (

@@ -92,6 +92,7 @@ export interface RegisterIpcDeps {
   lockController: LockStateController;
   getDownloads: () => DownloadRecord[];
   onUnreadCountChanged?: (totalDirectUnread: number) => void;
+  onLanguageChanged?: (language: 'en' | 'vi') => void;
   lanSyncServer?: Pick<LanSyncServer, 'start' | 'stop' | 'getStatus'>;
   metricsMonitor?: Pick<ProcessMetricsMonitor, 'getSnapshot'>;
   permissionStore?: Pick<PermissionStore, 'list' | 'revoke' | 'clear'>;
@@ -162,6 +163,7 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     lockController,
     getDownloads,
     onUnreadCountChanged,
+    onLanguageChanged,
     lanSyncServer,
     metricsMonitor,
     permissionStore,
@@ -187,7 +189,12 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
 
   handle(IPC_CHANNELS.CONFIG_SAVE, async (_event, rawConfig) => {
     const validated = AppConfigSchema.parse(rawConfig);
+    const previousLanguage = configStore.get().settings.language ?? 'en';
     const saved = configStore.save(validated);
+    const language = saved.settings.language ?? 'en';
+    if (language !== previousLanguage) {
+      onLanguageChanged?.(language);
+    }
     viewManager.syncWithConfig(saved);
     searchStore?.syncSnippets(saved.snippets);
     globalCaptureManager?.syncWithSettings(saved.settings);
@@ -232,7 +239,12 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
       }
 
       const rawJson = fs.readFileSync(result.filePaths[0], 'utf8');
+      const previousLanguage = configStore.get().settings.language ?? 'en';
       const imported = configStore.importBackup(rawJson);
+      const language = imported.settings.language ?? 'en';
+      if (language !== previousLanguage) {
+        onLanguageChanged?.(language);
+      }
       viewManager.syncWithConfig(imported);
       searchStore?.syncSnippets(imported.snippets);
       globalCaptureManager?.syncWithSettings(imported.settings);
@@ -365,16 +377,21 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     return ok ? { ok: true } : { ok: false, error: 'Shelf item not found or file is missing.' };
   });
 
-  handle(IPC_CHANNELS.SHELF_PASTE_TO_SERVICE, (_event, rawItemId, rawServiceId): ActionResult => {
-    const itemId = NonEmptyIdSchema.parse(rawItemId);
-    const serviceId = NonEmptyIdSchema.parse(rawServiceId);
-    const targetWc = viewManager.getWebContents(serviceId);
-    if (!targetWc) {
-      return { ok: false, error: 'Target service is hibernating or not loaded.' };
-    }
-    const ok = clipboardBridge.pasteItemToWebContents(itemId, targetWc);
-    return ok ? { ok: true } : { ok: false, error: 'Failed to paste item to target service.' };
-  });
+  handle(
+    IPC_CHANNELS.SHELF_PASTE_TO_SERVICE,
+    async (_event, rawItemId, rawServiceId): Promise<ActionResult> => {
+      const itemId = NonEmptyIdSchema.parse(rawItemId);
+      const serviceId = NonEmptyIdSchema.parse(rawServiceId);
+      const ok = await viewManager.insertShelfItem(serviceId, itemId);
+      return ok
+        ? { ok: true }
+        : {
+            ok: false,
+            error:
+              'Check the draft. If the file is missing, use the conversation attachment button to select it.',
+          };
+    },
+  );
 
   handle(IPC_CHANNELS.SHELF_REMOVE_ITEM, (_event, rawItemId) => {
     const itemId = NonEmptyIdSchema.parse(rawItemId);
@@ -390,13 +407,32 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     clipboardBridge.captureClipboardMedia('Clipboard Capture'),
   );
 
-  handle(IPC_CHANNELS.SHELF_BROADCAST, (_event, rawItemId, rawServiceIds): BroadcastShelfResult => {
-    const itemId = NonEmptyIdSchema.parse(rawItemId);
-    const serviceIds = BroadcastServiceIdsSchema.parse(rawServiceIds);
-    return clipboardBridge.broadcastItemToServices(itemId, serviceIds, (serviceId) =>
-      viewManager.getWebContents(serviceId),
-    );
-  });
+  handle(
+    IPC_CHANNELS.SHELF_BROADCAST,
+    async (_event, rawItemId, rawServiceIds): Promise<BroadcastShelfResult> => {
+      const itemId = NonEmptyIdSchema.parse(rawItemId);
+      const serviceIds = [...new Set(BroadcastServiceIdsSchema.parse(rawServiceIds))];
+      const deliveredServiceIds: string[] = [];
+      const failedServiceIds: string[] = [];
+      for (const serviceId of serviceIds) {
+        // Focus and insertion must complete before the next pane is touched.
+        // eslint-disable-next-line no-await-in-loop
+        const ok = await viewManager.insertShelfItem(serviceId, itemId);
+        (ok ? deliveredServiceIds : failedServiceIds).push(serviceId);
+      }
+      return {
+        ok: deliveredServiceIds.length > 0,
+        deliveredServiceIds,
+        failedServiceIds,
+        ...(failedServiceIds.length
+          ? {
+              error:
+                'Could not confirm some attachments. Open those conversations and use their attachment buttons.',
+            }
+          : {}),
+      };
+    },
+  );
 
   // --- Local SQLite FTS5 Search domain ---
   handle(IPC_CHANNELS.SEARCH_QUERY, (_event, rawQuery, rawLimit) => {

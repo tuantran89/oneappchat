@@ -19,30 +19,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { resolveEffectiveRecipe } from '@onechat/shared';
+import { useTranslation } from '../lib/i18n';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { formatBytes, fuzzyMatch } from '../lib/utils';
 
 type CommandCategory = 'Service' | 'Workspace' | 'Snippet' | 'File' | 'Command' | 'Search';
 type FilterCategory = 'All' | CommandCategory;
-
-const FILTER_CATEGORIES: ReadonlyArray<{ id: FilterCategory; label: string }> = [
-  { id: 'All', label: 'Tất cả' },
-  { id: 'Search', label: 'Tìm kiếm' },
-  { id: 'Service', label: 'Ứng dụng' },
-  { id: 'Workspace', label: 'Bàn làm việc' },
-  { id: 'Snippet', label: 'Tin nhắn mẫu' },
-  { id: 'File', label: 'Kệ tệp' },
-  { id: 'Command', label: 'Lệnh nhanh' },
-];
-
-const CATEGORY_LABELS: Record<CommandCategory, string> = {
-  Service: 'Ứng dụng',
-  Workspace: 'Bàn làm việc',
-  Snippet: 'Tin nhắn mẫu',
-  File: 'Kệ tệp',
-  Command: 'Lệnh',
-  Search: 'Tìm kiếm',
-};
 
 interface SwitcherItem {
   id: string;
@@ -60,6 +42,28 @@ interface SwitcherItem {
  * across services, workspaces, snippets, shared shelf files, SQLite FTS5 hits, and commands.
  */
 export function QuickSwitcher(): React.ReactElement {
+  const t = useTranslation();
+  const FILTER_CATEGORIES: ReadonlyArray<{ id: FilterCategory; label: string }> = [
+    { id: 'All', label: t("All") },
+    { id: 'Search', label: t("Search") },
+    { id: 'Service', label: t("Apps") },
+    { id: 'Workspace', label: t("Workspace") },
+    { id: 'Snippet', label: t("Snippets") },
+    { id: 'File', label: t("Shared shelf") },
+    { id: 'Command', label: t("Quick commands") },
+  ];
+
+  const categoryLabels = useMemo<Record<CommandCategory, string>>(
+    () => ({
+      Service: t('Apps'),
+      Workspace: t('Workspace'),
+      Snippet: t('Snippets'),
+      File: t('Shared shelf'),
+      Command: t('Command'),
+      Search: t('Search'),
+    }),
+    [t],
+  );
   const config = useAppStore((s) => s.config);
   const shelfItems = useAppStore((s) => s.shelfItems);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
@@ -124,8 +128,8 @@ export function QuickSwitcher(): React.ReactElement {
         category: 'Service',
         label: svc.name,
         subtitle: ws
-          ? `${ws.icon} ${ws.name} · ${recipe.name} · Shift+Enter: Chia khung`
-          : `${recipe.name} · Shift+Enter: Chia khung`,
+          ? `${ws.icon} ${ws.name} · ${recipe.name} · Shift+Enter: ${t('Split view')}`
+          : `${recipe.name} · Shift+Enter: ${t('Split view')}`,
         accentColor: recipe.accentColor,
         run: () => {
           selectService(svc.id, false);
@@ -142,7 +146,7 @@ export function QuickSwitcher(): React.ReactElement {
       id: `ws:${ws.id}`,
       category: 'Workspace',
       label: `${ws.icon} ${ws.name}`,
-      subtitle: 'Chuyển bàn làm việc',
+      subtitle: t("Switch workspace"),
       run: () => {
         switchWorkspace(ws.id);
         closeModal();
@@ -156,7 +160,6 @@ export function QuickSwitcher(): React.ReactElement {
       subtitle: snip.content,
       run: () => {
         insertSnippet(snip.content);
-        closeModal();
       },
     }));
 
@@ -171,8 +174,8 @@ export function QuickSwitcher(): React.ReactElement {
           pasteShelfItem(file.id, activeWorkspace.activeServiceId);
         } else {
           copyShelfItem(file.id);
+          closeModal();
         }
-        closeModal();
       },
     }));
 
@@ -184,9 +187,9 @@ export function QuickSwitcher(): React.ReactElement {
           id: 'cmd:mute-active',
           category: 'Command',
           label: isActiveMuted
-            ? `Bật tiếng (${activeService.name})`
-            : `Tắt tiếng (${activeService.name})`,
-          subtitle: 'Bật/tắt âm thanh & thông báo cho ứng dụng đang mở',
+              ? `${t('Unmute')} (${activeService.name})`
+              : `${t('Mute')} (${activeService.name})`,
+          subtitle: t('Toggle sound & notifications for the active app'),
           run: () => {
             closeModal();
             toggleServiceMute(activeService.id);
@@ -196,11 +199,11 @@ export function QuickSwitcher(): React.ReactElement {
           id: 'cmd:sleep-active',
           category: 'Command',
           label: isActiveSleeping
-            ? `Đánh thức (${activeService.name})`
-            : `Cho ngủ (${activeService.name})`,
+              ? `${t('Wake')} (${activeService.name})`
+              : `${t('Put to sleep')} (${activeService.name})`,
           subtitle: isActiveSleeping
-            ? 'Khôi phục khung chat đang ngủ'
-            : 'Đưa vào trạng thái ngủ để tiết kiệm RAM',
+            ? t('Restore sleeping chat')
+            : t('Sleep to save memory'),
           run: () => {
             closeModal();
             if (isActiveSleeping) {
@@ -217,8 +220,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:split',
         category: 'Command',
-        label: 'Bật/tắt chia đôi màn hình',
-        subtitle: 'Ctrl+\\ · Xem hai ứng dụng cạnh nhau',
+        label: t("Toggle split view"),
+        subtitle: t('Ctrl+\\ · View two apps side by side'),
         run: () => {
           closeModal();
           toggleSplitView();
@@ -227,8 +230,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:tile-2-col',
         category: 'Command',
-        label: 'Bố cục: Hai cột',
-        subtitle: 'Xếp hai ứng dụng cạnh nhau',
+        label: t("Layout: Two columns"),
+        subtitle: t("Arrange two apps side by side"),
         run: () => {
           closeModal();
           setTileLayout('2-col');
@@ -237,8 +240,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:tile-2-top-1-bottom',
         category: 'Command',
-        label: 'Bố cục: Hai trên một dưới',
-        subtitle: 'Hai ứng dụng hàng trên và một ứng dụng toàn chiều ngang bên dưới',
+        label: t("Layout: Two above one below"),
+        subtitle: t("Two apps above and one full-width app below"),
         run: () => {
           closeModal();
           setTileLayout('2-top-1-bottom');
@@ -247,8 +250,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:tile-3-pane',
         category: 'Command',
-        label: 'Bố cục: Ba cột',
-        subtitle: 'Mở ba ứng dụng cùng lúc trên 3 cột',
+        label: t("Layout: Three columns"),
+        subtitle: t("Open three apps in columns"),
         run: () => {
           closeModal();
           setTileLayout('3-col');
@@ -257,8 +260,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:shelf',
         category: 'Command',
-        label: 'Mở Kệ tệp & Đồng bộ Android',
-        subtitle: 'Chia sẻ ảnh & tệp chéo giữa các khung chat',
+        label: t("Open Shared Shelf & Android sync"),
+        subtitle: t("Share photos & files between chats"),
         run: () => {
           closeModal();
           toggleDrawer('shelf');
@@ -267,15 +270,15 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:add',
         category: 'Command',
-        label: 'Thêm ứng dụng mới',
+        label: t("Add new app"),
         subtitle: 'Zalo, Telegram, Messenger, WhatsApp, Gmail, Teams, Slack, Discord...',
         run: () => openModal('serviceCatalog', null),
       },
       {
         id: 'cmd:dnd',
         category: 'Command',
-        label: 'Bật/tắt Không làm phiền',
-        subtitle: 'Ctrl+Shift+M · Tạm tắt thông báo toàn cục',
+        label: t("Toggle Do Not Disturb"),
+        subtitle: t("Ctrl+Shift+M · Pause all notifications"),
         run: () => {
           closeModal();
           toggleGlobalDnd();
@@ -284,8 +287,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:blur',
         category: 'Command',
-        label: 'Làm mờ màn hình riêng tư',
-        subtitle: 'Ctrl+Shift+B · Che nhanh nội dung đang mở',
+        label: t("Blur screen for privacy"),
+        subtitle: t("Ctrl+Shift+B · Hide current content"),
         run: () => {
           closeModal();
           togglePrivacyBlur();
@@ -294,8 +297,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:lock',
         category: 'Command',
-        label: 'Khóa ứng dụng',
-        subtitle: 'Ctrl+Shift+L · Yêu cầu mã PIN để mở lại',
+        label: t("Lock app"),
+        subtitle: t("Ctrl+Shift+L · Require PIN to reopen"),
         run: () => {
           closeModal();
           lockApp();
@@ -304,8 +307,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:settings',
         category: 'Command',
-        label: 'Mở Cài đặt',
-        subtitle: 'Khóa PIN, Cập nhật, Hệ thống & Sao lưu',
+        label: t("Open Settings"),
+        subtitle: t("PIN lock, updates, system & backup"),
         searchExtra: 'Settings',
         run: () => openModal('settings', null),
       },
@@ -326,7 +329,7 @@ export function QuickSwitcher(): React.ReactElement {
       return (
         fuzzyMatch(query, item.label) ||
         fuzzyMatch(query, item.subtitle) ||
-        fuzzyMatch(query, CATEGORY_LABELS[item.category]) ||
+        fuzzyMatch(query, categoryLabels[item.category]) ||
         (item.searchExtra ? fuzzyMatch(query, item.searchExtra) : false)
       );
     });
@@ -358,10 +361,10 @@ export function QuickSwitcher(): React.ReactElement {
                 closeModal();
                 if (hit.entityType === 'message') {
                   const matchedThread = nativeThreads.find(
-                    (t) =>
-                      t.chatId === hit.entityId ||
-                      t.title === hit.title ||
-                      hit.entityId.includes(`:${t.chatId}:`),
+                    (thread) =>
+                      thread.chatId === hit.entityId ||
+                      thread.title === hit.title ||
+                      hit.entityId.includes(`:${thread.chatId}:`),
                   );
                   if (matchedThread) {
                     if (activeDrawer !== 'nativeInbox') {
@@ -402,6 +405,8 @@ export function QuickSwitcher(): React.ReactElement {
     }
     return [...searchItems, ...matchedStatic];
   }, [
+    t,
+    categoryLabels,
     config,
     shelfItems,
     ftsHits,
@@ -506,12 +511,12 @@ export function QuickSwitcher(): React.ReactElement {
         backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Tìm nhanh và Bảng lệnh"
+      aria-label={t("Quick search and command palette")}
       data-testid="modal-quick-switcher"
     >
       <button
         type="button"
-        aria-label="Đóng bảng tìm nhanh"
+        aria-label={t("Close quick search")}
         onClick={closeModal}
         className="fixed inset-0 cursor-default bg-transparent"
       />
@@ -530,8 +535,8 @@ export function QuickSwitcher(): React.ReactElement {
               setSelectedIndex(0);
             }}
             onKeyDown={handleInputKeyDown}
-            placeholder="Tìm ứng dụng, bàn làm việc, tin nhắn mẫu, tệp hoặc lệnh..."
-            aria-label="Tìm nhanh"
+            placeholder={t("Search apps, workspaces, snippets, files or commands...")}
+            aria-label={t('Quick search')}
             data-testid="input-quick-switcher"
             className="flex-1 bg-transparent text-sm text-slate-800 focus:outline-none
               dark:text-slate-100"
@@ -539,7 +544,7 @@ export function QuickSwitcher(): React.ReactElement {
           <button
             type="button"
             onClick={closeModal}
-            aria-label="Đóng Tìm nhanh"
+            aria-label={t("Close Quick Search")}
             className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -577,7 +582,7 @@ export function QuickSwitcher(): React.ReactElement {
         <div className="max-h-80 overflow-y-auto p-1.5">
           {items.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">
-              Không tìm thấy kết quả hoặc lệnh phù hợp.
+              {t("No matching results or commands.")}
             </div>
           ) : (
             items.map((item, idx) => {
@@ -612,7 +617,7 @@ export function QuickSwitcher(): React.ReactElement {
                     </div>
                   </div>
                   <span className="ml-2 shrink-0 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    {CATEGORY_LABELS[item.category]}
+                    {categoryLabels[item.category]}
                   </span>
                 </button>
               );

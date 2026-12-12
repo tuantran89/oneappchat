@@ -6,6 +6,7 @@ import {
   type TileLayoutPreset,
   type ViewportBounds,
 } from '@onechat/shared';
+import { useTranslation } from '../lib/i18n';
 import {
   getActiveWorkspace,
   getWorkspaceServices,
@@ -25,6 +26,7 @@ function HibernationCard({
   lastKnownMemoryMb = 0,
   onWake,
 }: HibernationCardProps): React.ReactElement {
+  const t = useTranslation();
   const recipe = getRecipe(service.recipeId);
   const savedMbLabel = lastKnownMemoryMb > 0 ? `${Math.round(lastKnownMemoryMb)} MB` : '~185 MB';
   return (
@@ -40,10 +42,10 @@ function HibernationCard({
         <BedDouble className="h-7 w-7" />
       </div>
       <h2 className="text-base font-semibold text-slate-800 dark:text-slate-100">
-        {`${service.name} đang ngủ`}
+        {`${service.name} ${t('is sleeping')}`}
       </h2>
       <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
-        {`Ứng dụng đang tạm nghỉ để tiết kiệm ${savedMbLabel} RAM khi không sử dụng.`}
+        {`${t('This app is resting to save')} ${savedMbLabel} ${t('RAM while unused.')}`}
       </p>
       <button
         type="button"
@@ -53,7 +55,7 @@ function HibernationCard({
           text-xs font-semibold text-white shadow transition hover:bg-blue-500"
       >
         <Sparkles className="h-3.5 w-3.5" />
-        <span>Đánh thức ngay</span>
+        <span>{t('Wake now')}</span>
       </button>
     </div>
   );
@@ -172,12 +174,15 @@ export function computeTileBounds(
  * floating overlays, and hibernation cards.
  */
 export function ChatViewport(): React.ReactElement {
+  const t = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
 
   const config = useAppStore((s) => s.config);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
   const serviceMetrics = useAppStore((s) => s.serviceMetrics);
+  const serviceLoadErrors = useAppStore((s) => s.serviceLoadErrors);
+  const reloadService = useAppStore((s) => s.reloadService);
   const viewPreviews = useAppStore((s) => s.viewPreviews);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const findBarOpen = useAppStore((s) => s.findBarOpen);
@@ -319,6 +324,26 @@ export function ChatViewport(): React.ReactElement {
         />
       );
     }
+    if (serviceLoadErrors[service.id]) {
+      return (
+        <div
+          className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
+          role="status"
+          data-testid={`service-load-error-${service.id}`}
+        >
+          <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+            {t('Messenger could not load.')}
+          </p>
+          <button
+            type="button"
+            onClick={() => reloadService(service.id)}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+          >
+            {t('Reload')}
+          </button>
+        </div>
+      );
+    }
     const previewSrc = viewPreviews[service.id];
     if (previewSrc) {
       return (
@@ -342,10 +367,10 @@ export function ChatViewport(): React.ReactElement {
           data-testid="empty-workspace-state"
         >
           <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-            Chưa có ứng dụng nào trong bàn làm việc này
+            {t('No apps in this workspace')}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Thêm Zalo, Telegram, Messenger, WhatsApp, Discord, Slack hoặc trang web bất kỳ.
+            {t('Add Zalo, Telegram, Messenger, WhatsApp, Discord, Slack or any website.')}
           </p>
           <button
             type="button"
@@ -354,7 +379,7 @@ export function ChatViewport(): React.ReactElement {
               text-xs font-semibold text-white hover:bg-blue-500"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Thêm ứng dụng đầu tiên</span>
+            <span>{t('Add your first app')}</span>
           </button>
         </div>
       );
@@ -380,7 +405,7 @@ export function ChatViewport(): React.ReactElement {
           </div>
           <button
             type="button"
-            aria-label="Thay đổi kích thước khung chia"
+            aria-label={t('Resize split pane')}
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'vertical', 'primary')}
             onKeyDown={(event) => {
@@ -415,7 +440,7 @@ export function ChatViewport(): React.ReactElement {
           </div>
           <button
             type="button"
-            aria-label="Thay đổi kích thước khung chia"
+            aria-label={t('Resize split pane')}
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
             onKeyDown={(event) => {
@@ -434,7 +459,7 @@ export function ChatViewport(): React.ReactElement {
           </div>
           <button
             type="button"
-            aria-label="Thay đổi kích thước khung thứ ba"
+            aria-label={t('Resize third pane')}
             data-testid="secondary-split-divider"
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'secondary')}
             onKeyDown={(event) => {
@@ -463,7 +488,7 @@ export function ChatViewport(): React.ReactElement {
           </div>
           <button
             type="button"
-            aria-label="Thay đổi kích thước khung chia"
+            aria-label={t('Resize split pane')}
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
             onKeyDown={(event) => {
@@ -483,7 +508,7 @@ export function ChatViewport(): React.ReactElement {
             </div>
             <button
               type="button"
-              aria-label="Thay đổi kích thước khung xếp chồng"
+              aria-label={t('Resize stacked pane')}
               data-testid="secondary-split-divider"
               onMouseDown={(event) => startDragResize(event, 'vertical', 'secondary')}
               onKeyDown={(event) => {
@@ -517,7 +542,7 @@ export function ChatViewport(): React.ReactElement {
             </div>
             <button
               type="button"
-              aria-label="Thay đổi kích thước khung xếp chồng"
+              aria-label={t('Resize stacked pane')}
               data-testid="secondary-split-divider"
               onMouseDown={(event) => startDragResize(event, 'vertical', 'secondary')}
               onKeyDown={(event) => {
@@ -533,7 +558,7 @@ export function ChatViewport(): React.ReactElement {
           </div>
           <button
             type="button"
-            aria-label="Thay đổi kích thước khung chia"
+            aria-label={t('Resize split pane')}
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary', true)}
             onKeyDown={(event) => {
@@ -563,7 +588,7 @@ export function ChatViewport(): React.ReactElement {
             </div>
             <button
               type="button"
-              aria-label="Thay đổi kích thước hai khung trên"
+              aria-label={t('Resize upper panes')}
               data-testid="secondary-split-divider"
               onMouseDown={(event) => startDragResize(event, 'horizontal', 'secondary')}
               onKeyDown={(event) => {
@@ -579,7 +604,7 @@ export function ChatViewport(): React.ReactElement {
           </div>
           <button
             type="button"
-            aria-label="Thay đổi kích thước hàng trên và dưới"
+            aria-label={t('Resize top and bottom rows')}
             data-testid="split-view-divider"
             onMouseDown={(event) => startDragResize(event, 'vertical', 'primary')}
             onKeyDown={(event) => {
@@ -611,7 +636,7 @@ export function ChatViewport(): React.ReactElement {
         </div>
         <button
           type="button"
-          aria-label="Thay đổi kích thước khung chia"
+          aria-label={t('Resize split pane')}
           data-testid="split-view-divider"
           onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
           onKeyDown={(event) => {

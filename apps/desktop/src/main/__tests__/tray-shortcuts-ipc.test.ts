@@ -141,7 +141,7 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     const [tray] = createdTrays;
 
     trayMgr.updateUnreadCount(5);
-    expect(tray.setToolTip).toHaveBeenLastCalledWith('OneChatApp (5 tin chưa đọc)');
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('OneChatApp (5 unread)');
     expect(tray.setImage).toHaveBeenCalled();
 
     trayMgr.updateUnreadCount(0);
@@ -152,12 +152,17 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     expect(mainWindow.show).toHaveBeenCalled();
     expect(mainWindow.focus).toHaveBeenCalled();
 
-    lastTrayMenuTemplate.find((m) => m.label === 'Không làm phiền')?.click?.();
-    lastTrayMenuTemplate.find((m) => m.label === 'Khóa OneChatApp')?.click?.();
-    lastTrayMenuTemplate.find((m) => m.label === 'Thoát OneChatApp')?.click?.();
+    lastTrayMenuTemplate.find((m) => m.label === 'Do not disturb')?.click?.();
+    lastTrayMenuTemplate.find((m) => m.label === 'Lock OneChatApp')?.click?.();
+    lastTrayMenuTemplate.find((m) => m.label === 'Quit OneChatApp')?.click?.();
     expect(onToggleDnd).toHaveBeenCalled();
     expect(onLockApp).toHaveBeenCalled();
     expect(onQuit).toHaveBeenCalled();
+
+    trayMgr.setLanguage('vi');
+    trayMgr.updateUnreadCount(5);
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('OneChatApp (5 tin chưa đọc)');
+    expect(lastTrayMenuTemplate.some((m) => m.label === 'Không làm phiền')).toBe(true);
 
     TrayManager.applyLaunchOnStartup(true);
     expect(mockSetLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: true });
@@ -268,6 +273,11 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
         }),
       ),
       getWebContents: jest.fn((id: string) => (id === 'svc-zalo-work' ? mockTargetWc : null)),
+      insertShelfItem: jest.fn(
+        async (serviceId: string, itemId: string) =>
+          serviceId === 'svc-zalo-work' &&
+          clipboardBridge.list().some((item) => item.id === itemId),
+      ),
       isSenderForService: jest.fn(
         (senderId: number, serviceId: string) => senderId === 42 && serviceId === 'svc-zalo-work',
       ),
@@ -732,6 +742,11 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     const mockViewManager = {
       syncWithConfig: jest.fn(),
       getWebContents: jest.fn((id: string) => (id === 'svc-zalo-work' ? mockTargetWc : null)),
+      insertShelfItem: jest.fn(
+        async (serviceId: string, itemId: string) =>
+          serviceId === 'svc-zalo-work' &&
+          clipboardBridge.list().some((item) => item.id === itemId),
+      ),
       captureActivePreviews: jest.fn(() =>
         Promise.resolve({ 'svc-zalo-work': 'data:image/png;base64,AA==' }),
       ),
@@ -858,6 +873,8 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       ok: true,
       deliveredServiceIds: ['svc-zalo-work'],
       failedServiceIds: ['svc-missing'],
+      error:
+        'Could not confirm some attachments. Open those conversations and use their attachment buttons.',
     });
 
     expect(await invoke(IPC_CHANNELS.SEARCH_QUERY, 'bao cao', 10)).toHaveLength(1);

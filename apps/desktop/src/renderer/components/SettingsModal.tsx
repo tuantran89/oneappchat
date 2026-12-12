@@ -17,10 +17,42 @@ import {
   type UpdaterStatus,
 } from '@onechat/shared';
 import { useAppStore } from '../stores/useAppStore';
+import { useTranslation } from '../lib/i18n';
 
 type SettingsTab = 'security' | 'general' | 'backup';
 
-function formatUpdaterStatusVi(status: UpdaterStatus | null): string {
+const UPDATE_ERRORS_VI: Record<string, string> = {
+  'The update release source is unavailable or inaccessible.':
+    'Không truy cập được nguồn phát hành bản cập nhật.',
+  'The update request failed. Please try again later.':
+    'Yêu cầu cập nhật thất bại. Hãy thử lại sau.',
+  'Portable update or checksum is missing from this release.':
+    'Bản phát hành thiếu tệp portable hoặc mã kiểm tra SHA-256.',
+  'Invalid portable update checksum.': 'Mã kiểm tra SHA-256 của bản portable không hợp lệ.',
+  'Portable update checksum mismatch.': 'Tệp portable tải về không khớp mã kiểm tra SHA-256.',
+  'Invalid stable release version.': 'Số phiên bản phát hành không hợp lệ.',
+  'Invalid stable release.': 'Thông tin bản phát hành không hợp lệ.',
+  'Invalid release download URL.': 'Địa chỉ tải bản cập nhật không hợp lệ.',
+  'Download the update first.': 'Hãy tải bản cập nhật trước.',
+  'Check for an update first.': 'Hãy kiểm tra bản cập nhật trước.',
+  'Cannot write to the portable executable folder.':
+    'Không có quyền ghi vào thư mục chứa tệp portable.',
+};
+
+function formatUpdaterStatus(status: UpdaterStatus | null, language: 'en' | 'vi'): string {
+  if (language === 'en') {
+    if (!status) return 'No update information.';
+    switch (status.state) {
+      case 'checking': return 'Checking for updates...';
+      case 'available': return `Version ${status.availableVersion ?? ''} is available.`;
+      case 'not-available': return `You are up to date (v${status.currentVersion}).`;
+      case 'downloading': return `Downloading update (${Math.round(status.progressPercent ?? 0)}%)...`;
+      case 'downloaded': return `Version ${status.availableVersion ?? ''} is ready to install.`;
+      case 'unsupported': return status.message ?? 'Automatic updates are unavailable in this build.';
+      case 'error': return status.message ?? 'Update check failed.';
+      default: return `Current version v${status.currentVersion}`;
+    }
+  }
   if (!status) {
     return 'Chưa có thông tin phiên bản.';
   }
@@ -30,18 +62,18 @@ function formatUpdaterStatusVi(status: UpdaterStatus | null): string {
     case 'available':
       return `Đã có phiên bản mới v${status.availableVersion ?? 'mới'}.`;
     case 'not-available':
-      return status.message ?? `Bạn đang dùng phiên bản mới nhất (v${status.currentVersion}).`;
+      return `Bạn đang dùng phiên bản mới nhất (v${status.currentVersion}).`;
     case 'downloading':
       return `Đang tải bản cập nhật (${Math.round(status.progressPercent ?? 0)}%)...`;
     case 'downloaded':
       return `Phiên bản v${status.availableVersion ?? 'mới'} đã sẵn sàng để cài đặt.`;
     case 'unsupported':
-      return status.message ?? 'Tự động cập nhật không khả dụng trên bản dựng này.';
+      return 'Tự động cập nhật không khả dụng trên bản dựng này.';
     case 'error':
-      return status.message ?? 'Kiểm tra cập nhật thất bại.';
+      return UPDATE_ERRORS_VI[status.message ?? ''] ?? 'Cập nhật thất bại. Hãy thử lại sau.';
     case 'idle':
     default:
-      return status.message ?? `Phiên bản hiện tại v${status.currentVersion}`;
+      return `Phiên bản hiện tại v${status.currentVersion}`;
   }
 }
 
@@ -50,6 +82,7 @@ function formatUpdaterStatusVi(status: UpdaterStatus | null): string {
  * Khóa PIN & Bảo mật, Cập nhật & Hệ thống, and Sao lưu.
  */
 export function SettingsModal(): React.ReactElement {
+  const t = useTranslation();
   const config = useAppStore((s) => s.config);
   const originPermissions = useAppStore((s) => s.originPermissions);
   const updaterStatus = useAppStore((s) => s.updaterStatus);
@@ -66,6 +99,7 @@ export function SettingsModal(): React.ReactElement {
   const importBackup = useAppStore((s) => s.importBackup);
 
   const [tab, setTab] = useState<SettingsTab>('security');
+  const [confirmInstall, setConfirmInstall] = useState(false);
 
   // PIN state
   const [pinInput, setPinInput] = useState('');
@@ -89,20 +123,20 @@ export function SettingsModal(): React.ReactElement {
   const handleEnablePin = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
     if (pinInput.trim().length < 4) {
-      setPinFeedback('Mã PIN phải có ít nhất 4 ký tự.');
+      setPinFeedback(t("PIN must be at least 4 characters."));
       return;
     }
     if (pinInput !== pinConfirm) {
-      setPinFeedback('Mã PIN xác nhận không khớp.');
+      setPinFeedback(t("PIN confirmation does not match."));
       return;
     }
     const ok = await setPin(pinInput);
     if (ok) {
       setPinInput('');
       setPinConfirm('');
-      setPinFeedback('Đã lưu mã PIN khóa ứng dụng.');
+      setPinFeedback(t("App lock PIN saved."));
     } else {
-      setPinFeedback('Không thể thiết lập mã PIN.');
+      setPinFeedback(t("Could not set the PIN."));
     }
   };
 
@@ -111,28 +145,28 @@ export function SettingsModal(): React.ReactElement {
     const ok = await disablePin(currentPinInput);
     if (ok) {
       setCurrentPinInput('');
-      setPinFeedback('Đã tắt mã PIN khóa ứng dụng.');
+      setPinFeedback(t("App lock PIN disabled."));
     } else {
-      setPinFeedback('Mã PIN hiện tại không đúng.');
+      setPinFeedback(t("Current PIN is incorrect."));
     }
   };
 
   const handleExportBackup = async (): Promise<void> => {
     const result = await exportBackup();
     if (result.ok) {
-      const targetPath = result.filePath ? ` tại ${result.filePath}` : '';
-      setBackupFeedback(`Đã xuất bản sao lưu${targetPath} (mã PIN không được lưu trong tệp).`);
+      const targetPath = result.filePath ? `: ${result.filePath}` : '';
+      setBackupFeedback(`${t('Backup exported')}${targetPath}. ${t('The PIN is not included in the backup.')}`);
     } else if (!result.cancelled) {
-      setBackupFeedback(`Xuất sao lưu thất bại: ${result.error ?? 'Lỗi không xác định'}`);
+      setBackupFeedback(`${t('Backup export failed')}: ${result.error ?? t("Unknown error")}`);
     }
   };
 
   const handleImportBackup = async (): Promise<void> => {
     const result = await importBackup();
     if (result.ok) {
-      setBackupFeedback('Đã khôi phục bản sao lưu thành công.');
+      setBackupFeedback(t("Backup restored successfully."));
     } else if (!result.cancelled) {
-      setBackupFeedback(`Khôi phục thất bại: ${result.error ?? 'Lỗi không xác định'}`);
+      setBackupFeedback(`${t('Backup restore failed')}: ${result.error ?? t("Unknown error")}`);
     }
   };
 
@@ -162,15 +196,15 @@ export function SettingsModal(): React.ReactElement {
   };
 
   const tabs: Array<{ id: SettingsTab; label: string }> = [
-    { id: 'security', label: 'Khóa PIN & Bảo mật' },
-    { id: 'general', label: 'Cập nhật & Hệ thống' },
-    { id: 'backup', label: 'Sao lưu' },
+    { id: 'security', label: t("PIN & Security") },
+    { id: 'general', label: t("Updates & System") },
+    { id: 'backup', label: t("Backup") },
   ];
 
   const themeLabels: Record<'dark' | 'light' | 'system', string> = {
-    dark: 'Tối',
-    light: 'Sáng',
-    system: 'Theo hệ thống',
+    dark: t("Dark"),
+    light: t("Light"),
+    system: t("System"),
   };
 
   return (
@@ -179,12 +213,12 @@ export function SettingsModal(): React.ReactElement {
         backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Cài đặt"
+      aria-label={t("Settings")}
       data-testid="modal-settings"
     >
       <button
         type="button"
-        aria-label="Đóng nền cài đặt"
+        aria-label={t("Close settings backdrop")}
         onClick={closeModal}
         className="fixed inset-0 cursor-default bg-transparent"
       />
@@ -197,12 +231,12 @@ export function SettingsModal(): React.ReactElement {
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-blue-500" />
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Cài đặt</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{t("Settings")}</h2>
           </div>
           <button
             type="button"
             onClick={closeModal}
-            aria-label="Đóng Cài đặt"
+            aria-label={t("Close settings")}
             data-testid="btn-close-settings"
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -215,7 +249,7 @@ export function SettingsModal(): React.ReactElement {
           <nav
             className="w-44 shrink-0 space-y-1 border-r border-slate-200 bg-slate-50/70 p-2.5
               text-xs dark:border-slate-800 dark:bg-slate-950/60"
-            aria-label="Mục cài đặt"
+            aria-label={t("Settings sections")}
           >
             {tabs.map((item) => (
               <button
@@ -241,7 +275,7 @@ export function SettingsModal(): React.ReactElement {
                 <div className="flex items-center gap-2">
                   <Shield className="h-4 w-4 text-emerald-500" />
                   <p className="font-semibold text-slate-800 dark:text-slate-100">
-                    Khóa ứng dụng bằng mã PIN
+                    {t("Lock the app with a PIN")}
                   </p>
                 </div>
 
@@ -252,7 +286,7 @@ export function SettingsModal(): React.ReactElement {
                       dark:border-slate-800"
                   >
                     <label htmlFor="pin-new" className="block font-medium">
-                      <span className="mb-1 block">Mã PIN mới (tối thiểu 4 ký tự)</span>
+                      <span className="mb-1 block">{t("New PIN (at least 4 characters)")}</span>
                       <input
                         id="pin-new"
                         type="password"
@@ -264,7 +298,7 @@ export function SettingsModal(): React.ReactElement {
                       />
                     </label>
                     <label htmlFor="pin-confirm" className="block font-medium">
-                      <span className="mb-1 block">Xác nhận mã PIN</span>
+                      <span className="mb-1 block">{t("Confirm PIN")}</span>
                       <input
                         id="pin-confirm"
                         type="password"
@@ -282,7 +316,7 @@ export function SettingsModal(): React.ReactElement {
                         py-2 font-semibold text-white hover:bg-blue-500"
                     >
                       <Lock className="h-3.5 w-3.5" />
-                      <span>Bật khóa mã PIN</span>
+                      <span>{t("Enable PIN lock")}</span>
                     </button>
                   </form>
                 ) : (
@@ -292,10 +326,10 @@ export function SettingsModal(): React.ReactElement {
                       p-3.5"
                   >
                     <p className="font-medium text-emerald-700 dark:text-emerald-300">
-                      Khóa mã PIN đang được bật.
+                      {t("PIN lock is enabled.")}
                     </p>
                     <label htmlFor="pin-current" className="block font-medium">
-                      <span className="mb-1 block">Nhập mã PIN hiện tại để tắt</span>
+                      <span className="mb-1 block">{t("Enter current PIN to disable")}</span>
                       <input
                         id="pin-current"
                         type="password"
@@ -312,7 +346,7 @@ export function SettingsModal(): React.ReactElement {
                       className="rounded-lg bg-rose-600 px-3.5 py-2 font-semibold text-white
                         hover:bg-rose-500"
                     >
-                      Tắt khóa mã PIN
+                      {t("Disable PIN lock")}
                     </button>
                   </form>
                 )}
@@ -333,7 +367,7 @@ export function SettingsModal(): React.ReactElement {
                 >
                   <div className="flex items-center justify-between">
                     <p className="font-semibold text-slate-800 dark:text-slate-100">
-                      Quyền trang web (Mic, Camera &amp; Khay nhớ tạm)
+                      {t("Site permissions (Microphone, Camera & Clipboard)")}
                     </p>
                     <button
                       type="button"
@@ -344,13 +378,13 @@ export function SettingsModal(): React.ReactElement {
                         font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-40
                         dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      Xóa tất cả
+                      {t("Clear all")}
                     </button>
                   </div>
 
                   {originPermissions.length === 0 ? (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Chưa có quyền trang web nào được lưu.
+                      {t("No site permissions saved.")}
                     </p>
                   ) : (
                     <div className="space-y-1.5">
@@ -365,7 +399,7 @@ export function SettingsModal(): React.ReactElement {
                               {record.origin}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {`${record.permission} · ${record.decision === 'allow' ? 'Cho phép' : 'Từ chối'}`}
+                              {`${record.permission} · ${record.decision === 'allow' ? t("Allow") : t("Deny")}`}
                             </p>
                           </div>
                           <button
@@ -376,7 +410,7 @@ export function SettingsModal(): React.ReactElement {
                               text-[11px] font-medium text-rose-600 hover:bg-rose-500/10
                               dark:border-rose-800 dark:text-rose-400"
                           >
-                            Thu hồi
+                            {t('Revoke')}
                           </button>
                         </div>
                       ))}
@@ -389,9 +423,22 @@ export function SettingsModal(): React.ReactElement {
             {/* GENERAL / UPDATES & SYSTEM TAB */}
             {tab === 'general' && (
               <div className="space-y-4">
+                <label className="flex items-center justify-between" htmlFor="setting-language">
+                  <span>{t('Language')}</span>
+                  <select
+                    id="setting-language"
+                    data-testid="setting-language"
+                    value={config.settings.language ?? 'en'}
+                    onChange={(event) => updateSettings({ language: event.target.value as 'en' | 'vi' })}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="en" lang="en">English</option>
+                    <option value="vi" lang="vi">Tiếng Việt</option>
+                  </select>
+                </label>
                 <div>
                   <p className="mb-2 font-semibold text-slate-800 dark:text-slate-100">
-                    Giao diện hiển thị
+                    {t("Appearance")}
                   </p>
                   <div className="grid grid-cols-3 gap-2">
                     {(['dark', 'light', 'system'] as const).map((themeOption) => (
@@ -417,7 +464,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-tray"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Thu nhỏ xuống khay hệ thống khi đóng</span>
+                    <span>{t("Minimize to system tray on close")}</span>
                     <input
                       id="setting-tray"
                       type="checkbox"
@@ -430,7 +477,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-startup"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Khởi động OneChatApp cùng hệ điều hành</span>
+                    <span>{t("Launch OneChatApp on startup")}</span>
                     <input
                       id="setting-startup"
                       type="checkbox"
@@ -445,7 +492,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-spellcheck"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Kiểm tra chính tả trong khung nhập</span>
+                    <span>{t("Check spelling in text fields")}</span>
                     <input
                       id="setting-spellcheck"
                       type="checkbox"
@@ -460,7 +507,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-subfolder"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Phân loại tệp tải xuống theo từng ứng dụng</span>
+                    <span>{t("Organize downloads by app")}</span>
                     <input
                       id="setting-subfolder"
                       type="checkbox"
@@ -475,7 +522,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-lan-sync"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Bật đồng bộ LAN HTTPS cục bộ (Android)</span>
+                    <span>{t("Enable local HTTPS LAN sync (Android)")}</span>
                     <input
                       id="setting-lan-sync"
                       type="checkbox"
@@ -489,7 +536,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-internal-url-routing"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Mở liên kết nội bộ ngay trong OneChatApp</span>
+                    <span>{t("Open internal links in OneChatApp")}</span>
                     <input
                       id="setting-internal-url-routing"
                       type="checkbox"
@@ -511,7 +558,7 @@ export function SettingsModal(): React.ReactElement {
                   <div className="flex items-center gap-2">
                     <BedDouble className="h-4 w-4 text-blue-500" />
                     <p className="font-semibold text-slate-800 dark:text-slate-100">
-                      Ngủ thông minh tiết kiệm RAM
+                      {t("Smart hibernation")}
                     </p>
                   </div>
 
@@ -519,7 +566,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-smart-hibernation"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Tự động cho ứng dụng chạy nền nghỉ</span>
+                    <span>{t("Automatically hibernate background apps")}</span>
                     <input
                       id="setting-smart-hibernation"
                       type="checkbox"
@@ -535,7 +582,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-default-hibernation-mins"
                     className="flex items-center justify-between gap-3"
                   >
-                    <span>Thời gian chờ mặc định (phút)</span>
+                    <span>{t("Default idle time (minutes)")}</span>
                     <input
                       id="setting-default-hibernation-mins"
                       type="number"
@@ -560,7 +607,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-protect-unread"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Giữ ứng dụng đang có tin nhắn chưa đọc</span>
+                    <span>{t("Keep apps with unread messages active")}</span>
                     <input
                       id="setting-protect-unread"
                       type="checkbox"
@@ -574,7 +621,7 @@ export function SettingsModal(): React.ReactElement {
 
                   <div className="space-y-1.5">
                     <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                      Ngoại lệ (không tự động ngủ)
+                      {t("Exceptions (never automatically hibernate)")}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {SERVICE_CATALOG.map((recipe) => {
@@ -610,7 +657,7 @@ export function SettingsModal(): React.ReactElement {
                   <div className="flex items-center gap-2">
                     <Camera className="h-3.5 w-3.5 text-blue-500" />
                     <p className="font-semibold text-slate-800 dark:text-slate-100">
-                      Phím tắt chụp ảnh khay nhớ tạm toàn cục
+                      {t("Global clipboard capture shortcut")}
                     </p>
                   </div>
 
@@ -618,7 +665,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-global-capture"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Bật phím tắt chụp &amp; gửi nhanh toàn cục</span>
+                    <span>{t("Enable global capture and send shortcut")}</span>
                     <input
                       id="setting-global-capture"
                       type="checkbox"
@@ -632,7 +679,7 @@ export function SettingsModal(): React.ReactElement {
 
                   <label htmlFor="setting-global-capture-hotkey" className="block space-y-1">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Tổ hợp phím tắt toàn cục
+                      {t("Global shortcut")}
                     </span>
                     <input
                       id="setting-global-capture-hotkey"
@@ -659,7 +706,7 @@ export function SettingsModal(): React.ReactElement {
                     <div className="flex items-center gap-2">
                       <RefreshCw className="h-3.5 w-3.5 text-blue-500" />
                       <p className="font-semibold text-slate-800 dark:text-slate-100">
-                        Cập nhật ứng dụng
+                        {t("Application updates")}
                       </p>
                     </div>
                     <button
@@ -671,7 +718,7 @@ export function SettingsModal(): React.ReactElement {
                         text-slate-700 hover:bg-slate-100 disabled:opacity-50
                         dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
-                      Kiểm tra cập nhật
+                      {t("Check for updates")}
                     </button>
                   </div>
 
@@ -679,7 +726,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-auto-updates"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>Tự động kiểm tra cập nhật khi khởi động</span>
+                    <span>{t("Automatically check for updates at startup")}</span>
                     <input
                       id="setting-auto-updates"
                       type="checkbox"
@@ -696,7 +743,7 @@ export function SettingsModal(): React.ReactElement {
                       data-testid="updater-status-text"
                       className="text-[11px] text-slate-500 dark:text-slate-400"
                     >
-                      {formatUpdaterStatusVi(updaterStatus)}
+                      {formatUpdaterStatus(updaterStatus, config.settings.language ?? 'en')}
                     </p>
                     {updaterStatus?.state === 'available' && (
                       <button
@@ -706,19 +753,26 @@ export function SettingsModal(): React.ReactElement {
                         className="rounded-lg bg-blue-600 px-2.5 py-1 font-semibold text-white
                           hover:bg-blue-500"
                       >
-                        Tải bản cập nhật
+                        {t("Download update")}
                       </button>
                     )}
-                    {updaterStatus?.state === 'downloaded' && (
+                    {updaterStatus?.state === 'downloaded' && !confirmInstall && (
                       <button
                         type="button"
-                        onClick={() => installUpdate()}
+                        onClick={() => setConfirmInstall(true)}
                         data-testid="btn-install-update"
                         className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white
                           hover:bg-emerald-500"
                       >
-                        Khởi động lại &amp; Cài đặt
+                        {t("Restart & install")}
                       </button>
+                    )}
+                    {updaterStatus?.state === 'downloaded' && confirmInstall && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{t('Install the downloaded update and restart OneChatApp?')}</span>
+                        <button type="button" onClick={() => installUpdate()} className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white">{t('Confirm installation')}</button>
+                        <button type="button" onClick={() => setConfirmInstall(false)} className="rounded-lg border px-2.5 py-1">{t('Cancel')}</button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -729,11 +783,10 @@ export function SettingsModal(): React.ReactElement {
             {tab === 'backup' && (
               <div className="space-y-3">
                 <p className="font-semibold text-slate-800 dark:text-slate-100">
-                  Sao lưu &amp; Khôi phục cấu hình JSON
+                  {t("JSON backup & restore")}
                 </p>
                 <p className="text-slate-500 dark:text-slate-400">
-                  Xuất bàn làm việc, danh sách ứng dụng, tin nhắn mẫu và tùy chỉnh thành tệp JSON.
-                  Mã PIN khóa ứng dụng không bao giờ được xuất ra tệp sao lưu.
+                  {t('Export workspaces, apps, snippets and settings to a JSON file. The app lock PIN is never included in the backup.')}
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -744,7 +797,7 @@ export function SettingsModal(): React.ReactElement {
                       font-semibold text-white hover:bg-blue-500"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Xuất sao lưu JSON</span>
+                    <span>{t("Export JSON backup")}</span>
                   </button>
                   <button
                     type="button"
@@ -755,7 +808,7 @@ export function SettingsModal(): React.ReactElement {
                       dark:hover:bg-slate-800"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>Nhập sao lưu JSON</span>
+                    <span>{t("Import JSON backup")}</span>
                   </button>
                 </div>
 

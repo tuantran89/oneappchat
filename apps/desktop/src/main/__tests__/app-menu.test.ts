@@ -25,6 +25,24 @@ describe('buildApplicationMenu', () => {
     mockOpenExternal.mockClear();
   });
 
+  it('uses Vietnamese labels when selected', () => {
+    buildApplicationMenu({
+      language: 'vi',
+      getMainWindow: () => null,
+      emitCommand: jest.fn(),
+      onRepairActiveServiceCache: async () => {},
+      onQuit: jest.fn(),
+    });
+    expect(capturedTemplate.map((item) => item.label)).toEqual([
+      'Tệp', 'Chỉnh sửa', 'Hiển thị', 'Cửa sổ', 'Ngôn ngữ', 'Trợ giúp',
+    ]);
+    const languages = capturedTemplate.find((item) => item.id === 'language')?.submenu;
+    expect(languages).toEqual([
+      expect.objectContaining({ id: 'language-en', label: 'English', type: 'radio', checked: false }),
+      expect.objectContaining({ id: 'language-vi', label: 'Tiếng Việt', type: 'radio', checked: true }),
+    ]);
+  });
+
   it('builds a complete application menu with a populated Help submenu', async () => {
     const emitCommand = jest.fn();
     const onRepairActiveServiceCache = jest.fn(() => Promise.resolve());
@@ -47,9 +65,14 @@ describe('buildApplicationMenu', () => {
     });
 
     const labels = capturedTemplate.map((item) => item.label);
-    expect(labels).toEqual(['Tệp', 'Chỉnh sửa', 'Hiển thị', 'Cửa sổ', 'Trợ giúp']);
+    expect(labels).toEqual(['File', 'Edit', 'View', 'Window', 'Language', 'Help']);
+    const languages = capturedTemplate.find((item) => item.id === 'language')?.submenu;
+    expect(languages).toEqual([
+      expect.objectContaining({ id: 'language-en', type: 'radio', checked: true }),
+      expect.objectContaining({ id: 'language-vi', type: 'radio', checked: false }),
+    ]);
 
-    const helpMenu = capturedTemplate.find((item) => item.label === 'Trợ giúp');
+    const helpMenu = capturedTemplate.find((item) => item.label === 'Help');
     const helpSubmenu = (helpMenu?.submenu ?? []) as MenuItemConstructorOptions[];
     const actionableHelp = helpSubmenu.filter((item) => typeof item.click === 'function');
     expect(actionableHelp.length).toBeGreaterThanOrEqual(6);
@@ -81,10 +104,11 @@ describe('buildApplicationMenu', () => {
       }
     };
 
-    triggerMenuClicks('Tệp');
-    triggerMenuClicks('Chỉnh sửa');
-    triggerMenuClicks('Hiển thị');
-    triggerMenuClicks('Cửa sổ');
+    triggerMenuClicks('File');
+    triggerMenuClicks('Edit');
+    triggerMenuClicks('View');
+    triggerMenuClicks('Window');
+    triggerMenuClicks('Language');
 
     expect(emitCommand).toHaveBeenCalledWith('add-service');
     expect(emitCommand).toHaveBeenCalledWith('open-settings');
@@ -100,6 +124,8 @@ describe('buildApplicationMenu', () => {
     expect(emitCommand).toHaveBeenCalledWith('toggle-dnd');
     expect(emitCommand).toHaveBeenCalledWith('toggle-notifications');
     expect(emitCommand).toHaveBeenCalledWith('toggle-snippets');
+    expect(emitCommand).toHaveBeenCalledWith('set-language-en');
+    expect(emitCommand).toHaveBeenCalledWith('set-language-vi');
     expect(onQuit).toHaveBeenCalledTimes(1);
   });
 });

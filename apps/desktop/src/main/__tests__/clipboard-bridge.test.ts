@@ -14,6 +14,11 @@ import {
   writeFileToOsClipboard,
 } from '../clipboard-bridge';
 
+const mockExecFileSync = jest.fn();
+jest.mock('child_process', () => ({
+  execFileSync: (...args: unknown[]) => mockExecFileSync(...args),
+}));
+
 const mockClipboardWriteImage = jest.fn();
 const mockClipboardWriteBuffer = jest.fn();
 const mockClipboardReadImage = jest.fn();
@@ -110,13 +115,30 @@ describe('clipboard-bridge module', () => {
     expect(guessMimeType('unknown.xyz')).toBe('application/octet-stream');
 
     writeFileToOsClipboard(imgPath, 'win32');
-    expect(mockClipboardWriteImage).toHaveBeenCalledTimes(1);
-    expect(mockClipboardWriteBuffer).toHaveBeenCalledWith('CF_HDROP', expect.any(Buffer));
+    expect(mockExecFileSync).toHaveBeenCalledWith(
+      'powershell.exe',
+      expect.arrayContaining(['-STA']),
+      expect.objectContaining({
+        env: expect.objectContaining({
+          ONECHAT_CLIPBOARD_FILE: imgPath,
+          ONECHAT_CLIPBOARD_IMAGE: '1',
+        }),
+      }),
+    );
 
     jest.clearAllMocks();
     writeFileToOsClipboard(pdfPath, 'win32');
     expect(mockClipboardWriteImage).not.toHaveBeenCalled();
-    expect(mockClipboardWriteBuffer).toHaveBeenCalledWith('CF_HDROP', expect.any(Buffer));
+    expect(mockExecFileSync).toHaveBeenCalledWith(
+      'powershell.exe',
+      expect.arrayContaining(['-STA']),
+      expect.objectContaining({
+        env: expect.objectContaining({
+          ONECHAT_CLIPBOARD_FILE: pdfPath,
+          ONECHAT_CLIPBOARD_IMAGE: '0',
+        }),
+      }),
+    );
 
     jest.clearAllMocks();
     writeFileToOsClipboard(pdfPath, 'darwin');

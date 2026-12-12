@@ -84,7 +84,7 @@ describe('UpdateManager', () => {
 
     expect(manager.isSupported()).toBe(true);
     expect(mockUpdater.autoDownload).toBe(false);
-    expect(mockUpdater.autoInstallOnAppQuit).toBe(true);
+    expect(mockUpdater.autoInstallOnAppQuit).toBe(false);
 
     // Startup check does NOT run when autoCheckUpdates is false
     await manager.maybeCheckOnStartup(false);
@@ -143,16 +143,45 @@ describe('UpdateManager', () => {
     (mockUpdater.checkForUpdates as jest.Mock).mockRejectedValueOnce(new Error('Network offline'));
     const failedCheck = await manager.checkForUpdates();
     expect(failedCheck.state).toBe('error');
-    expect(failedCheck.message).toBe('Network offline');
+    expect(failedCheck.message).toBe('The update request failed. Please try again later.');
 
-    (mockUpdater.downloadUpdate as jest.Mock).mockRejectedValueOnce(new Error('Checksum mismatch'));
-    const failedDl = await manager.downloadUpdate();
-    expect(failedDl.state).toBe('error');
-    expect(failedDl.message).toBe('Checksum mismatch');
+    await manager.downloadUpdate();
+    expect(mockUpdater.downloadUpdate).not.toHaveBeenCalled();
 
     mockUpdater.emit('error', new Error('Unexpected updater error'));
-    expect(manager.getStatus().message).toBe('Unexpected updater error');
+    expect(manager.getStatus().message).toBe('The update request failed. Please try again later.');
 
     manager.dispose();
+  });
+
+  it('does not expose HTTP headers or response details in updater status', async () => {
+    const updater = createMockUpdater();
+    const manager = new UpdateManager({ updater, isPackaged: true, isPortable: false });
+    const error = new Error('HttpError: 404 Not Found\nset-cookie: secret-value');
+    (updater.checkForUpdates as jest.Mock).mockImplementationOnce(async () => {
+      updater.emit('error', error);
+      throw error;
+    });
+    const result = await manager.checkForUpdates();
+    expect(result.message).toBe('The update release source is unavailable or inaccessible.');
+    expect(JSON.stringify(result)).not.toContain('secret-value');
+    updater.emit('error', new Error('HTTP 500\nset-cookie: another-secret'));
+    expect(manager.getStatus().message).toBe('The update request failed. Please try again later.');
+  });
+
+  it('reports a portable GitHub 404 without exposing response details', async () => {
+    const originalFetch = global.fetch;
+    const originalFile = process.env.PORTABLE_EXECUTABLE_FILE;
+    process.env.PORTABLE_EXECUTABLE_FILE = 'C:\\OneChatApp.exe';
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404 });
+    try {
+      const manager = new UpdateManager({ isPackaged: true, isPortable: true });
+      expect((await manager.checkForUpdates()).message)
+        .toBe('The update release source is unavailable or inaccessible.');
+    } finally {
+      global.fetch = originalFetch;
+      if (originalFile === undefined) delete process.env.PORTABLE_EXECUTABLE_FILE;
+      else process.env.PORTABLE_EXECUTABLE_FILE = originalFile;
+    }
   });
 });

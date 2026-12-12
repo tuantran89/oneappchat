@@ -13,6 +13,7 @@ const TRAY_ICON_UNREAD_DATA_URL =
 /** Options and callbacks for TrayManager. */
 export interface TrayManagerOptions {
   mainWindow: BrowserWindow;
+  language?: 'en' | 'vi';
   onToggleDnd: () => void;
   onLockApp: () => void;
   onQuit: () => void;
@@ -35,6 +36,8 @@ export class TrayManager {
 
   private unreadCount = 0;
 
+  private language: 'en' | 'vi';
+
   /**
    * Creates a new TrayManager bound to the main BrowserWindow.
    *
@@ -42,6 +45,7 @@ export class TrayManager {
    */
   constructor(options: TrayManagerOptions) {
     this.mainWindow = options.mainWindow;
+    this.language = options.language ?? 'en';
     this.onToggleDnd = options.onToggleDnd;
     this.onLockApp = options.onLockApp;
     this.onQuit = options.onQuit;
@@ -70,30 +74,48 @@ export class TrayManager {
       this.mainWindow.focus();
     };
 
+    this.refreshMenu();
+    this.tray.on('click', restoreWindow);
+    this.tray.on('double-click', restoreWindow);
+  }
+
+  public setLanguage(language: 'en' | 'vi' | undefined): void {
+    this.language = language ?? 'en';
+    this.refreshMenu();
+    this.updateUnreadCount(this.unreadCount);
+  }
+
+  private refreshMenu(): void {
+    if (!this.tray) return;
+    const restoreWindow = (): void => {
+      if (this.mainWindow.isDestroyed()) return;
+      if (this.mainWindow.isMinimized()) this.mainWindow.restore();
+      this.mainWindow.show();
+      this.mainWindow.focus();
+    };
+    const t = (en: string, vi: string): string => this.language === 'vi' ? vi : en;
     const menu = Menu.buildFromTemplate([
       {
-        label: 'Mở OneChatApp',
+        label: t('Open OneChatApp', 'Mở OneChatApp'),
         click: restoreWindow,
       },
       { type: 'separator' },
       {
-        label: 'Không làm phiền',
+        label: t('Do not disturb', 'Không làm phiền'),
         click: () => this.onToggleDnd(),
       },
       {
-        label: 'Khóa OneChatApp',
+        label: t('Lock OneChatApp', 'Khóa OneChatApp'),
         click: () => this.onLockApp(),
       },
       { type: 'separator' },
       {
-        label: 'Thoát OneChatApp',
+        label: t('Quit OneChatApp', 'Thoát OneChatApp'),
         click: () => this.onQuit(),
       },
     ]);
 
     this.tray.setContextMenu(menu);
-    this.tray.on('click', restoreWindow);
-    this.tray.on('double-click', restoreWindow);
   }
 
   /**
@@ -108,7 +130,7 @@ export class TrayManager {
     }
 
     const tooltip =
-      this.unreadCount > 0 ? `OneChatApp (${this.unreadCount} tin chưa đọc)` : 'OneChatApp';
+      this.unreadCount > 0 ? `OneChatApp (${this.unreadCount} ${this.language === 'vi' ? 'tin chưa đọc' : 'unread'})` : 'OneChatApp';
     this.tray.setToolTip(tooltip);
 
     const dataUrl = this.unreadCount > 0 ? TRAY_ICON_UNREAD_DATA_URL : TRAY_ICON_NORMAL_DATA_URL;

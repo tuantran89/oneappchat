@@ -6,7 +6,7 @@ import { App } from '../App';
 import { createMemoryBridge, resetFallbackBridge } from '../lib/bridge';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 
-function setupApp(): {
+function setupApp(language: 'en' | 'vi' = 'vi'): {
   bridge: OneChatApi;
   setOverlaySpy: jest.SpyInstance;
   startDragSpy: jest.SpyInstance;
@@ -15,6 +15,7 @@ function setupApp(): {
   insertTextSpy: jest.SpyInstance;
 } {
   const initial = createDefaultConfig();
+  initial.settings.language = language;
   const bridge = createMemoryBridge(initial);
   const setOverlaySpy = jest.spyOn(bridge.views, 'setOverlayActive');
   const startDragSpy = jest.spyOn(bridge.shelf, 'startDrag');
@@ -68,6 +69,49 @@ describe('Drawers, Modals & Privacy Overlays', () => {
   afterEach(() => {
     delete window.onechat;
     jest.restoreAllMocks();
+  });
+
+  test('changes language immediately and persists the choice', async () => {
+    const user = userEvent.setup();
+    const { bridge } = setupApp('en');
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+    expect(screen.getByTestId('btn-drawer-notifications')).toHaveAccessibleName('Notifications');
+    expect(screen.getByTestId('btn-drawer-notifications')).toHaveTextContent('Notifications');
+    expect(screen.getByTestId('btn-sidebar-more')).toHaveTextContent('More tools');
+    expect(screen.getByTestId('btn-toolbar-remove-service')).toHaveTextContent('Delete');
+    await user.click(screen.getByTestId('btn-add-workspace'));
+    expect(screen.getByTestId('btn-confirm-add-workspace')).toHaveTextContent('Add');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.contextMenu(screen.getByTestId('service-icon-svc-zalo-work'));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    expect(screen.getByTestId('service-context-menu')).toHaveTextContent('Delete Zalo?');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await act(async () => {
+      useAppStore.getState().openModal('settings');
+    });
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('settings-tab-general'));
+    expect(screen.getByRole('option', { name: 'Tiếng Việt' })).toHaveAttribute('lang', 'vi');
+    await user.selectOptions(screen.getByTestId('setting-language'), 'vi');
+    expect(screen.getByRole('dialog', { name: 'Cài đặt' })).toBeInTheDocument();
+    expect(screen.getByTestId('btn-drawer-notifications')).toHaveAccessibleName('Thông báo');
+    expect(screen.getByTestId('btn-toolbar-remove-service')).toHaveTextContent('Xóa');
+    await waitFor(async () => expect((await bridge.config.get()).settings.language).toBe('vi'));
+    await user.selectOptions(screen.getByTestId('setting-language'), 'en');
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByTestId('btn-drawer-notifications')).toHaveTextContent('Notifications');
+
+    await act(async () => {
+      await useAppStore.getState().handleShortcutCommand('set-language-vi');
+    });
+    expect(screen.getByTestId('setting-language')).toHaveValue('vi');
+    expect((await bridge.config.get()).settings.language).toBe('vi');
+    await act(async () => {
+      await useAppStore.getState().handleShortcutCommand('set-language-en');
+    });
+    expect(screen.getByTestId('setting-language')).toHaveValue('en');
+    expect((await bridge.config.get()).settings.language).toBe('en');
   });
 
   test('SharedShelfDrawer supports drag/drop, thumbnail, copy, paste, remove, clear & LAN QR', async () => {
@@ -280,7 +324,7 @@ describe('Drawers, Modals & Privacy Overlays', () => {
     // Reopen and delete snippet
     await user.click(screen.getByTestId('btn-sidebar-more'));
     await user.click(screen.getByTestId('btn-drawer-snippets'));
-    await user.click(screen.getByLabelText('Xóa mẫu Họp nhanh'));
+    await user.click(screen.getByRole('button', { name: /Họp nhanh/ }));
     expect(useAppStore.getState().config.snippets.find((s) => s.id === created.id)).toBeUndefined();
 
     fireEvent.keyDown(window, { key: 'Escape' });

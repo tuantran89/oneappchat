@@ -2,6 +2,17 @@ import { createDefaultConfig } from '@onechat/shared';
 import { matchInternalServiceForUrl } from '../url-router';
 
 describe('url-router matchInternalServiceForUrl', () => {
+  it('routes Facebook conversations to Messenger while leaving Facebook and login links alone', () => {
+    const config = createDefaultConfig();
+    const inbox = 'https://www.facebook.com/messages';
+    expect(matchInternalServiceForUrl(inbox, config)?.id).toBe('svc-messenger-personal');
+    expect(matchInternalServiceForUrl(`${inbox}/t/123`, config)?.id).toBe('svc-messenger-personal');
+    expect(matchInternalServiceForUrl(`${inbox}-other`, config)).toBeNull();
+    expect(matchInternalServiceForUrl('https://www.facebook.com/login.php', config)).toBeNull();
+    expect(matchInternalServiceForUrl('https://www.facebook.com/', config)).toBeNull();
+    expect(matchInternalServiceForUrl('https://other.facebook.com/messages', config)).toBeNull();
+  });
+
   it('returns null when internalUrlRoutingEnabled is false or URL is unsafe', () => {
     const config = createDefaultConfig();
     config.settings.internalUrlRoutingEnabled = false;

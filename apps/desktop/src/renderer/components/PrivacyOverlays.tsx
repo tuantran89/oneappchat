@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Lock, Unlock } from 'lucide-react';
 import { useAppStore } from '../stores/useAppStore';
+import { useTranslation } from '../lib/i18n';
 
 /**
  * Full-screen privacy cover triggered by Ctrl+Shift+B or the sidebar overflow menu.
  * Native WebContentsViews are hidden while this overlay is active.
  */
 export function PrivacyBlurCover(): React.ReactElement {
+  const t = useTranslation();
   const togglePrivacyBlur = useAppStore((s) => s.togglePrivacyBlur);
 
   return (
@@ -15,15 +17,15 @@ export function PrivacyBlurCover(): React.ReactElement {
         text-center text-white backdrop-blur-xl"
       role="dialog"
       aria-modal="true"
-      aria-label="Chế độ riêng tư đang bật"
+      aria-label={t("Privacy mode is on")}
       data-testid="overlay-privacy-blur"
     >
       <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-violet-600/25 text-violet-300">
         <EyeOff className="h-8 w-8" />
       </div>
-      <h1 className="text-lg font-semibold">Đã bật làm mờ màn hình</h1>
+      <h1 className="text-lg font-semibold">{t("Screen blur is on")}</h1>
       <p className="mt-1 text-xs text-slate-400">
-        Tất cả khung trò chuyện đang được che. Nhấn Ctrl+Shift+B hoặc nút bên dưới để tiếp tục.
+        {t("All chat panes are hidden. Press Ctrl+Shift+B or the button below to continue.")}
       </p>
       <button
         type="button"
@@ -33,7 +35,7 @@ export function PrivacyBlurCover(): React.ReactElement {
           text-xs font-semibold text-white shadow-lg transition hover:bg-violet-500"
       >
         <Eye className="h-4 w-4" />
-        <span>Hiện lại trò chuyện</span>
+        <span>{t("Show chats")}</span>
       </button>
     </div>
   );
@@ -43,6 +45,7 @@ export function PrivacyBlurCover(): React.ReactElement {
  * Full-screen App Lock PIN screen preventing unauthorized access to chat windows.
  */
 export function AppLockScreen(): React.ReactElement {
+  const t = useTranslation();
   const unlockApp = useAppStore((s) => s.unlockApp);
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +59,7 @@ export function AppLockScreen(): React.ReactElement {
     event.preventDefault();
     const ok = await unlockApp(pin);
     if (!ok) {
-      setError('Mã PIN không đúng. Vui lòng thử lại.');
+      setError(t("Incorrect PIN. Please try again."));
       setPin('');
     } else {
       setError(null);
@@ -70,15 +73,15 @@ export function AppLockScreen(): React.ReactElement {
         p-4 text-white backdrop-blur-xl"
       role="dialog"
       aria-modal="true"
-      aria-label="OneChatApp đang khóa"
+      aria-label={t("OneChatApp is locked")}
       data-testid="overlay-app-lock"
     >
       <div className="w-full max-w-xs rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center shadow-2xl">
         <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600/20 text-blue-400">
           <Lock className="h-6 w-6" />
         </div>
-        <h1 className="text-base font-semibold">OneChatApp đang khóa</h1>
-        <p className="mt-1 text-xs text-slate-400">Nhập mã PIN để tiếp tục sử dụng.</p>
+        <h1 className="text-base font-semibold">{t("OneChatApp is locked")}</h1>
+        <p className="mt-1 text-xs text-slate-400">{t("Enter your PIN to continue.")}</p>
 
         <form onSubmit={(event) => handleUnlock(event)} className="mt-4 space-y-3">
           <input
@@ -89,8 +92,8 @@ export function AppLockScreen(): React.ReactElement {
               setPin(event.target.value);
               setError(null);
             }}
-            placeholder="Nhập mã PIN"
-            aria-label="Mã PIN mở khóa"
+            placeholder={t("Enter PIN")}
+            aria-label={t("Unlock PIN")}
             data-testid="input-unlock-pin"
             className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5
               text-center text-sm tracking-widest text-white focus:border-blue-500
@@ -110,7 +113,7 @@ export function AppLockScreen(): React.ReactElement {
               px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-500"
           >
             <Unlock className="h-4 w-4" />
-            <span>Mở khóa</span>
+            <span>{t("Unlock")}</span>
           </button>
         </form>
       </div>

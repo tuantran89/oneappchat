@@ -1,13 +1,14 @@
 import React from 'react';
 import { Download, ExternalLink, FolderOpen, ShieldCheck } from 'lucide-react';
 import { resolveServicePartition } from '@onechat/shared';
+import { useTranslation, type TranslationKey } from '../lib/i18n';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { formatBytes } from '../lib/utils';
 
-const DOWNLOAD_STATE_LABELS: Record<string, string> = {
-  completed: 'Đã tải xong',
-  cancelled: 'Đã hủy',
-  interrupted: 'Gián đoạn',
+const DOWNLOAD_STATE_LABELS: Record<'completed' | 'cancelled' | 'interrupted', TranslationKey> = {
+  completed: 'Download complete',
+  cancelled: 'Download cancelled',
+  interrupted: 'Download interrupted',
 };
 
 /**
@@ -15,6 +16,7 @@ const DOWNLOAD_STATE_LABELS: Record<string, string> = {
  * latest download progress with Mở tệp / Mở thư mục actions.
  */
 export function DownloadStatusBar(): React.ReactElement {
+  const t = useTranslation();
   const config = useAppStore((s) => s.config);
   const downloads = useAppStore((s) => s.downloads);
   const openDownload = useAppStore((s) => s.openDownload);
@@ -55,7 +57,7 @@ export function DownloadStatusBar(): React.ReactElement {
           <span className="text-[10px] text-slate-500">
             {latestDownload.state === 'progressing'
               ? `${progressPct}% (${formatBytes(latestDownload.receivedBytes)})`
-              : `${DOWNLOAD_STATE_LABELS[latestDownload.state] ?? latestDownload.state} · ${formatBytes(latestDownload.totalBytes)}`}
+              : `${t(DOWNLOAD_STATE_LABELS[latestDownload.state])} · ${formatBytes(latestDownload.totalBytes)}`}
           </span>
           {latestDownload.state === 'completed' && (
             <>
@@ -66,7 +68,7 @@ export function DownloadStatusBar(): React.ReactElement {
                   font-medium text-blue-600 hover:bg-blue-500/10 dark:text-blue-400"
               >
                 <ExternalLink className="h-2.5 w-2.5" />
-                <span>Mở tệp</span>
+                <span>{t('Open file')}</span>
               </button>
               <button
                 type="button"
@@ -76,14 +78,14 @@ export function DownloadStatusBar(): React.ReactElement {
                   dark:hover:bg-slate-800"
               >
                 <FolderOpen className="h-2.5 w-2.5" />
-                <span>Mở thư mục</span>
+                <span>{t('Open folder')}</span>
               </button>
             </>
           )}
         </div>
       ) : (
         <span className="text-[10px] text-slate-400 dark:text-slate-500">
-          Phiên cách ly an toàn · Sẵn sàng
+          {t('Isolated session · Ready')}
         </span>
       )}
     </footer>

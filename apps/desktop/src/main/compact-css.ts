@@ -3,7 +3,6 @@ import type { DesktopPaneMode, RecipeId } from '@onechat/shared';
 const MULTI_COLUMN_RECIPES = new Set<RecipeId>([
   'zalo',
   'whatsapp',
-  'messenger',
   'teams',
   'telegram',
 ]);
@@ -27,15 +26,6 @@ const COMPACT_SELECTORS_BY_RECIPE: Partial<Record<RecipeId, CompactRecipeSelecto
       '#pane-side [role="listitem"]',
       '#pane-side [role="row"]',
       '[data-testid="cell-frame-container"]',
-    ],
-  },
-  messenger: {
-    listSelectors: ['[role="navigation"]'],
-    chatSelectors: ['[role="main"]'],
-    itemSelectors: [
-      '[role="navigation"] [role="row"]',
-      '[role="navigation"] [role="listitem"]',
-      '[role="navigation"] a[href*="/t/"]',
     ],
   },
   teams: {
@@ -128,16 +118,18 @@ function buildCompactCssText(recipeId: RecipeId): string {
  *
  * @param recipeId - Effective service recipe identifier.
  * @param enableCompact - Whether compact adaptation is enabled (`true`) or cleared (`false`).
+ * @param language - Display language for the back button injected by OneChat.
  * @returns Self-contained JavaScript source string for `webContents.executeJavaScript`.
  */
 export function buildCompactPaneAdaptationScript(
   recipeId: RecipeId,
   enableCompact: boolean,
+  language: 'en' | 'vi' = 'en',
 ): string {
   const STYLE_ID = '__onechat_compact_css';
   const BACK_BTN_ID = '__onechat_back_to_list';
 
-  if (!enableCompact) {
+  if (!enableCompact || recipeId === 'messenger') {
     return `(function() {
   try {
     var root = document.documentElement;
@@ -191,12 +183,18 @@ export function buildCompactPaneAdaptationScript(
       root.setAttribute('data-onechat-compact-view', 'list');
     }
 
+    window.__onechatCompactBackLabel = ${JSON.stringify(language === 'vi' ? '← Danh sách' : '← Back to list')};
+    var existingBackButton = document.getElementById(backBtnId);
+    if (existingBackButton) {
+      existingBackButton.textContent = window.__onechatCompactBackLabel;
+    }
+
     function ensureBackButton() {
       if (document.getElementById(backBtnId)) { return; }
       var btn = document.createElement('button');
       btn.id = backBtnId;
       btn.type = 'button';
-      btn.textContent = '← Danh sách';
+      btn.textContent = window.__onechatCompactBackLabel;
       btn.addEventListener('click', function(ev) {
         if (ev && typeof ev.stopPropagation === 'function') {
           ev.stopPropagation();

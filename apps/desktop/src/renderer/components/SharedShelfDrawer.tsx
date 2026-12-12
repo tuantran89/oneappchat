@@ -18,6 +18,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { useTranslation } from '../lib/i18n';
 import { getBridge } from '../lib/bridge';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { formatBytes } from '../lib/utils';
@@ -29,6 +30,7 @@ type ElectronFile = File & { path?: string };
  * so native OS drag-and-drop onto WebContentsViews works seamlessly).
  */
 export function SharedShelfDrawer(): React.ReactElement {
+  const t = useTranslation();
   const config = useAppStore((s) => s.config);
   const shelfItems = useAppStore((s) => s.shelfItems);
   const closeDrawer = useAppStore((s) => s.closeDrawer);
@@ -83,7 +85,7 @@ export function SharedShelfDrawer(): React.ReactElement {
     if (paths.length > 0) {
       addLocalFilesToShelf(paths);
     } else if (files && files.length > 0) {
-      showToast('Không thể đọc đường dẫn tệp. Hãy dùng nút Chọn tệp từ máy.');
+      showToast(t('Could not read the file path. Use Choose files.'));
     }
   };
 
@@ -93,7 +95,7 @@ export function SharedShelfDrawer(): React.ReactElement {
     if (paths.length > 0) {
       addLocalFilesToShelf(paths);
     } else if (files && files.length > 0) {
-      showToast('Không thể đọc đường dẫn tệp. Hãy dùng nút Chọn tệp từ máy.');
+      showToast(t('Could not read the file path. Use Choose files.'));
     }
     const { target } = event;
     target.value = '';
@@ -130,7 +132,7 @@ export function SharedShelfDrawer(): React.ReactElement {
         // Fallback toast still confirms availability in restricted test environments.
       }
     }
-    showToast('Đã sao chép mã ghép đôi LAN JSON vào khay nhớ tạm.');
+    showToast(t('LAN pairing JSON copied to clipboard.'));
   };
 
   const lanExpanded = isLanCardOpen || lanStatus.running;
@@ -144,14 +146,16 @@ export function SharedShelfDrawer(): React.ReactElement {
     <aside
       className="flex w-[290px] shrink-0 flex-col border-l border-slate-200 bg-white
         dark:border-slate-800 dark:bg-slate-900"
-      aria-label="Kệ tệp và ảnh dùng chung"
+      aria-label={t('Shared Shelf')}
       data-testid="drawer-shelf"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
         <div className="flex items-center gap-1.5">
           <Paperclip className="h-4 w-4 text-blue-500" />
-          <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-100">Kệ tệp</h2>
+          <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+            {t('Shared Shelf')}
+          </h2>
           <span className="rounded-full bg-slate-200 px-1.5 text-[10px] font-semibold dark:bg-slate-800">
             {shelfItems.length}
           </span>
@@ -165,13 +169,13 @@ export function SharedShelfDrawer(): React.ReactElement {
               className="rounded px-1.5 py-0.5 text-[11px] text-rose-600 hover:bg-rose-50
                 dark:text-rose-400 dark:hover:bg-rose-950/50"
             >
-              Xóa hết
+              {t('Clear all')}
             </button>
           )}
           <button
             type="button"
             onClick={closeDrawer}
-            aria-label="Đóng Kệ tệp"
+            aria-label={t('Close Shared Shelf')}
             className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-3.5 w-3.5" />
@@ -195,14 +199,14 @@ export function SharedShelfDrawer(): React.ReactElement {
               font-semibold text-slate-800 dark:text-slate-100"
           >
             <span className="flex items-center gap-1.5">
-              <span>📱 Ghép đôi Android (QR LAN)</span>
+              <span>{t('📱 Pair Android (LAN QR)')}</span>
               {lanStatus.running && (
                 <span
                   className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5
                     py-0.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300"
                 >
                   <Wifi className="h-2.5 w-2.5" />
-                  Đang chạy
+                  {t('Running')}
                 </span>
               )}
             </span>
@@ -225,7 +229,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                     className="text-[10px] text-slate-500 dark:text-slate-400"
                     data-testid="lan-disabled-notice"
                   >
-                    Đồng bộ LAN đang tắt (bật trong Cài đặt để mở ghép đôi HTTPS cục bộ).
+                    {t('LAN sync is off. Enable it in Settings to pair over local HTTPS.')}
                   </p>
                   <button
                     type="button"
@@ -240,14 +244,14 @@ export function SharedShelfDrawer(): React.ReactElement {
                       dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     <Settings className="h-3.5 w-3.5" />
-                    <span>Mở Cài đặt để bật đồng bộ LAN</span>
+                    <span>{t('Open Settings to enable LAN sync')}</span>
                   </button>
                 </>
               )}
               {!showLanDisabledGate && !isLanActive && (
                 <>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                    Đồng bộ bàn làm việc &amp; gửi ảnh qua Wi-Fi nội bộ hoặc Tailscale.
+                    {t('Sync workspaces and send photos over local Wi-Fi or Tailscale.')}
                   </p>
                   <button
                     type="button"
@@ -259,7 +263,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                       hover:bg-blue-500 disabled:opacity-50"
                   >
                     <QrCode className="h-3.5 w-3.5" />
-                    <span>Bắt đầu ghép đôi QR LAN</span>
+                    <span>{t('Start LAN QR pairing')}</span>
                   </button>
                 </>
               )}
@@ -269,7 +273,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                     <div className="flex justify-center rounded-lg bg-white p-2 shadow-inner">
                       <img
                         src={qrImgSrc}
-                        alt="Mã QR ghép đôi LAN Android"
+                        alt={t('Android LAN pairing QR code')}
                         data-testid="img-lan-qr"
                         className="h-[156px] w-[156px] object-contain"
                       />
@@ -284,7 +288,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                       {`${lanStatus.pairingPayload.host}:${lanStatus.pairingPayload.port}`}
                     </span>
                     <span className="shrink-0 font-medium" data-testid="lan-clients-count">
-                      {`${lanStatus.pairedClientsCount} thiết bị`}
+                      {`${lanStatus.pairedClientsCount} ${t('devices')}`}
                     </span>
                   </div>
 
@@ -299,7 +303,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                         dark:hover:bg-slate-700"
                     >
                       <Copy className="h-3 w-3" />
-                      <span>Sao chép JSON</span>
+                      <span>{t('Copy JSON')}</span>
                     </button>
                     <button
                       type="button"
@@ -311,7 +315,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                         hover:bg-rose-600/25 disabled:opacity-50 dark:text-rose-300"
                     >
                       <Square className="h-3 w-3" />
-                      <span>Dừng</span>
+                      <span>{t('Stop')}</span>
                     </button>
                   </div>
                 </>
@@ -341,10 +345,10 @@ export function SharedShelfDrawer(): React.ReactElement {
         >
           <Upload className="mb-1 h-4 w-4 text-blue-500" />
           <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
-            Kéo thả tệp vào đây hoặc nhấn để thêm
+            {t('Drop files here or click to add')}
           </span>
           <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-            Kéo thả hoặc dán trực tiếp vào khung chat bất kỳ
+            {t('Drag and drop or paste directly into any chat')}
           </span>
           <input
             id="shelf-file-input"
@@ -364,7 +368,7 @@ export function SharedShelfDrawer(): React.ReactElement {
             dark:text-slate-200 dark:hover:bg-slate-700"
         >
           <FolderOpen className="h-3.5 w-3.5 text-blue-500" />
-          <span>Chọn tệp từ máy...</span>
+          <span>{t('Choose files')}</span>
         </button>
         <button
           type="button"
@@ -375,7 +379,7 @@ export function SharedShelfDrawer(): React.ReactElement {
             text-blue-700 hover:bg-blue-500/20 dark:border-blue-500/40 dark:text-blue-300"
         >
           <Camera className="h-3.5 w-3.5" />
-          <span>Lấy ảnh từ khay nhớ tạm</span>
+          <span>{t('Capture clipboard image')}</span>
         </button>
       </div>
 
@@ -383,9 +387,9 @@ export function SharedShelfDrawer(): React.ReactElement {
       <div className="flex-1 space-y-2 overflow-y-auto px-2.5 pb-3">
         {shelfItems.length === 0 ? (
           <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-            Chưa có tệp hoặc ảnh nào được ghim.
+            {t('No files or photos pinned yet.')}
             <p className="mt-1 text-[11px]">
-              Chuột phải vào ảnh trong chat để ghim hoặc kéo thả tệp từ máy vào đây.
+              {t('Right-click a photo in chat to pin it, or drag files here from your computer.')}
             </p>
           </div>
         ) : (
@@ -434,7 +438,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                 <button
                   type="button"
                   onClick={() => removeShelfItem(item.id)}
-                  aria-label={`Xóa ${item.fileName}`}
+                  aria-label={`${t('Delete')} ${item.fileName}`}
                   className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-rose-500
                     dark:hover:bg-slate-800"
                 >
@@ -452,7 +456,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                     dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Copy className="h-3 w-3" />
-                  <span>Sao chép</span>
+                  <span>{t('Copy')}</span>
                 </button>
 
                 {primaryId && (
@@ -465,7 +469,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                       dark:text-blue-300"
                   >
                     <Send className="h-3 w-3" />
-                    <span>→ Dán khung chính</span>
+                    <span>{t('Add to primary draft')}</span>
                   </button>
                 )}
 
@@ -479,7 +483,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                       dark:text-violet-300"
                   >
                     <Send className="h-3 w-3" />
-                    <span>→ Dán khung phụ</span>
+                    <span>{t('Add to split draft')}</span>
                   </button>
                 )}
 
@@ -492,7 +496,7 @@ export function SharedShelfDrawer(): React.ReactElement {
                     dark:text-emerald-300"
                 >
                   <Share2 className="h-3 w-3" />
-                  <span>Gửi nhiều chat</span>
+                  <span>{t('Add to multiple drafts')}</span>
                 </button>
               </div>
             </div>

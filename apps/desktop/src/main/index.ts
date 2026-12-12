@@ -1,6 +1,7 @@
 import path from 'path';
 import { BrowserWindow, Menu, Notification, app, powerMonitor, session, shell } from 'electron';
 import {
+  AppConfig,
   DownloadRecord,
   IPC_CHANNELS,
   ShortcutCommand,
@@ -248,7 +249,10 @@ function createMainWindow(): void {
     downloadsDir,
     permissionStore,
     proxyManager,
-    promptPermission: createDefaultPermissionPrompt(() => mainWindow),
+    promptPermission: createDefaultPermissionPrompt(
+      () => mainWindow,
+      () => configStore.get().settings.language ?? 'en',
+    ),
     onHibernationChanged: (hibernated) => {
       sendToRenderer(IPC_CHANNELS.EVENT_HIBERNATION_CHANGED, hibernated);
     },
@@ -266,6 +270,9 @@ function createMainWindow(): void {
       sendToRenderer(IPC_CHANNELS.EVENT_DOWNLOAD_UPDATED, getDownloadsList());
     },
     onShortcutCommand: emitShortcutCommand,
+    onServiceLoadFailureChanged: (serviceId, failed) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_LOAD_FAILURE_CHANGED, { serviceId, failed });
+    },
     onInternalUrlRouted: (payload) => {
       const current = configStore.get();
       const updatedWorkspaces = current.workspaces.map((ws) =>
@@ -331,6 +338,7 @@ function createMainWindow(): void {
 
   trayManager = new TrayManager({
     mainWindow,
+    language: initialConfig.settings.language,
     onToggleDnd: () => emitShortcutCommand('toggle-dnd'),
     onLockApp: () => {
       if (configStore.isLockEnabled()) {
@@ -345,41 +353,45 @@ function createMainWindow(): void {
   });
   trayManager.init();
 
-  const appMenu = buildApplicationMenu({
-    getMainWindow: () => mainWindow,
-    emitCommand: emitShortcutCommand,
-    onRepairActiveServiceCache: async () => {
-      const cfg = configStore.get();
-      const activeWs =
-        cfg.workspaces.find((ws) => ws.id === cfg.activeWorkspaceId) ?? cfg.workspaces[0];
-      const targetId = activeWs?.activeServiceId;
-      if (!targetId) {
-        return;
-      }
-      try {
-        const targetService = cfg.services.find((svc) => svc.id === targetId);
-        const partition = targetService
-          ? resolveServicePartition(targetService)
-          : `persist:service_${targetId}`;
-        const svcSession = session.fromPartition(partition);
-        await svcSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
-        if (typeof svcSession.clearCache === 'function') {
-          await svcSession.clearCache();
+  const refreshApplicationMenu = (language: AppConfig['settings']['language']): void => {
+    const appMenu = buildApplicationMenu({
+      language,
+      getMainWindow: () => mainWindow,
+      emitCommand: emitShortcutCommand,
+      onRepairActiveServiceCache: async () => {
+        const cfg = configStore.get();
+        const activeWs =
+          cfg.workspaces.find((ws) => ws.id === cfg.activeWorkspaceId) ?? cfg.workspaces[0];
+        const targetId = activeWs?.activeServiceId;
+        if (!targetId) {
+          return;
         }
-      } catch {
-        // Proceed with hard reload even if storage clear partially fails.
-      }
-      viewManager?.reload(targetId, true);
-    },
-    onCheckForUpdates: async () => {
-      await updateManager.checkForUpdates();
-    },
-    onQuit: () => {
-      isQuitting = true;
-      app.quit();
-    },
-  });
-  Menu.setApplicationMenu(appMenu);
+        try {
+          const targetService = cfg.services.find((svc) => svc.id === targetId);
+          const partition = targetService
+            ? resolveServicePartition(targetService)
+            : `persist:service_${targetId}`;
+          const svcSession = session.fromPartition(partition);
+          await svcSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
+          if (typeof svcSession.clearCache === 'function') {
+            await svcSession.clearCache();
+          }
+        } catch {
+          // Proceed with hard reload even if storage clear partially fails.
+        }
+        viewManager?.reload(targetId, true);
+      },
+      onCheckForUpdates: async () => {
+        await updateManager.checkForUpdates();
+      },
+      onQuit: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    });
+    Menu.setApplicationMenu(appMenu);
+  };
+  refreshApplicationMenu(initialConfig.settings.language);
 
   const cleanupIpc = registerIpcHandlers({
     mainWindow,
@@ -393,6 +405,10 @@ function createMainWindow(): void {
     },
     getDownloads: getDownloadsList,
     onUnreadCountChanged: (total) => trayManager?.updateUnreadCount(total),
+    onLanguageChanged: (language) => {
+      trayManager?.setLanguage(language);
+      refreshApplicationMenu(language);
+    },
     lanSyncServer,
     metricsMonitor,
     permissionStore,

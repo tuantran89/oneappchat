@@ -17,6 +17,7 @@ function setupBridgeWithSpies(): {
   resetSessionSpy: jest.SpyInstance;
 } {
   const initial = createDefaultConfig();
+  initial.settings.language = 'vi';
   const bridge = createMemoryBridge(initial);
   const setBoundsSpy = jest.spyOn(bridge.views, 'setBounds');
   const setOverlaySpy = jest.spyOn(bridge.views, 'setOverlayActive');

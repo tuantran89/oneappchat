@@ -46,30 +46,42 @@ export type PermissionPromptHandler = (
   info: PermissionPromptRequest,
 ) => Promise<PermissionPromptChoice>;
 
-const PERMISSION_LABELS: Record<SensitivePermissionType, string> = {
-  media: 'Camera & Microphone',
-  'clipboard-read': 'Clipboard Read Access',
-  'display-capture': 'Screen Sharing / Display Capture',
+const PERMISSION_LABELS: Record<SensitivePermissionType, { en: string; vi: string }> = {
+  media: { en: 'Camera & Microphone', vi: 'Máy ảnh và micrô' },
+  'clipboard-read': { en: 'Clipboard Read Access', vi: 'Quyền đọc khay nhớ tạm' },
+  'display-capture': { en: 'Screen Sharing / Display Capture', vi: 'Quyền chia sẻ màn hình' },
 };
 
 /**
  * Builds the default Electron `dialog.showMessageBox` prompt for sensitive permissions.
  *
  * @param getParentWindow - Optional callback returning the parent BrowserWindow.
+ * @param getLanguage - Current OneChat display language.
  * @returns Async PermissionPromptHandler resolving to the user's choice.
  */
 export function createDefaultPermissionPrompt(
   getParentWindow?: () => BrowserWindow | null,
+  getLanguage?: () => 'en' | 'vi',
 ): PermissionPromptHandler {
   return async (info: PermissionPromptRequest): Promise<PermissionPromptChoice> => {
     const parent = getParentWindow?.();
-    const label = PERMISSION_LABELS[info.permission] ?? info.permission;
+    const language = getLanguage?.() ?? 'en';
+    const label = PERMISSION_LABELS[info.permission]?.[language] ?? info.permission;
+    const site = `${info.serviceName} (${info.origin})`;
+    const t = (en: string, vi: string): string => (language === 'vi' ? vi : en);
     const messageOptions = {
       type: 'question' as const,
-      title: 'Permission Request',
-      message: `${info.serviceName} (${info.origin}) is requesting ${label}.`,
-      detail: 'Choose whether to allow or deny this permission for this site.',
-      buttons: ['Allow & Remember', 'Allow Once', 'Deny & Remember'],
+      title: t('Permission Request', 'Yêu cầu cấp quyền'),
+      message: t(`${site} is requesting ${label}.`, `${site} yêu cầu ${label}.`),
+      detail: t(
+        'Choose whether to allow or deny this permission for this site.',
+        'Chọn cho phép hoặc từ chối quyền này cho trang web.',
+      ),
+      buttons: [
+        t('Allow & Remember', 'Cho phép và ghi nhớ'),
+        t('Allow Once', 'Cho phép một lần'),
+        t('Deny & Remember', 'Từ chối và ghi nhớ'),
+      ],
       defaultId: 2,
       cancelId: 2,
       noLink: true,

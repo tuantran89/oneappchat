@@ -24,6 +24,7 @@ import { useAppStore } from './stores/useAppStore';
 export function App(): React.ReactElement {
   const init = useAppStore((s) => s.init);
   const theme = useAppStore((s) => s.config.settings.theme);
+  const language = useAppStore((s) => s.config.settings.language ?? 'en');
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const activeModal = useAppStore((s) => s.activeModal);
   const contextMenuServiceId = useAppStore((s) => s.contextMenuServiceId);
@@ -58,6 +59,10 @@ export function App(): React.ReactElement {
       cleanup?.();
     };
   }, [init]);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   // Apply Dark / Light / System theme class to document root
   useEffect(() => {

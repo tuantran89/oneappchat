@@ -69,6 +69,16 @@ function cloneConfig(config: AppConfig): AppConfig {
   return JSON.parse(JSON.stringify(config)) as AppConfig;
 }
 
+function migrateMessengerUrl(service: AppConfig['services'][number]): AppConfig['services'][number] {
+  if (
+    service.recipeId === 'messenger' &&
+    /^https:\/\/(?:www\.)?messenger\.com\/?$/i.test(service.url)
+  ) {
+    return { ...service, url: resolveEffectiveRecipe(service).defaultUrl };
+  }
+  return service;
+}
+
 /**
  * Strips lock secret fields (`lockHash` and `lockSalt`) from an AppConfig copy.
  *
@@ -164,14 +174,16 @@ export class ConfigStore {
             const effective = resolveEffectiveRecipe(svc);
             if (effective.id !== 'custom') {
               migrated = true;
-              return {
+              return migrateMessengerUrl({
                 ...svc,
                 recipeId: effective.id,
                 name: svc.name === 'Custom Web App' ? effective.name : svc.name,
-              };
+              });
             }
           }
-          return svc;
+          const normalized = migrateMessengerUrl(svc);
+          migrated ||= normalized !== svc;
+          return normalized;
         });
         this.config = migrated
           ? { ...validated.data, services: normalizedServices }
@@ -226,6 +238,7 @@ export class ConfigStore {
 
     const merged: AppConfig = {
       ...validated,
+      services: validated.services.map(migrateMessengerUrl),
       settings: {
         ...validated.settings,
         appLockEnabled: hasLocalPin,
@@ -348,7 +361,7 @@ export class ConfigStore {
 
     const merged: AppConfig = AppConfigSchema.parse({
       ...validated.config,
-      services: mergedServices,
+      services: mergedServices.map(migrateMessengerUrl),
       ...(mergedProfiles ? { profiles: mergedProfiles } : {}),
       settings: importedSettings,
     });

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ExternalLink, Lock, PlugZap, Send, Unplug } from 'lucide-react';
 import type { NativeConnectorId, RecipeId } from '@onechat/shared';
+import { useExtraTranslation } from '../lib/extra-i18n';
 import { useAppStore } from '../stores/useAppStore';
 import { formatShortTime } from '../lib/utils';
 
@@ -61,11 +62,12 @@ interface UnifiedInboxDrawerProps {
 /**
  * Multi-provider Unified API Inbox supporting Telegram (Bot Token or MTProto + OTP/2FA),
  * Slack, Discord, Microsoft Graph (Teams & Outlook), and Google (Gmail & Chat),
- * with cross-account thread aggregation, quick replies, and "Mở WebView" fallback.
+ * with cross-account thread aggregation, quick replies, and a WebView fallback.
  */
 export function UnifiedInboxDrawer({
   embedded = false,
 }: UnifiedInboxDrawerProps): React.ReactElement {
+  const tr = useExtraTranslation();
   const config = useAppStore((s) => s.config);
   const connectorStatuses = useAppStore((s) => s.connectorStatuses);
   const nativeThreads = useAppStore((s) => s.nativeThreads);
@@ -248,9 +250,9 @@ export function UnifiedInboxDrawer({
   };
 
   const renderProviderBadgeText = (): string => {
-    if (currentStatus?.state === 'connected') return 'Đã kết nối';
-    if (currentStatus?.state === 'connecting') return 'Đang xác thực';
-    return 'Chưa kết nối';
+    if (currentStatus?.state === 'connected') return tr('Đã kết nối');
+    if (currentStatus?.state === 'connecting') return tr('Đang xác thực');
+    return tr('Chưa kết nối');
   };
 
   const isTgOtpStep =
@@ -261,7 +263,7 @@ export function UnifiedInboxDrawer({
   return (
     <div
       className={embedded ? 'flex min-h-0 flex-1 flex-col' : 'flex h-full flex-col'}
-      aria-label="Hộp thư API hợp nhất"
+      aria-label={tr('Hộp thư API hợp nhất')}
       data-testid="drawer-native-inbox"
     >
       {/* Provider Sub-header & Open WebView */}
@@ -299,13 +301,13 @@ export function UnifiedInboxDrawer({
           <button
             type="button"
             onClick={handleOpenWebView}
-            title="Mở giao diện web đầy đủ"
+            title={tr('Mở giao diện web đầy đủ')}
             data-testid="btn-native-open-webview"
             className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-500/15 px-2 py-1
               text-[10px] font-semibold text-sky-700 hover:bg-sky-500/25 dark:text-sky-300"
           >
             <ExternalLink className="h-3 w-3" />
-            <span>Mở WebView</span>
+            <span>{tr('Mở WebView')}</span>
           </button>
         </div>
 
@@ -313,7 +315,7 @@ export function UnifiedInboxDrawer({
         <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
           <span className="flex items-center gap-1">
             <Lock className="h-3 w-3 shrink-0 text-emerald-500" />
-            <span>Mã hóa cục bộ bằng Windows DPAPI / OS Keychain.</span>
+            <span>{tr('Mã hóa cục bộ bằng Windows DPAPI / OS Keychain.')}</span>
           </span>
           <span
             data-testid="native-connector-status-badge"
@@ -351,7 +353,7 @@ export function UnifiedInboxDrawer({
                   disabled:opacity-50 dark:text-rose-300"
               >
                 <Unplug className="h-3 w-3" />
-                <span>Ngắt kết nối</span>
+                <span>{tr('Ngắt kết nối')}</span>
               </button>
             </div>
           )}
@@ -363,8 +365,8 @@ export function UnifiedInboxDrawer({
                   type="text"
                   value={tgOtpCode}
                   onChange={(event) => setTgOtpCode(event.target.value)}
-                  placeholder="Nhập mã OTP Telegram..."
-                  aria-label="Mã OTP Telegram"
+                  placeholder={tr('Nhập mã OTP Telegram...')}
+                  aria-label={tr('Mã OTP Telegram')}
                   data-testid="input-telegram-otp"
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
                     text-xs focus:border-sky-500 focus:outline-none dark:border-slate-700
@@ -375,8 +377,8 @@ export function UnifiedInboxDrawer({
                   type="password"
                   value={tg2faPassword}
                   onChange={(event) => setTg2faPassword(event.target.value)}
-                  placeholder="Nhập mật khẩu xác thực 2 bước (2FA)..."
-                  aria-label="Mật khẩu 2FA Telegram"
+                  placeholder={tr('Nhập mật khẩu xác thực 2 bước (2FA)...')}
+                  aria-label={tr('Mật khẩu 2FA Telegram')}
                   data-testid="input-telegram-2fa"
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
                     text-xs focus:border-sky-500 focus:outline-none dark:border-slate-700
@@ -396,7 +398,7 @@ export function UnifiedInboxDrawer({
                   bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
               >
                 <PlugZap className="h-3.5 w-3.5" />
-                <span>Xác nhận đăng nhập</span>
+                <span>{tr('Xác nhận đăng nhập')}</span>
               </button>
             </form>
           )}
@@ -432,7 +434,7 @@ export function UnifiedInboxDrawer({
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      Tài khoản (MTProto)
+                      {tr('Tài khoản (MTProto)')}
                     </button>
                   </div>
 
@@ -476,8 +478,8 @@ export function UnifiedInboxDrawer({
                         type="text"
                         value={tgPhone}
                         onChange={(event) => setTgPhone(event.target.value)}
-                        placeholder="Số điện thoại (+84...)"
-                        aria-label="Số điện thoại Telegram"
+                        placeholder={tr('Số điện thoại (+84...)')}
+                        aria-label={tr('Số điện thoại Telegram')}
                         data-testid="input-telegram-phone"
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1
                           text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -492,7 +494,7 @@ export function UnifiedInboxDrawer({
                   type="password"
                   value={slackToken}
                   onChange={(event) => setSlackToken(event.target.value)}
-                  placeholder="Slack Token (xoxb-... hoặc xoxp-...)"
+                  placeholder={tr('Slack Token (xoxb-... hoặc xoxp-...)')}
                   aria-label="Slack Token"
                   data-testid="input-slack-token"
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
@@ -521,7 +523,7 @@ export function UnifiedInboxDrawer({
                     type="text"
                     value={msClientId}
                     onChange={(event) => setMsClientId(event.target.value)}
-                    placeholder="Client ID (tùy chọn)"
+                    placeholder={tr('Client ID (tùy chọn)')}
                     aria-label="Microsoft Client ID"
                     data-testid="input-ms-client-id"
                     className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
@@ -531,7 +533,7 @@ export function UnifiedInboxDrawer({
                     type="text"
                     value={msTenantId}
                     onChange={(event) => setMsTenantId(event.target.value)}
-                    placeholder="Tenant ID (tùy chọn)"
+                    placeholder={tr('Tenant ID (tùy chọn)')}
                     aria-label="Microsoft Tenant ID"
                     data-testid="input-ms-tenant-id"
                     className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
@@ -546,7 +548,7 @@ export function UnifiedInboxDrawer({
                     type="text"
                     value={googleClientId}
                     onChange={(event) => setGoogleClientId(event.target.value)}
-                    placeholder="Client ID (tùy chọn)"
+                    placeholder={tr('Client ID (tùy chọn)')}
                     aria-label="Google Client ID"
                     data-testid="input-google-client-id"
                     className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
@@ -556,7 +558,7 @@ export function UnifiedInboxDrawer({
                     type="password"
                     value={googleClientSecret}
                     onChange={(event) => setGoogleClientSecret(event.target.value)}
-                    placeholder="Client Secret (tùy chọn)"
+                    placeholder={tr('Client Secret (tùy chọn)')}
                     aria-label="Google Client Secret"
                     data-testid="input-google-client-secret"
                     className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs
@@ -582,8 +584,8 @@ export function UnifiedInboxDrawer({
                 <PlugZap className="h-3.5 w-3.5" />
                 <span>
                   {selectedProvider === 'microsoft-graph' || selectedProvider === 'google'
-                    ? `Đăng nhập OAuth ${getProviderMeta(selectedProvider).label}`
-                    : `Kết nối ${getProviderMeta(selectedProvider).label}`}
+                    ? `${tr('Đăng nhập OAuth')} ${getProviderMeta(selectedProvider).label}`
+                    : `${tr('Kết nối')} ${getProviderMeta(selectedProvider).label}`}
                 </span>
               </button>
             </form>
@@ -594,13 +596,13 @@ export function UnifiedInboxDrawer({
       {/* Cross-Account Threads List */}
       <div className="max-h-44 space-y-1 overflow-y-auto border-b border-slate-200 p-2 dark:border-slate-800">
         <p className="px-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-          {`Hội thoại hợp nhất (${nativeThreads.length})`}
+          {`${tr('Hội thoại hợp nhất')} (${nativeThreads.length})`}
         </p>
         {nativeThreads.length === 0 ? (
           <p className="py-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
             {anyConnected
-              ? 'Đang chờ tin nhắn mới từ các tài khoản đã kết nối...'
-              : 'Kết nối một tài khoản ở trên để xem hội thoại.'}
+              ? tr('Đang chờ tin nhắn mới từ các tài khoản đã kết nối...')
+              : tr('Kết nối một tài khoản ở trên để xem hội thoại.')}
           </p>
         ) : (
           nativeThreads.map((thread) => {
@@ -662,7 +664,7 @@ export function UnifiedInboxDrawer({
       <div className="flex-1 space-y-2 overflow-y-auto p-2.5 text-xs">
         {!activeNativeChatId ? (
           <div className="py-8 text-center text-[11px] text-slate-500 dark:text-slate-400">
-            Chọn một hội thoại để xem tin nhắn và trả lời nhanh.
+            {tr('Chọn một hội thoại để xem tin nhắn và trả lời nhanh.')}
           </div>
         ) : (
           <>
@@ -673,7 +675,7 @@ export function UnifiedInboxDrawer({
             )}
             {nativeMessages.length === 0 ? (
               <p className="py-6 text-center text-[11px] text-slate-500 dark:text-slate-400">
-                Chưa có tin nhắn nào trong hội thoại này.
+                {tr('Chưa có tin nhắn nào trong hội thoại này.')}
               </p>
             ) : (
               nativeMessages.map((msg) => (
@@ -721,9 +723,11 @@ export function UnifiedInboxDrawer({
           onChange={(event) => setReplyText(event.target.value)}
           disabled={!activeNativeChatId || !anyConnected}
           placeholder={
-            activeNativeChatId ? 'Nhập câu trả lời nhanh...' : 'Chọn hội thoại để trả lời...'
+            activeNativeChatId
+              ? tr('Nhập câu trả lời nhanh...')
+              : tr('Chọn hội thoại để trả lời...')
           }
-          aria-label="Tin nhắn trả lời nhanh"
+          aria-label={tr('Tin nhắn trả lời nhanh')}
           data-testid="input-native-reply"
           className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs
             focus:border-sky-500 focus:outline-none disabled:opacity-50 dark:border-slate-700
@@ -737,7 +741,7 @@ export function UnifiedInboxDrawer({
             font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" />
-          <span>Gửi</span>
+          <span>{tr('Gửi')}</span>
         </button>
       </form>
     </div>

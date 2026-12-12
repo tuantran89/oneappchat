@@ -73,6 +73,7 @@ export const IPC_CHANNELS = {
   EVENT_METRICS_UPDATED: 'onechat:event:metrics-updated',
   EVENT_UPDATER_STATUS: 'onechat:event:updater-status',
   EVENT_INTERNAL_URL_ROUTED: 'onechat:event:internal-url-routed',
+  EVENT_SERVICE_LOAD_FAILURE_CHANGED: 'onechat:event:service-load-failure-changed',
   EVENT_BROADCAST_MEDIA_PROMPT: 'onechat:event:broadcast-media-prompt',
   EVENT_CONNECTOR_STATUS: 'onechat:event:connector-status',
   EVENT_CONNECTOR_MESSAGE: 'onechat:event:connector-message',

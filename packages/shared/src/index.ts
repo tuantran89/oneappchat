@@ -314,6 +314,7 @@ export interface SmartHibernationSettings {
  */
 export interface AppSettings {
   theme: 'system' | 'light' | 'dark';
+  language?: 'en' | 'vi';
   globalDnd: boolean;
   dndUntil: string | null;
   minimizeToTray: boolean;
@@ -376,7 +377,7 @@ export interface ServiceMediaState {
 }
 
 /**
- * Keyboard shortcut commands dispatched from the main process to the shell renderer.
+ * Keyboard shortcut and application menu commands dispatched to the shell renderer.
  */
 export type ShortcutCommand =
   | 'quick-switcher'
@@ -404,6 +405,8 @@ export type ShortcutCommand =
   | 'add-service'
   | 'lock-app'
   | 'open-settings'
+  | 'set-language-en'
+  | 'set-language-vi'
   | 'open-help'
   | 'next-service'
   | 'prev-service';
@@ -1013,6 +1016,9 @@ export interface OneChatApi {
     onMetricsUpdated?: (listener: (metrics: ServiceMetricsMap) => void) => Unsubscribe;
     onUpdaterStatusChanged?: (listener: (status: UpdaterStatus) => void) => Unsubscribe;
     onInternalUrlRouted?: (listener: (payload: InternalUrlRoutedPayload) => void) => Unsubscribe;
+    onServiceLoadFailureChanged?: (
+      listener: (payload: { serviceId: string; failed: boolean }) => void,
+    ) => Unsubscribe;
     onBroadcastMediaPrompt?: (listener: (item: SharedShelfItem) => void) => Unsubscribe;
     onConnectorStatusChanged?: (listener: (status: NativeConnectorStatus) => void) => Unsubscribe;
     onConnectorMessageNew?: (listener: (message: NativeChatMessage) => void) => Unsubscribe;
@@ -1081,7 +1087,7 @@ export const BUILT_IN_RECIPES: Record<RecipeId, ServiceRecipe> = {
     name: 'Messenger',
     shortCode: 'MS',
     category: 'messaging',
-    defaultUrl: 'https://www.messenger.com',
+    defaultUrl: 'https://www.facebook.com/messages/',
     accentColor: '#0084FF',
     allowedAuthHosts: [
       'www.messenger.com',
@@ -1523,6 +1529,15 @@ export function isSafeHttpUrl(url: string): boolean {
   }
 }
 
+/** Returns whether a parsed URL points to Facebook's web inbox or a conversation. */
+export function isFacebookMessagesUrl(url: URL): boolean {
+  return (
+    url.protocol === 'https:' &&
+    ['facebook.com', 'www.facebook.com', 'm.facebook.com'].includes(url.hostname) &&
+    /^\/messages(?:\/|$)/i.test(url.pathname)
+  );
+}
+
 const CANONICAL_RECIPE_HOST_MAP: ReadonlyArray<{
   recipeId: Exclude<RecipeId, 'custom'>;
   hosts: readonly string[];
@@ -1568,7 +1583,11 @@ export function resolveEffectiveRecipe(
   }
   if (service.url && isSafeHttpUrl(service.url)) {
     try {
-      const host = new URL(service.url).hostname.toLowerCase();
+      const url = new URL(service.url);
+      if (isFacebookMessagesUrl(url)) {
+        return BUILT_IN_RECIPES.messenger;
+      }
+      const host = url.hostname.toLowerCase();
       for (const entry of CANONICAL_RECIPE_HOST_MAP) {
         if (entry.hosts.some((h) => host === h || host.endsWith(`.${h}`))) {
           return BUILT_IN_RECIPES[entry.recipeId];
@@ -1988,6 +2007,7 @@ export const SmartHibernationSettingsSchema = z.object({
  * Zod schema validating AppSettings.
  */
 export const AppSettingsSchema = z.object({
+  language: z.enum(['en', 'vi']).optional(),
   theme: z.enum(['system', 'light', 'dark']),
   globalDnd: z.boolean(),
   dndUntil: z.string().min(1).nullable(),
@@ -2384,6 +2404,7 @@ export function createDefaultConfig(): AppConfig {
       },
     ],
     settings: {
+      language: 'en',
       theme: 'system',
       globalDnd: false,
       dndUntil: null,

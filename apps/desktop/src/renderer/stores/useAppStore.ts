@@ -39,6 +39,7 @@ import {
   type WorkspaceSchedule,
 } from '@onechat/shared';
 import { getBridge } from '../lib/bridge';
+import { translate, type TranslationKey } from '../lib/translations';
 import { clampZoomFactor, computeDndUntil, createId, stepZoomFactor } from '../lib/utils';
 
 export type DrawerType = 'shelf' | 'notifications' | 'snippets' | 'nativeInbox' | null;
@@ -80,6 +81,7 @@ export interface AppStoreState {
   shelfItems: SharedShelfItem[];
   downloads: DownloadRecord[];
   serviceMetrics: ServiceMetricsMap;
+  serviceLoadErrors: Record<string, boolean>;
   originPermissions: OriginPermissionRecord[];
   updaterStatus: UpdaterStatus | null;
   lanStatus: LanSyncStatus;
@@ -306,6 +308,8 @@ async function activateWorkspaceViews(config: AppConfig): Promise<void> {
  * synchronization, drawers, modals, privacy overlays, and IPC actions.
  */
 export const useAppStore = create<AppStoreState>((set, get) => {
+  let overlaySyncVersion = 0;
+  const localize = (key: TranslationKey): string => translate(get().config.settings.language, key);
   const persistConfig = async (nextConfig: AppConfig, activateViews = false): Promise<void> => {
     set({ config: nextConfig });
     const bridge = getBridge();
@@ -325,6 +329,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     shelfItems: [],
     downloads: [],
     serviceMetrics: {},
+    serviceLoadErrors: {},
     originPermissions: [],
     updaterStatus: null,
     lanStatus: DEFAULT_LAN_STATUS,
@@ -405,9 +410,6 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         initialized: true,
       });
 
-      await activateWorkspaceViews(config);
-      await get().syncOverlayState();
-
       const unsubs = [
         bridge.events.onBadgesUpdated((badges) => set({ badges })),
         bridge.events.onHibernationChanged((hibernatedMap) => {
@@ -433,6 +435,25 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           get().handleShortcutCommand(command);
         }),
       ];
+
+      if (bridge.events.onServiceLoadFailureChanged) {
+        unsubs.push(
+          bridge.events.onServiceLoadFailureChanged(({ serviceId, failed }) => {
+            set((state) => {
+              const serviceLoadErrors = { ...state.serviceLoadErrors };
+              if (failed) {
+                serviceLoadErrors[serviceId] = true;
+              } else {
+                delete serviceLoadErrors[serviceId];
+              }
+              return { serviceLoadErrors };
+            });
+          }),
+        );
+      }
+
+      await activateWorkspaceViews(config);
+      await get().syncOverlayState();
 
       if (bridge.events.onLanStatusChanged) {
         unsubs.push(
@@ -480,11 +501,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
                   : refreshed;
                 set({
                   config: nextConfig,
-                  toastMessage: 'Đã mở liên kết ngay trong OneChatApp.',
+                  toastMessage: localize("Opened link in OneChatApp."),
                 });
               })
               .catch(() => {
-                set({ toastMessage: 'Đã mở liên kết ngay trong OneChatApp.' });
+                set({ toastMessage: localize("Opened link in OneChatApp.") });
               });
           }),
         );
@@ -928,7 +949,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       set((state) => ({
         contextMenuServiceId:
           state.contextMenuServiceId === serviceId ? null : state.contextMenuServiceId,
-        toastMessage: `Đã xóa "${target.name}".`,
+        toastMessage: localize('Deleted "{name}".').replace('{name}', () => target.name),
       }));
       await persistConfig(nextConfig, true);
       await get().syncOverlayState();
@@ -947,7 +968,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const wsServices = getWorkspaceServices(config, activeWs.id);
       const candidate = wsServices.find((svc) => svc.id !== activeWs.activeServiceId);
       if (!candidate) {
-        set({ toastMessage: 'Cần ít nhất 2 ứng dụng trong bàn làm việc để chia khung.' });
+        set({ toastMessage: localize("Add at least two apps to this workspace to use split view.") });
         return;
       }
       await get().setSplitService(candidate.id);
@@ -1074,7 +1095,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         existingSecondary ?? wsServices.find((svc) => svc.id !== primaryId)?.id ?? null;
 
       if (!primaryId || !nextSecondary) {
-        set({ toastMessage: 'Cần ít nhất 2 ứng dụng trong bàn làm việc để chia 2 khung.' });
+        set({ toastMessage: localize("Add at least two apps to this workspace for a two-pane layout.") });
         return;
       }
 
@@ -1113,7 +1134,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         null;
 
       if (!nextTertiary) {
-        set({ toastMessage: 'Cần ít nhất 3 ứng dụng trong bàn làm việc để chia 3 khung.' });
+        set({ toastMessage: localize("Add at least three apps to this workspace for a three-pane layout.") });
         return;
       }
 
@@ -1207,7 +1228,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     async resetServiceSession(serviceId) {
       await getBridge().views.resetSession(serviceId);
-      set({ toastMessage: 'Đã xóa phiên đăng nhập. Vui lòng đăng nhập lại.' });
+      set({ toastMessage: localize("Session cleared. Please sign in again.") });
     },
 
     async hibernateService(serviceId) {
@@ -1451,7 +1472,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     async exportBackup() {
       const result = await getBridge().config.exportBackup();
       if (result.ok) {
-        set({ toastMessage: 'Đã xuất bản sao lưu an toàn (không gồm mã PIN).' });
+        set({ toastMessage: localize("Backup exported securely. The PIN was excluded.") });
       }
       return result;
     },
@@ -1459,7 +1480,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     async importBackup() {
       const result = await getBridge().config.importBackup();
       if (result.ok && result.config) {
-        set({ config: result.config, toastMessage: 'Đã khôi phục bản sao lưu thành công.' });
+        set({
+          config: result.config,
+          toastMessage: translate(result.config.settings.language, 'Backup restored successfully.'),
+        });
         await activateWorkspaceViews(result.config);
       }
       return result;
@@ -1474,7 +1498,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const result = await getBridge().security.setPin(pin);
       if (result.ok) {
         const refreshed = await getBridge().config.get();
-        set({ config: refreshed, toastMessage: 'Đã bật mã PIN khóa ứng dụng.' });
+        set({ config: refreshed, toastMessage: localize("App lock PIN enabled.") });
       }
       return result.ok;
     },
@@ -1483,7 +1507,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const result = await getBridge().security.disablePin(currentPin);
       if (result.ok) {
         const refreshed = await getBridge().config.get();
-        set({ config: refreshed, isLocked: false, toastMessage: 'Đã tắt mã PIN khóa ứng dụng.' });
+        set({ config: refreshed, isLocked: false, toastMessage: localize("App lock PIN disabled.") });
         await get().syncOverlayState();
       }
       return result.ok;
@@ -1502,7 +1526,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const { config } = get();
       if (!config.settings.appLockEnabled) {
         get().openModal('settings');
-        set({ toastMessage: 'Vui lòng thiết lập mã PIN trong Cài đặt trước.' });
+        set({ toastMessage: localize("Set an app lock PIN in Settings first.") });
         return;
       }
       await getBridge().security.lockNow();
@@ -1518,7 +1542,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const updated = await bridge.permissions.revoke(origin, permission);
       set({
         originPermissions: updated,
-        toastMessage: `Đã thu hồi quyền ${permission} của ${origin}.`,
+        toastMessage: localize('Revoked {permission} for {origin}.')
+          .replace('{permission}', permission)
+          .replace('{origin}', () => origin),
       });
     },
 
@@ -1530,7 +1556,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       await bridge.permissions.clear();
       set({
         originPermissions: [],
-        toastMessage: 'Đã xóa toàn bộ quyền trang web đã lưu.',
+        toastMessage: localize("Cleared all saved site permissions."),
       });
     },
 
@@ -1564,25 +1590,38 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const prevCount = get().shelfItems.length;
       const items = await getBridge().shelf.addLocalFiles(filePaths);
       const addedCount = Math.max(0, items.length - prevCount);
-      set((state) => ({
-        shelfItems: items,
-        toastMessage: addedCount > 0 ? `Đã thêm ${addedCount} tệp vào Kệ tệp.` : state.toastMessage,
-      }));
+      let { toastMessage } = get();
+      if (addedCount === 1) {
+        toastMessage = localize('Added a file to the shelf.');
+      } else if (addedCount > 1) {
+        toastMessage = localize('Added {count} files to the shelf.').replace('{count}', String(addedCount));
+      }
+      set({ shelfItems: items, toastMessage });
     },
 
     async copyShelfItem(itemId) {
       const result = await getBridge().shelf.copyToClipboard(itemId);
       if (result.ok) {
-        set({ toastMessage: 'Đã sao chép vào khay nhớ tạm — nhấn Ctrl+V để dán.' });
+        set({ toastMessage: localize("Copied to the clipboard. Press Ctrl+V to paste.") });
       }
       return result.ok;
     },
 
     async pasteShelfItem(itemId, targetServiceId) {
+      set((state) => ({
+        activeDrawer: state.activeDrawer === 'shelf' ? 'shelf' : null,
+        activeModal: null,
+      }));
+      await get().syncOverlayState();
       const result = await getBridge().shelf.pasteToService(itemId, targetServiceId);
-      if (result.ok) {
-        set({ toastMessage: 'Đã dán trực tiếp vào khung chat.' });
-      }
+      set({
+        toastMessage: result.ok
+          ? translate(get().config.settings.language, 'File added to the conversation draft.')
+          : translate(
+              get().config.settings.language,
+              'Check the draft. If the file is missing, use the conversation attachment button to select it.',
+            ),
+      });
       return result.ok;
     },
 
@@ -1604,7 +1643,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const bridge = getBridge();
       const captured = await bridge.shelf.captureClipboard?.();
       if (!captured) {
-        set({ toastMessage: 'Không tìm thấy ảnh trong khay nhớ tạm.' });
+        set({ toastMessage: localize("No image found on the clipboard.") });
         return;
       }
       set((state) => ({
@@ -1634,20 +1673,30 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           ok: false,
           deliveredServiceIds: [],
           failedServiceIds: [...serviceIds],
-          error: 'Tính năng gửi hàng loạt không khả dụng.',
+          error: localize("Adding a file to multiple drafts is unavailable."),
         };
-        set({ toastMessage: fallback.error ?? 'Gửi hàng loạt thất bại.' });
+        set({ toastMessage: fallback.error ?? localize("Could not add the file to multiple drafts.") });
         return fallback;
       }
+      set({ activeDrawer: null, activeModal: null, broadcastShelfItem: null });
+      await get().syncOverlayState();
       const result = await bridge.shelf.broadcastToServices(itemId, serviceIds);
-      if (result.ok) {
-        const count = result.deliveredServiceIds.length;
-        set({
-          toastMessage: `Đã gửi tệp tới ${count} cuộc trò chuyện.`,
-        });
-      } else {
-        set({ toastMessage: result.error ?? 'Gửi hàng loạt thất bại.' });
-      }
+      const names = (ids: string[]): string =>
+        ids
+          .map((id) => get().config.services.find((service) => service.id === id)?.name ?? id)
+          .join(', ');
+      set({
+        toastMessage: [
+          result.deliveredServiceIds.length
+            ? `${translate(get().config.settings.language, 'Added to drafts:')} ${names(result.deliveredServiceIds)}.`
+            : '',
+          result.failedServiceIds.length
+            ? `${translate(get().config.settings.language, 'Could not confirm:')} ${names(result.failedServiceIds)}. ${translate(get().config.settings.language, 'Check the draft. If the file is missing, use the conversation attachment button to select it.')}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      });
       return result;
     },
 
@@ -1684,7 +1733,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           username: null,
           linkedServiceId: null,
           lastSyncAt: null,
-          error: 'Bộ kết nối API chưa khả dụng.',
+          error: localize("API connectors are unavailable."),
           authStep: 'none',
         };
         return unavailable;
@@ -1711,11 +1760,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           nativeThreads: threads,
           toastMessage:
             status.state === 'connected'
-              ? `Đã kết nối ${connectorId}.`
+              ? localize('Connected to {connector}.').replace('{connector}', connectorId)
               : (status.error ??
                 (status.authStep && status.authStep !== 'none'
-                  ? 'Vui lòng hoàn tất bước xác thực.'
-                  : `Không thể kết nối ${connectorId}.`)),
+                  ? localize("Complete the authentication step.")
+                  : localize('Could not connect to {connector}.').replace('{connector}', connectorId))),
         };
       });
       if (status.state === 'connected' && threads.length > 0 && !get().activeNativeChatId) {
@@ -1734,7 +1783,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           username: null,
           linkedServiceId: null,
           lastSyncAt: null,
-          error: 'Không hỗ trợ xác thực nhiều bước.',
+          error: localize("Multi-step authentication is unavailable."),
           authStep: 'none',
         };
       }
@@ -1754,7 +1803,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           nativeThreads: threads,
           toastMessage:
             status.state === 'connected'
-              ? `Đã kết nối ${connectorId}.`
+              ? localize('Connected to {connector}.').replace('{connector}', connectorId)
               : (status.error ?? undefined),
         };
       });
@@ -1787,7 +1836,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           activeNativeChatId: clearingActive ? null : state.activeNativeChatId,
           activeNativeConnectorId: clearingActive ? null : state.activeNativeConnectorId,
           nativeMessages: clearingActive ? [] : state.nativeMessages,
-          toastMessage: `Đã ngắt kết nối ${connectorId}.`,
+          toastMessage: localize('Disconnected from {connector}.').replace('{connector}', connectorId),
         };
       });
     },
@@ -1835,7 +1884,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           nativeMessages: messages,
         });
       } else {
-        set({ toastMessage: result.error ?? 'Gửi tin nhắn thất bại.' });
+        set({ toastMessage: result.error ?? localize("Could not send the message.") });
       }
       return result.ok;
     },
@@ -1953,11 +2002,19 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     async insertSnippet(content) {
       const activeWs = getActiveWorkspace(get().config);
-      if (!activeWs?.activeServiceId) {
-        return;
-      }
-      await getBridge().views.insertText(activeWs.activeServiceId, content);
-      set({ toastMessage: 'Đã chèn mẫu tin nhắn vào khung chat.' });
+      if (!activeWs?.activeServiceId) return;
+      const serviceId = activeWs.activeServiceId;
+      set({ activeDrawer: null, activeModal: null });
+      await get().syncOverlayState();
+      const ok = await getBridge().views.insertText(serviceId, content);
+      set({
+        toastMessage: ok
+          ? translate(get().config.settings.language, 'Snippet added to the conversation draft.')
+          : translate(
+              get().config.settings.language,
+              'Could not confirm the snippet was added to the draft. Open the conversation and try again.',
+            ),
+      });
     },
 
     async openDownload(downloadId) {
@@ -1973,6 +2030,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async syncOverlayState() {
+      overlaySyncVersion += 1;
+      const version = overlaySyncVersion;
       const {
         activeModal,
         activeDrawer,
@@ -2009,6 +2068,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             previews = {};
           }
         }
+        if (version !== overlaySyncVersion) return;
         set({ viewPreviews: previews });
         await bridge.views.setOverlayActive(true);
       } else {
@@ -2065,6 +2125,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }
       if (command === 'open-settings') {
         state.openModal('settings');
+        return;
+      }
+      if (command === 'set-language-en' || command === 'set-language-vi') {
+        const language = command === 'set-language-vi' ? 'vi' : 'en';
+        if ((state.config.settings.language ?? 'en') !== language) {
+          await state.updateSettings({ language });
+        }
         return;
       }
       if (command === 'open-help') {

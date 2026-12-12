@@ -25,6 +25,37 @@ describe('ConfigStore & App Lock PIN security', () => {
     expect(fs.existsSync(`${store.getFilePath()}.tmp`)).toBe(false);
   });
 
+  it('accepts existing configs without a language and persists a selected language', () => {
+    const legacy = createDefaultConfig();
+    delete legacy.settings.language;
+    fs.writeFileSync(path.join(tmpDir, 'onechat-config.json'), JSON.stringify(legacy), 'utf8');
+    const store = new ConfigStore(tmpDir);
+    expect(store.get().settings.language ?? 'en').toBe('en');
+    const updated = store.getSanitized();
+    updated.settings.language = 'vi';
+    store.save(updated);
+    expect(new ConfigStore(tmpDir).get().settings.language).toBe('vi');
+  });
+
+  it('migrates the legacy Messenger homepage and keeps its profile and custom URLs', () => {
+    const config = createDefaultConfig();
+    const messenger = config.services.find(({ recipeId }) => recipeId === 'messenger')!;
+    messenger.url = 'https://www.messenger.com/';
+    messenger.profileMode = 'workspace-shared';
+    const customUrl = 'https://www.messenger.com/t/123';
+    config.services.push({ ...messenger, id: 'svc-messenger-custom-url', url: customUrl });
+    fs.writeFileSync(path.join(tmpDir, 'onechat-config.json'), JSON.stringify(config), 'utf8');
+
+    const store = new ConfigStore(tmpDir);
+    expect(store.get().services.find(({ id }) => id === messenger.id)).toEqual({
+      ...messenger,
+      url: 'https://www.facebook.com/messages/',
+    });
+    expect(store.get().services.find(({ id }) => id === 'svc-messenger-custom-url')?.url)
+      .toBe(customUrl);
+    expect(new ConfigStore(tmpDir).get()).toEqual(store.get());
+  });
+
   it('falls back to default config on corrupt JSON or invalid schema', () => {
     const configPath = path.join(tmpDir, 'onechat-config.json');
     fs.writeFileSync(configPath, '{not-valid-json', 'utf8');

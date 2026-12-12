@@ -215,6 +215,7 @@ export function isIgnoredReleaseCommit(subject: string): boolean {
  * Build the platform downloads table included in GitHub Releases.
  */
 export function buildDownloadsTableMarkdown(options: DownloadTableOptions): string {
+  const includeAndroid = options.androidVersionCode !== '0';
   const lines: string[] = [
     `## Downloads (${options.tag})`,
     '',
@@ -222,10 +223,15 @@ export function buildDownloadsTableMarkdown(options: DownloadTableOptions): stri
     '| --- | --- | --- |',
     `| Windows (x64 Installer) | \`OneChatApp-Setup-${options.version}-x64.exe\` | NSIS installer with Start Menu & Desktop shortcuts |`,
     `| Windows (x64 Portable) | \`OneChatApp-Portable-${options.version}-x64.exe\` | Standalone portable executable (no installation required) |`,
-    `| Android (Sideload APK) | \`OneChatApp-${options.version}-release.apk\` | Android 8.0+ (API 26–35, versionCode \`${options.androidVersionCode}\`) |`,
   ];
 
-  if (options.includeAab) {
+  if (includeAndroid) {
+    lines.push(
+      `| Android (Sideload APK) | \`OneChatApp-${options.version}-release.apk\` | Android 8.0+ (API 26–35, versionCode \`${options.androidVersionCode}\`) |`,
+    );
+  }
+
+  if (includeAndroid && options.includeAab) {
     lines.push(
       `| Android (Google Play) | \`OneChatApp-${options.version}-playstore.aab\` | Play Store App Bundle (\`playstore\` flavor) |`,
     );
@@ -235,7 +241,7 @@ export function buildDownloadsTableMarkdown(options: DownloadTableOptions): stri
     '| Checksums | `SHA256SUMS.txt` | SHA-256 verification hashes for all release files |',
   );
 
-  if (options.androidSigningMode !== 'release') {
+  if (includeAndroid && options.androidSigningMode !== 'release') {
     lines.push(
       '',
       '> **Note:** Android artifacts in this release were signed with the debug fallback keystore because repository `ANDROID_KEYSTORE_*` secrets are not yet configured.',
