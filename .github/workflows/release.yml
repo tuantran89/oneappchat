@@ -438,14 +438,14 @@ jobs:
           node-version: 22
 
       - name: Download Windows desktop artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: desktop-win-x64
           path: release-assets
 
       - name: Download Android artifacts
         if: ${{ inputs.include_android == true }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: android-artifacts
           path: release-assets
