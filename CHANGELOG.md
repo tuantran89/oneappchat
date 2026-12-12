@@ -2,6 +2,30 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.3.2] - 2026-12-12
+
+### Highlights
+
+Security hardening for public release: upgraded Zod to 4.6.6 (resolving high vulnerability), added SECURITY.md, Dependabot, CODEOWNERS, and CI dependency security audit
+
+### What's Changed
+
+#### Bug Fixes
+
+- **ci**: remove unused pnpm cache from security audit job (`623c660`)
+
+#### Maintenance & Other Changes
+
+- **deps**: bump android-actions/setup-android from 3 to 4 (#5) (`86930ab`)
+- **deps**: bump actions/setup-node from 4 to 7 (#4) (`2b8f369`)
+- **deps**: bump actions/download-artifact from 4 to 8 (#3) (`4048a26`)
+- **deps**: bump actions/cache from 4 to 6 (#2) (`8c9a1b1`)
+- **deps**: bump actions/upload-artifact from 4 to 7 (#1) (`1e06691`)
+- **deps**: bump zod from 3.25.76 to 4.6.6 (#12) (`c55e50b`)
+- **security**: add SECURITY policy, Dependabot, CODEOWNERS and dependency audit CI (`8f5fd76`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.3.1...v1.3.2
+
 ## [v1.3.1] - 2026-12-12
 
 - Added an English and Vietnamese language menu on Windows. English is the default, and the current selection is also shown in Settings.
@@ -63,4 +87,5 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
