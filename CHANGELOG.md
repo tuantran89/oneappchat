@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.3.4] - 2026-12-14
+
+### Highlights
+
+Fixed blank white panes after minimizing OneChatApp to the Windows taskbar or waking from sleep across all services (automatic renderer crash/OOM recovery with crash-loop protection, minimized bounds preservation, and forced compositor repaint on window restore, system wake, and GPU resets).
+
+### What's Changed
+
+#### Bug Fixes
+
+- **desktop**: recover crashed views and repaint panes on window restore (`ded1147`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.3.3...v1.3.4
+
 ## [v1.3.3] - 2026-12-14
 
 ### Highlights
@@ -101,6 +115,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
