@@ -1,6 +1,6 @@
 {
   "name": "@onechat/mobile",
-  "version": "1.3.5",
+  "version": "1.3.6",
   "private": true,
   "description": "OneChatApp Android mobile and foldable workspace shell (io.onechatapp.mobile)",
   "scripts": {

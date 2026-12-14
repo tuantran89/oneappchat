@@ -2,6 +2,37 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.3.6] - 2026-12-14
+
+### Highlights
+
+Upgraded core dependencies (Electron 42.11.16, Vite 6.4.6, Jest 30.5.2, Zod 4.6.7), added Windows Authenticode SHA-256 code signing with DigiCert RFC 3161 timestamping for local and CI builds, and added desktop UI screenshots and signing docs to README.
+
+Upgraded core dependencies (Electron 42.11.16, Vite 6.4.6, Jest 30.5.2, Zod 4.6.7), added Windows Authenticode SHA-256 code signing with DigiCert RFC 3161 timestamping for local and CI builds, and added desktop UI screenshots and signing docs to README.
+
+### What's Changed
+
+#### Features
+
+- **desktop**: add Windows Authenticode code signing pipeline (`4883faf`)
+
+#### Bug Fixes
+
+- **signing**: preserve signtool retry loop on transient Windows file locks (`9f64778`)
+- **desktop**: prevent empty WIN_CSC_LINK shadowing and self-signed updater rejection (`6faa2e9`)
+
+#### Documentation
+
+- **readme**: add desktop UI screenshots and Windows signing guide (`72748d2`)
+
+#### Maintenance & Other Changes
+
+- **deps-dev**: bump vite to 6.4.5 and jest stack to 30.5.2 (#13, #8, #11) (`92bc7cd`)
+- **deps-dev**: bump electron from 33.4.11 to 42.11.16 (#14) (`0b4682b`)
+- **deps**: bump zod from 4.6.6 to 4.6.7 (#15) (`25d3099`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.3.5...v1.3.6
+
 ## [v1.3.5] - 2026-12-14
 
 ### Highlights
@@ -129,6 +160,8 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
+
 
 
 
