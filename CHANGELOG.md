@@ -8,8 +8,6 @@ All notable changes to OneChatApp are documented in this file.
 
 Upgraded core dependencies (Electron 42.11.16, Vite 6.4.6, Jest 30.5.2, Zod 4.6.7), added Windows Authenticode SHA-256 code signing with DigiCert RFC 3161 timestamping for local and CI builds, and added desktop UI screenshots and signing docs to README.
 
-Upgraded core dependencies (Electron 42.11.16, Vite 6.4.6, Jest 30.5.2, Zod 4.6.7), added Windows Authenticode SHA-256 code signing with DigiCert RFC 3161 timestamping for local and CI builds, and added desktop UI screenshots and signing docs to README.
-
 ### What's Changed
 
 #### Features

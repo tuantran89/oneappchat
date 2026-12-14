@@ -107,6 +107,13 @@ function signExecutable(targetPath, cscInfo) {
     WIN_CSC_LINK: creds.link,
     WIN_CSC_KEY_PASSWORD: creds.password,
   };
+  // Clear inherited PSModulePath (e.g. when invoked from PowerShell 7 / pwsh on GitHub Actions)
+  // so Windows PowerShell 5.1 autoloads Microsoft.PowerShell.Security cleanly.
+  for (const key of Object.keys(childEnv)) {
+    if (key.toLowerCase() === 'psmodulepath') {
+      delete childEnv[key];
+    }
+  }
 
   execFileSync(
     'powershell.exe',
