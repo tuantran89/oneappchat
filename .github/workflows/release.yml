@@ -233,8 +233,42 @@ jobs:
 
       - name: Package Windows NSIS installer and Portable executable
         shell: pwsh
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
           pnpm --filter @onechat/desktop exec electron-builder --win --x64 --config electron-builder.yml --publish never
+
+      - name: Verify Windows Authenticode signatures (when configured)
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          HAS_SIGNING_CERT: ${{ secrets.WIN_CSC_LINK != '' || secrets.CSC_LINK != '' }}
+        run: |
+          if ($env:HAS_SIGNING_CERT -ne 'true') {
+            Write-Host "::notice::Windows code signing secrets (CSC_LINK / WIN_CSC_LINK) not configured; desktop artifacts are unsigned."
+            exit 0
+          }
+
+          $binaries = @(
+            "apps/desktop/release/win-unpacked/OneChatApp.exe",
+            "apps/desktop/release/OneChatApp-Setup-$env:APP_VERSION-x64.exe",
+            "apps/desktop/release/OneChatApp-Portable-$env:APP_VERSION-x64.exe"
+          )
+
+          foreach ($bin in $binaries) {
+            if (-not (Test-Path -LiteralPath $bin)) {
+              throw "Expected Windows executable missing before signature verification: $bin"
+            }
+            $sig = Get-AuthenticodeSignature -LiteralPath $bin
+            if ($null -eq $sig.SignerCertificate -or $sig.Status -in @('HashMismatch', 'NotSigned', 'NotSupportedFileFormat')) {
+              throw "Invalid Authenticode signature on ${bin}: Status=$($sig.Status) ($($sig.StatusMessage))"
+            }
+            $ts = if ($sig.TimeStamperCertificate) { $sig.TimeStamperCertificate.Subject } else { 'none' }
+            Write-Host "Verified Authenticode signature: $bin | Status=$($sig.Status) | Signer=$($sig.SignerCertificate.Subject) | Timestamp=$ts"
+          }
 
       - name: Stage Windows release artifacts
         shell: pwsh

@@ -8,6 +8,8 @@
     "dev": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/desktop dev",
     "build": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/desktop build",
     "package:win": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/desktop package:win",
+    "sign:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sign-win.ps1",
+    "sign:cert:generate": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-signing-cert.ps1 -TrustCurrentUser",
     "mobile:dev": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/mobile dev",
     "mobile:build": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/mobile build",
     "mobile:apk:debug": "pnpm --filter @onechat/shared build && pnpm --filter @onechat/mobile apk:debug",

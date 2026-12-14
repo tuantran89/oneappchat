@@ -6,10 +6,13 @@ node_modules/
 .env
 .env.*
 !.env.example
+.env.signing.local
 *.pem
 *.key
 *.pfx
 *.p12
+apps/desktop/certs/*.pfx
+apps/desktop/certs/*.p12
 
 # Build outputs
 dist/
