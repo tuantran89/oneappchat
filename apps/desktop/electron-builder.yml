@@ -15,6 +15,10 @@ afterPack: ../../scripts/sign-win.cjs
 win:
   icon: build/icon.ico
   signAndEditExecutable: false
+  # Keep false while using a self-signed certificate so electron-updater does not reject
+  # updates on end-user machines lacking the self-signed root (SHA-512 via latest.yml remains active).
+  # Set to true once CSC_LINK/CSC_KEY_PASSWORD use a publicly trusted CA-issued certificate.
+  verifyUpdateCodeSignature: false
   signtoolOptions:
     signingHashAlgorithms:
       - sha256
