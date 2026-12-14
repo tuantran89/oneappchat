@@ -2,6 +2,8 @@
 
 OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android `io.onechatapp.mobile`) messaging and productivity workspace built with TypeScript, React 18, Tailwind CSS, Zustand, Electron `WebContentsView`, and Capacitor 6 + Jetpack WebKit `ProfileStore`. It brings 16 grouped built-in recipes—Zalo, Zalo OA, Messenger, Telegram, WhatsApp, Instagram, Gmail, Outlook, Google Calendar, Google Meet, Microsoft Teams, Google Drive, OneDrive, Slack, Discord, and custom HTTPS web apps—into one focused shell with true multi-account session isolation, split & 3-pane tiling, smart hibernation, a cross-service Shared Media Shelf, and TLS-pinned PC ↔ Android Local Wi-Fi QR Sync.
 
+![OneChatApp Desktop Workspace showing horizontal workspace tabs, readable service sidebar, and 2-column split view](docs/images/desktop-workspace.png)
+
 ## Key Features
 
 - **Built-in Service Recipes & Multi-Account Isolation**:
@@ -18,6 +20,14 @@ OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android 
   - **Same-Phone Native App Account Linker (`apps/mobile`)**: Detects installed native Android messengers (`Zalo`, `Telegram`, `WhatsApp`, `Microsoft Teams`, `Messenger`, `Discord`, `Slack`) via Play-compliant `<queries>` and links WebView accounts in 1–2 taps (`tg://login` / `discord.com/ra` QR token deep-links, auto-cleaned `MediaStore` Gallery QR handoff for Zalo, 8-char phone pairing for WhatsApp, and whitelisted `msauth://` Authenticator SSO).
 - **Security, Privacy & Play Store Readiness**:
   - Salted `scrypt` (Desktop) / `PBKDF2-HMAC-SHA256` + `BiometricPrompt` (Android) App Lock, Android `FLAG_SECURE` recent-apps shield, and dual Gradle flavors: **`sideload`** (`.apk`) and **`playstore`** (`.aab`, `targetSdk = 35` Android 15, 16 KB page-size safe, zero restricted storage/foreground permissions).
+
+## Screenshots
+
+| Desktop Split Workspace | Grouped Service Catalog (16 Recipes) |
+| :---: | :---: |
+| ![OneChatApp Desktop Workspace with Zalo and Telegram in 2-column split view](docs/images/desktop-workspace.png)<br>Horizontal workspace bar, readable 200px service sidebar, and live 2-column split view. | ![OneChatApp Service Catalog modal showing grouped built-in recipes](docs/images/service-catalog.png)<br>Friction-free Service Catalog grouped into Messaging, Email, Calendar & Meetings, Files, Team Chat, and Custom. |
+| **Quick Switcher & Command Center (`Ctrl+K`)** | **4-Shape Tile Layouts & Smart Hibernation** |
+| ![OneChatApp Ctrl+K Quick Switcher and Command Center overlay](docs/images/quick-switcher.png)<br>Instant fuzzy search across apps, workspaces, snippets, Shared Media Shelf files, FTS5 search, and quick commands. | ![OneChatApp 4-shape Tile Layout Popover over 3-pane workspace with Smart Hibernation card](docs/images/tile-layouts.png)<br>1-click 1-, 2-, and 3-pane tiling (`1-col`, `2-col`, `3-col`, `2-top-1-bottom`) paired with RAM-saving Smart Hibernation. |
 
 ## Prerequisites
 
@@ -59,6 +69,24 @@ pnpm mobile:aab:playstore
 # Run Playwright Electron E2E tests
 pnpm test:e2e
 ```
+
+## Windows Code Signing
+
+Windows Desktop builds (`pnpm package:win`) automatically sign `OneChatApp.exe`, the NSIS installer, and the Portable `.exe` with Authenticode SHA-256 and an RFC 3161 DigiCert timestamp (`http://timestamp.digicert.com`) via `scripts/sign-win.cjs` and `scripts/sign-win.ps1`. If no certificate is configured, packaging skips signing cleanly.
+
+```powershell
+# Generate a local RSA-3072 self-signed code signing certificate (exports gitignored .pfx + .env.signing.local)
+pnpm sign:cert:generate
+
+# Build and automatically sign Windows NSIS + Portable installers
+pnpm package:win
+
+# Manually sign one or more Windows binaries (.exe / .dll)
+pnpm sign:win -- apps/desktop/release/win-unpacked/OneChatApp.exe
+```
+
+- **Local secrets**: `.env.signing.local` and `apps/desktop/certs/*.pfx` are gitignored and must never be committed. Only the public certificate (`apps/desktop/certs/onechatapp-codesign.cer`) contains no private key.
+- **GitHub Actions CI**: Configure `WIN_CSC_LINK` (or `CSC_LINK`, base64-encoded `.pfx`) and `WIN_CSC_KEY_PASSWORD` (or `CSC_KEY_PASSWORD`) in repository secrets for `.github/workflows/release.yml`. When switching from a self-signed certificate to a CA-issued certificate, set `win.verifyUpdateCodeSignature: true` in `apps/desktop/electron-builder.yml`.
 
 ## Android Signing for Google Play Store (`.aab` & Release `.apk`)
 
