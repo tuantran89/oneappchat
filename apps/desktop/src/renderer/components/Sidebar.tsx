@@ -630,12 +630,22 @@ export function Sidebar(): React.ReactElement {
             type="button"
             role="menuitem"
             onClick={() => {
-              if (sleepingIds.includes(menuService.id)) {
-                wakeService(menuService.id);
-              } else {
-                hibernateService(menuService.id);
-              }
+              const targetId = menuService.id;
+              const wasSleeping = sleepingIds.includes(targetId);
+              const isVisibleInWorkspace =
+                activeWorkspace?.activeServiceId === targetId ||
+                activeWorkspace?.splitServiceId === targetId ||
+                activeWorkspace?.tertiaryServiceId === targetId;
               setMenuServiceId(null);
+              if (wasSleeping) {
+                wakeService(targetId).then(() => {
+                  if (!isVisibleInWorkspace) {
+                    selectService(targetId, false);
+                  }
+                });
+              } else {
+                hibernateService(targetId);
+              }
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left
               hover:bg-slate-100 dark:hover:bg-slate-800"

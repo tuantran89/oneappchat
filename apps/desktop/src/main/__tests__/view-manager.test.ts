@@ -1231,10 +1231,32 @@ describe('view-manager module', () => {
       freshZalo.webContents.emit('render-process-gone', {}, { reason: 'killed' });
       expect(vmgr.isLoaded('svc-zalo-work')).toBe(false);
 
-      // Overlay active skips restore work cleanly
+      // Hibernating and waking ignores stale render-process-gone from the closed view
+      vmgr.activate('svc-teams-work', 'svc-zalo-work', 0.5);
+      const beforeSleepZalo = createdViews[createdViews.length - 1];
+      expect(vmgr.hibernate('svc-zalo-work')).toBe(true);
+      expect(vmgr.wake('svc-zalo-work')).toBe(true);
+      const afterWakeZalo = createdViews[createdViews.length - 1];
+      expect(afterWakeZalo).not.toBe(beforeSleepZalo);
+      expect(afterWakeZalo.webContents.invalidate).toHaveBeenCalled();
+      expect(afterWakeZalo.webContents.focus).toHaveBeenCalled();
+
+      // Late abnormal exit on the old hibernated WebContents must NOT harm the woken view
+      beforeSleepZalo.webContents.emit('render-process-gone', {}, { reason: 'killed' });
+      expect(vmgr.isLoaded('svc-zalo-work')).toBe(true);
+      expect(vmgr.getWebContents('svc-zalo-work')).toBe(afterWakeZalo.webContents);
+
+      // did-finish-load and closing overlays invalidate active views to prevent blank frames
+      afterWakeZalo.webContents.invalidate.mockClear();
+      afterWakeZalo.webContents.emit('did-finish-load');
+      expect(afterWakeZalo.webContents.invalidate).toHaveBeenCalledTimes(1);
+
+      // Overlay active skips restore work cleanly; closing overlay invalidates active views
+      afterWakeZalo.webContents.invalidate.mockClear();
       vmgr.setOverlayActive(true);
       vmgr.handleWindowRestored();
       vmgr.setOverlayActive(false);
+      expect(afterWakeZalo.webContents.invalidate).toHaveBeenCalled();
 
       vmgr.destroyAll();
     } finally {

@@ -282,6 +282,7 @@ export function ChatViewport(): React.ReactElement {
     effectiveLayout,
     splitService?.id,
     tertiaryService?.id,
+    sleepingIds,
   ]);
 
   const startDragResize = (

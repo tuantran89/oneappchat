@@ -1241,10 +1241,19 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async wakeService(serviceId) {
+      if (get().contextMenuServiceId !== null) {
+        set({ contextMenuServiceId: null });
+        await get().syncOverlayState();
+      }
       await getBridge().views.wake(serviceId);
-      set((state) => ({
-        sleepingIds: state.sleepingIds.filter((id) => id !== serviceId),
-      }));
+      set((state) => {
+        const serviceLoadErrors = { ...state.serviceLoadErrors };
+        delete serviceLoadErrors[serviceId];
+        return {
+          sleepingIds: state.sleepingIds.filter((id) => id !== serviceId),
+          serviceLoadErrors,
+        };
+      });
     },
 
     async setServiceZoom(serviceId, factor) {

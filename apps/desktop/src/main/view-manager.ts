@@ -759,6 +759,9 @@ export class ViewManager {
   public setOverlayActive(active: boolean): void {
     this.overlayActive = active;
     this.layoutViews();
+    if (!active && !this.forceHidden) {
+      this.invalidateActiveViews();
+    }
   }
 
   /**
@@ -890,7 +893,7 @@ export class ViewManager {
    */
   public reload(serviceId: string, ignoreCache = false): boolean {
     const managed = this.views.get(serviceId);
-    if (!managed || managed.view.webContents.isDestroyed()) {
+    if (!managed || !managed.view.webContents || managed.view.webContents.isDestroyed()) {
       return false;
     }
 
@@ -980,16 +983,32 @@ export class ViewManager {
       return false;
     }
 
+    this.crashRecoveryHistory.delete(serviceId);
     const wasSleeping = this.sleepingIds.delete(serviceId);
     if (wasSleeping) {
       this.emitHibernationState();
     }
+    this.onServiceLoadFailureChanged?.(serviceId, false);
 
     const managed = this.ensureViewForServiceId(serviceId);
     if (managed) {
       managed.lastActiveAt = Date.now();
+      managed.loadFailed = false;
+      managed.crashed = false;
     }
     this.layoutViews();
+
+    const wc = managed?.view.webContents;
+    if (!this.overlayActive && !this.forceHidden && wc && !wc.isDestroyed()) {
+      if (this.attachedIds.has(serviceId)) {
+        if (typeof wc.invalidate === 'function') {
+          wc.invalidate();
+        }
+        if (typeof wc.focus === 'function') {
+          wc.focus();
+        }
+      }
+    }
     return true;
   }
 
@@ -1002,7 +1021,7 @@ export class ViewManager {
    */
   public setZoom(serviceId: string, zoomFactor: number): boolean {
     const managed = this.views.get(serviceId);
-    if (!managed || managed.view.webContents.isDestroyed()) {
+    if (!managed || !managed.view.webContents || managed.view.webContents.isDestroyed()) {
       return false;
     }
 
@@ -1020,7 +1039,7 @@ export class ViewManager {
    */
   public setAudioMuted(serviceId: string, muted: boolean): boolean {
     const managed = this.views.get(serviceId);
-    if (!managed || managed.view.webContents.isDestroyed()) {
+    if (!managed || !managed.view.webContents || managed.view.webContents.isDestroyed()) {
       return false;
     }
 
@@ -1038,7 +1057,7 @@ export class ViewManager {
    */
   public async setCustomCss(serviceId: string, css: string): Promise<boolean> {
     const managed = this.views.get(serviceId);
-    if (!managed || managed.view.webContents.isDestroyed()) {
+    if (!managed || !managed.view.webContents || managed.view.webContents.isDestroyed()) {
       return false;
     }
 
@@ -1124,7 +1143,7 @@ export class ViewManager {
    */
   public stopFindInPage(serviceId: string): boolean {
     const managed = this.views.get(serviceId);
-    if (!managed || managed.view.webContents.isDestroyed()) {
+    if (!managed || !managed.view.webContents || managed.view.webContents.isDestroyed()) {
       return false;
     }
 
@@ -1416,7 +1435,8 @@ export class ViewManager {
 
     config.services.forEach((service) => {
       const managed = this.views.get(service.id);
-      if (!managed || managed.view.webContents.isDestroyed()) {
+      const wc = managed?.view.webContents;
+      if (!managed || !wc || wc.isDestroyed()) {
         return;
       }
 
@@ -1514,7 +1534,7 @@ export class ViewManager {
    */
   public isSenderForService(senderId: number, serviceId: string): boolean {
     const managed = this.views.get(serviceId);
-    if (!managed || managed.view.webContents.isDestroyed()) {
+    if (!managed || !managed.view.webContents || managed.view.webContents.isDestroyed()) {
       return false;
     }
     return managed.view.webContents.id === senderId;
@@ -1643,7 +1663,9 @@ export class ViewManager {
     this.views.forEach((managed, serviceId) => {
       const wc = managed.view.webContents;
       const isMuted =
-        !wc.isDestroyed() && typeof wc.isAudioMuted === 'function' ? wc.isAudioMuted() : false;
+        wc && !wc.isDestroyed() && typeof wc.isAudioMuted === 'function'
+          ? wc.isAudioMuted()
+          : false;
       map[serviceId] = {
         isAudible: this.activeAudioIds.has(serviceId),
         isMuted,
@@ -1661,7 +1683,7 @@ export class ViewManager {
     const pids: Record<string, number> = {};
     this.views.forEach((managed, serviceId) => {
       const wc = managed.view.webContents;
-      if (!wc.isDestroyed() && typeof wc.getOSProcessId === 'function') {
+      if (wc && !wc.isDestroyed() && typeof wc.getOSProcessId === 'function') {
         const pid = wc.getOSProcessId();
         if (typeof pid === 'number' && Number.isFinite(pid) && pid > 0) {
           pids[serviceId] = pid;
@@ -1696,6 +1718,9 @@ export class ViewManager {
 
   private static isManagedViewCrashed(managed: ManagedView): boolean {
     const wc = managed.view.webContents;
+    if (!wc) {
+      return true;
+    }
     return Boolean(
       managed.crashed ||
         (typeof wc.isCrashed === 'function' && wc.isCrashed()),
@@ -1787,10 +1812,13 @@ export class ViewManager {
    */
   private ensureViewForServiceId(serviceId: string): ManagedView | null {
     const existing = this.views.get(serviceId);
-    if (existing && !existing.view.webContents.isDestroyed()) {
+    const existingWc = existing?.view.webContents;
+    if (existing && existingWc && !existingWc.isDestroyed()) {
       if (!ViewManager.isManagedViewCrashed(existing)) {
         return existing;
       }
+      this.destroyView(serviceId);
+    } else if (existing) {
       this.destroyView(serviceId);
     }
 
@@ -1912,6 +1940,10 @@ export class ViewManager {
     };
 
     webContents.on('render-process-gone', (_event, details) => {
+      // Ignore stale events from a previously hibernated/destroyed WebContents.
+      if (this.views.get(service.id) !== managed) {
+        return;
+      }
       if (details?.reason === 'clean-exit') {
         return;
       }
@@ -1927,6 +1959,19 @@ export class ViewManager {
         return;
       }
       this.recoverCrashedView(service.id);
+    });
+
+    webContents.on('did-finish-load', () => {
+      if (
+        this.views.get(service.id) === managed &&
+        this.attachedIds.has(service.id) &&
+        !this.overlayActive &&
+        !this.forceHidden &&
+        !webContents.isDestroyed() &&
+        typeof webContents.invalidate === 'function'
+      ) {
+        webContents.invalidate();
+      }
     });
 
     if (recipe.id === 'messenger') {
@@ -2199,7 +2244,7 @@ export class ViewManager {
     }
 
     const wc = managed.view.webContents;
-    if (!wc.isDestroyed()) {
+    if (wc && !wc.isDestroyed()) {
       wc.close();
     }
   }
@@ -2212,7 +2257,7 @@ export class ViewManager {
     }
     managed.lastPaneWidth = paneWidth;
     const wc = managed.view.webContents;
-    if (wc.isDestroyed()) {
+    if (!wc || wc.isDestroyed()) {
       return;
     }
     const config = this.getConfig();
