@@ -214,6 +214,9 @@ export function ChatViewport(): React.ReactElement {
       return;
     }
     const rect = el.getBoundingClientRect();
+    if (document.hidden && (rect.width <= 0 || rect.height <= 0)) {
+      return;
+    }
     const bounds = computeTileBounds(
       {
         x: Math.round(rect.x),
@@ -247,7 +250,16 @@ export function ChatViewport(): React.ReactElement {
     publishBounds();
 
     const handleResize = (): void => publishBounds();
+    const handleVisibilityChange = (): void => {
+      if (!document.hidden) {
+        publishBounds();
+        if (typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(() => publishBounds());
+        }
+      }
+    };
     window.addEventListener('resize', handleResize);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(() => publishBounds());
@@ -255,11 +267,13 @@ export function ChatViewport(): React.ReactElement {
       return () => {
         observer.disconnect();
         window.removeEventListener('resize', handleResize);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
       };
     }
 
     return () => {
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [
     publishBounds,
@@ -332,7 +346,7 @@ export function ChatViewport(): React.ReactElement {
           data-testid={`service-load-error-${service.id}`}
         >
           <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-            {t('Messenger could not load.')}
+            {`${service.name} ${t('could not load.')}`}
           </p>
           <button
             type="button"

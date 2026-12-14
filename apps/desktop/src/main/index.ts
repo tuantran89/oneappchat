@@ -468,6 +468,23 @@ function createMainWindow(): void {
     autoLockTimer.unref();
   }
 
+  const handleWindowRestored = (): void => {
+    viewManager?.handleWindowRestored();
+  };
+  const handleChildProcessGone = (
+    _event: Electron.Event,
+    details: Electron.Details,
+  ): void => {
+    if (details.type === 'GPU') {
+      viewManager?.handleWindowRestored();
+    }
+  };
+  mainWindow.on('restore', handleWindowRestored);
+  mainWindow.on('show', handleWindowRestored);
+  powerMonitor.on('resume', handleWindowRestored);
+  powerMonitor.on('unlock-screen', handleWindowRestored);
+  app.on('child-process-gone', handleChildProcessGone);
+
   mainWindow.on('close', (event) => {
     if (!isQuitting && configStore.get().settings.minimizeToTray) {
       event.preventDefault();
@@ -476,6 +493,9 @@ function createMainWindow(): void {
   });
 
   mainWindow.on('closed', () => {
+    powerMonitor.removeListener('resume', handleWindowRestored);
+    powerMonitor.removeListener('unlock-screen', handleWindowRestored);
+    app.removeListener('child-process-gone', handleChildProcessGone);
     clearInterval(autoLockTimer);
     hibernationManager.stop();
     metricsMonitor.stop();

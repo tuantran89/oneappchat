@@ -286,6 +286,7 @@ export const vi = {
   "Backup export failed": "Xuất sao lưu thất bại",
   "Backup restore failed": "Khôi phục thất bại",
   "Messenger could not load.": "Không tải được Messenger.",
+  "could not load.": "không tải được.",
   "Settings": "Cài đặt",
   "Close settings": "Đóng Cài đặt",
   "Close settings backdrop": "Đóng nền cài đặt",

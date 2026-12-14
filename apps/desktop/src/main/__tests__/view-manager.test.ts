@@ -46,6 +46,8 @@ interface MockWebContents extends EventEmitter {
   close: jest.Mock;
   copyImageAt: jest.Mock;
   paste: jest.Mock;
+  isCrashed: jest.Mock;
+  invalidate: jest.Mock;
 }
 
 interface MockWebContentsViewInstance {
@@ -54,6 +56,7 @@ interface MockWebContentsViewInstance {
   bounds: { x: number; y: number; width: number; height: number };
   visible: boolean;
   setBounds: jest.Mock;
+  getBounds: jest.Mock;
   setVisible: jest.Mock;
 }
 
@@ -120,6 +123,8 @@ function createMockWebContentsView(options: Record<string, unknown>): MockWebCon
     }),
     copyImageAt: jest.fn(),
     paste: jest.fn(),
+    isCrashed: jest.fn(() => false),
+    invalidate: jest.fn(),
   });
   nextWcId += 1;
 
@@ -136,6 +141,7 @@ function createMockWebContentsView(options: Record<string, unknown>): MockWebCon
     setBounds: jest.fn((next: { x: number; y: number; width: number; height: number }) => {
       instance.bounds = next;
     }),
+    getBounds: jest.fn(() => instance.bounds),
     setVisible: jest.fn((v: boolean) => {
       instance.visible = v;
     }),
@@ -1139,5 +1145,100 @@ describe('view-manager module', () => {
     expect(teamsView.webContents.copyImageAt).toHaveBeenCalledTimes(3);
 
     vmgr.destroyAll();
+  });
+
+  it('preserves bounds on minimize, recovers crashed panes on restore, repaints active views, and bounds crash loops', () => {
+    jest.useFakeTimers();
+    try {
+      const config = createDefaultConfig();
+      let minimized = false;
+      let visible = true;
+      const onServiceLoadFailureChanged = jest.fn();
+      const contentView = {
+        addChildView: jest.fn(),
+        removeChildView: jest.fn(),
+      };
+      const mainWindow = {
+        isDestroyed: () => false,
+        isMinimized: () => minimized,
+        isVisible: () => visible,
+        contentView,
+      } as unknown as BrowserWindow;
+
+      const vmgr = new ViewManager({
+        mainWindow,
+        servicePreloadPath: '/preload/service.js',
+        getConfig: () => config,
+        clipboardBridge: new ClipboardBridge(tmpDir),
+        downloadsDir: tmpDir,
+        onServiceLoadFailureChanged,
+      });
+
+      vmgr.setBounds({ x: 68, y: 74, width: 1004, height: 700 });
+      vmgr.activate('svc-teams-work', 'svc-zalo-work', 0.5);
+      expect(createdViews).toHaveLength(2);
+      const [teamsView, zaloView] = createdViews;
+      expect(zaloView.bounds.width).toBe(500);
+
+      // Minimizing emits 0x0 bounds: preserve valid bounds and do NOT detach views
+      minimized = true;
+      contentView.removeChildView.mockClear();
+      vmgr.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      expect(contentView.removeChildView).not.toHaveBeenCalled();
+      expect(zaloView.bounds.width).toBe(500);
+
+      // clean-exit is ignored; OOM crash on Zalo while minimized defers recovery until restore
+      teamsView.webContents.emit('render-process-gone', {}, { reason: 'clean-exit' });
+      zaloView.webContents.emit('render-process-gone', {}, { reason: 'oom' });
+      expect(createdViews).toHaveLength(2);
+
+      // Restoring window recovers crashed Zalo view and repaints + nudges both active views
+      minimized = false;
+      visible = true;
+      vmgr.handleWindowRestored();
+      expect(createdViews).toHaveLength(3);
+      const recoveredZalo = createdViews[2];
+      expect(teamsView.webContents.invalidate).toHaveBeenCalled();
+      expect(recoveredZalo.webContents.invalidate).toHaveBeenCalled();
+
+      recoveredZalo.setBounds.mockClear();
+      jest.advanceTimersByTime(150);
+      expect(recoveredZalo.setBounds).toHaveBeenCalledWith(
+        expect.objectContaining({ width: 499 }),
+      );
+      expect(recoveredZalo.setBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ width: 500 }),
+      );
+
+      // Second crash while visible auto-recovers (2/2 within 60s budget)
+      recoveredZalo.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+      expect(createdViews).toHaveLength(4);
+      const recoveredZalo2 = createdViews[3];
+
+      // Third crash within 60s trips the circuit breaker and surfaces load-failure card
+      recoveredZalo2.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+      expect(createdViews).toHaveLength(4);
+      expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith('svc-zalo-work', true);
+
+      // Manual reload resets crash budget and recreates a fresh view cleanly
+      expect(vmgr.reload('svc-zalo-work')).toBe(true);
+      expect(createdViews).toHaveLength(5);
+      expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith('svc-zalo-work', false);
+
+      // Crashing an inactive background service destroys it so next activation loads fresh
+      const freshZalo = createdViews[4];
+      vmgr.activate('svc-teams-work', null);
+      freshZalo.webContents.emit('render-process-gone', {}, { reason: 'killed' });
+      expect(vmgr.isLoaded('svc-zalo-work')).toBe(false);
+
+      // Overlay active skips restore work cleanly
+      vmgr.setOverlayActive(true);
+      vmgr.handleWindowRestored();
+      vmgr.setOverlayActive(false);
+
+      vmgr.destroyAll();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -83,6 +83,7 @@ interface ManagedView {
   customCssKey: string | null;
   appliedCompact?: 'en' | 'vi' | false;
   loadFailed?: boolean;
+  crashed?: boolean;
   lastPaneWidth?: number;
   lastActiveAt: number;
   detachContextMenu: () => void;
@@ -635,6 +636,10 @@ export class ViewManager {
 
   private readonly healedBrowserGateIds = new Set<string>();
 
+  private readonly crashRecoveryHistory = new Map<string, number[]>();
+
+  private restoreRepaintTimer: NodeJS.Timeout | null = null;
+
   private activePrimaryId: string | null = null;
 
   private activeSecondaryId: string | null = null;
@@ -711,6 +716,15 @@ export class ViewManager {
       return;
     }
 
+    if (
+      (primary.width <= 0 || primary.height <= 0) &&
+      this.isWindowHiddenOrMinimized()
+    ) {
+      // Preserve last valid bounds while minimized/hidden on Windows so restoring
+      // from taskbar does not clobber pane rects or detach native child views.
+      return;
+    }
+
     this.viewport = {
       x: primary.x,
       y: primary.y,
@@ -755,6 +769,45 @@ export class ViewManager {
   public setForceHidden(hidden: boolean): void {
     this.forceHidden = hidden;
     this.layoutViews();
+  }
+
+  /**
+   * Recovers crashed active panes and forces a Chromium Viz compositor repaint
+   * after the window is restored from taskbar/tray, system sleep, or a GPU reset.
+   */
+  public handleWindowRestored(): void {
+    if (this.mainWindow.isDestroyed() || this.overlayActive || this.forceHidden) {
+      return;
+    }
+
+    this.getVisibleNonSleepingIds().forEach((serviceId) => {
+      const managed = this.views.get(serviceId);
+      if (managed && ViewManager.isManagedViewCrashed(managed)) {
+        this.recoverCrashedView(serviceId);
+      }
+    });
+
+    this.layoutViews();
+    this.invalidateActiveViews();
+
+    if (this.restoreRepaintTimer) {
+      clearTimeout(this.restoreRepaintTimer);
+    }
+    this.restoreRepaintTimer = setTimeout(() => {
+      this.restoreRepaintTimer = null;
+      if (
+        this.mainWindow.isDestroyed() ||
+        this.overlayActive ||
+        this.forceHidden ||
+        this.isWindowHiddenOrMinimized()
+      ) {
+        return;
+      }
+      this.nudgeAndInvalidateActiveViews();
+    }, 120);
+    if (typeof this.restoreRepaintTimer.unref === 'function') {
+      this.restoreRepaintTimer.unref();
+    }
   }
 
   /**
@@ -839,6 +892,14 @@ export class ViewManager {
     const managed = this.views.get(serviceId);
     if (!managed || managed.view.webContents.isDestroyed()) {
       return false;
+    }
+
+    if (ViewManager.isManagedViewCrashed(managed)) {
+      this.crashRecoveryHistory.delete(serviceId);
+      this.destroyView(serviceId);
+      this.ensureViewForServiceId(serviceId);
+      this.layoutViews();
+      return true;
     }
 
     if (managed.loadFailed) {
@@ -1612,10 +1673,99 @@ export class ViewManager {
 
   /** Destroys all managed views on application shutdown. */
   public destroyAll(): void {
+    if (this.restoreRepaintTimer) {
+      clearTimeout(this.restoreRepaintTimer);
+      this.restoreRepaintTimer = null;
+    }
     Array.from(this.views.keys()).forEach((serviceId) => {
       this.destroyView(serviceId);
     });
     this.attachedIds.clear();
+  }
+
+  private isWindowHiddenOrMinimized(): boolean {
+    if (this.mainWindow.isDestroyed()) {
+      return true;
+    }
+    const minimized =
+      typeof this.mainWindow.isMinimized === 'function' && this.mainWindow.isMinimized();
+    const hidden =
+      typeof this.mainWindow.isVisible === 'function' && !this.mainWindow.isVisible();
+    return minimized || hidden;
+  }
+
+  private static isManagedViewCrashed(managed: ManagedView): boolean {
+    const wc = managed.view.webContents;
+    return Boolean(
+      managed.crashed ||
+        (typeof wc.isCrashed === 'function' && wc.isCrashed()),
+    );
+  }
+
+  private getVisibleNonSleepingIds(): string[] {
+    return [this.activePrimaryId, this.activeSecondaryId, this.activeTertiaryId].filter(
+      (id): id is string => typeof id === 'string' && id.length > 0 && !this.sleepingIds.has(id),
+    );
+  }
+
+  /**
+   * Recovers a crashed service view while bounding automatic restarts to 2 per 60s
+   * to avoid infinite crash loops; beyond the budget, surfaces the Reload fallback card.
+   */
+  private recoverCrashedView(serviceId: string): boolean {
+    const now = Date.now();
+    const recent = (this.crashRecoveryHistory.get(serviceId) ?? []).filter(
+      (ts) => now - ts < 60_000,
+    );
+    if (recent.length >= 2) {
+      const managed = this.views.get(serviceId);
+      if (managed) {
+        this.setLoadFailure(managed, true);
+      }
+      return false;
+    }
+    this.crashRecoveryHistory.set(serviceId, [...recent, now]);
+    this.destroyView(serviceId);
+    this.ensureViewForServiceId(serviceId);
+    this.layoutViews();
+    return true;
+  }
+
+  private invalidateActiveViews(): void {
+    this.getVisibleNonSleepingIds().forEach((serviceId) => {
+      const managed = this.views.get(serviceId);
+      const wc = managed?.view.webContents;
+      if (wc && !wc.isDestroyed() && typeof wc.invalidate === 'function') {
+        wc.invalidate();
+      }
+    });
+  }
+
+  private nudgeAndInvalidateActiveViews(): void {
+    this.layoutViews();
+    this.getVisibleNonSleepingIds().forEach((serviceId) => {
+      const managed = this.views.get(serviceId);
+      if (!managed || managed.loadFailed || !this.attachedIds.has(serviceId)) {
+        return;
+      }
+      const wc = managed.view.webContents;
+      if (wc.isDestroyed()) {
+        return;
+      }
+      if (typeof managed.view.getBounds === 'function') {
+        const current = managed.view.getBounds();
+        if (current && current.width > 1 && current.height > 1) {
+          managed.view.setBounds({
+            ...current,
+            width: current.width - 1,
+          });
+          managed.view.setBounds(current);
+        }
+      }
+      if (typeof wc.invalidate === 'function') {
+        wc.invalidate();
+      }
+    });
   }
 
   /** Emits the latest HibernationMap to subscribers. */
@@ -1638,7 +1788,10 @@ export class ViewManager {
   private ensureViewForServiceId(serviceId: string): ManagedView | null {
     const existing = this.views.get(serviceId);
     if (existing && !existing.view.webContents.isDestroyed()) {
-      return existing;
+      if (!ViewManager.isManagedViewCrashed(existing)) {
+        return existing;
+      }
+      this.destroyView(serviceId);
     }
 
     const service = this.findService(serviceId);
@@ -1758,6 +1911,24 @@ export class ViewManager {
       detachShortcuts,
     };
 
+    webContents.on('render-process-gone', (_event, details) => {
+      if (details?.reason === 'clean-exit') {
+        return;
+      }
+      managed.crashed = true;
+      const isVisiblePane =
+        !this.sleepingIds.has(service.id) &&
+        [this.activePrimaryId, this.activeSecondaryId, this.activeTertiaryId].includes(service.id);
+      if (!isVisiblePane) {
+        this.destroyView(service.id);
+        return;
+      }
+      if (this.isWindowHiddenOrMinimized()) {
+        return;
+      }
+      this.recoverCrashedView(service.id);
+    });
+
     if (recipe.id === 'messenger') {
       webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
         if (isMainFrame && errorCode !== -3) {
@@ -1769,7 +1940,6 @@ export class ViewManager {
           this.setLoadFailure(managed, statusCode >= 400);
         }
       });
-      webContents.on('render-process-gone', () => this.setLoadFailure(managed, true));
     }
 
     const effectiveMuted = Boolean(service.isMuted || service.audioMuted || workspace?.isMuted);
