@@ -132,8 +132,9 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       onQuit,
     });
 
-    // Updating unread count before init is safe
+    // Updating unread count & language before init is safe
     trayMgr.updateUnreadCount(2);
+    trayMgr.setLanguage(undefined);
 
     trayMgr.init();
     trayMgr.init(); // idempotent

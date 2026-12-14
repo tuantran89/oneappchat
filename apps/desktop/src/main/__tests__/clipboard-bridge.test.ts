@@ -141,6 +141,14 @@ describe('clipboard-bridge module', () => {
     );
 
     jest.clearAllMocks();
+    writeFileToOsClipboard(imgPath, 'darwin');
+    expect(mockClipboardWriteImage).toHaveBeenCalledTimes(1);
+    expect(mockClipboardWriteBuffer).toHaveBeenCalledWith(
+      'NSFilenamesPboardType',
+      expect.any(Buffer),
+    );
+
+    jest.clearAllMocks();
     writeFileToOsClipboard(pdfPath, 'darwin');
     expect(mockClipboardWriteBuffer).toHaveBeenCalledWith(
       'NSFilenamesPboardType',
@@ -154,10 +162,41 @@ describe('clipboard-bridge module', () => {
     expect(() => writeFileToOsClipboard(path.join(downloadsDir, 'nope.pdf'), 'win32')).toThrow();
   });
 
-  it('copies image from view, pins PNG to staged shelf, and forwards to split pane', () => {
+  it('transcodes .webp images to a temporary PNG bitmap on Windows while keeping the original file in CF_HDROP', () => {
+    const webpPath = path.join(downloadsDir, 'sticker.webp');
+    fs.writeFileSync(webpPath, Buffer.from([1, 2, 3]));
+    let seenBitmapPath = '';
+    mockExecFileSync.mockImplementationOnce(
+      (_cmd: string, _args: string[], opts: { env: Record<string, string> }) => {
+        seenBitmapPath = opts.env.ONECHAT_CLIPBOARD_IMAGE_FILE;
+        expect(opts.env.ONECHAT_CLIPBOARD_FILE).toBe(webpPath);
+        expect(opts.env.ONECHAT_CLIPBOARD_IMAGE).toBe('1');
+        expect(seenBitmapPath.endsWith('.png')).toBe(true);
+        expect(fs.existsSync(seenBitmapPath)).toBe(true);
+      },
+    );
+
+    writeFileToOsClipboard(webpPath, 'win32');
+    expect(mockExecFileSync).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(seenBitmapPath)).toBe(false);
+
+    // Fallback when nativeImage cannot decode WebP: still sends CF_HDROP without crashing
+    mockExecFileSync.mockClear();
+    mockCreateFromPath.mockReturnValueOnce(createMockNativeImage(true));
+    writeFileToOsClipboard(webpPath, 'win32');
+    expect(mockExecFileSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('copies image from view asynchronously, waits for copyImageAt, pins PNG to shelf, and focuses + pastes in split pane', async () => {
     const onChange = jest.fn();
     const bridge = new ClipboardBridge(tmpDir, onChange);
     expect(bridge.getStagedDir()).toContain('shared-shelf');
+
+    // Simulate Chromium async copyImageAt: clipboard starts empty, then populates on poll #2
+    mockClipboardReadImage
+      .mockReturnValueOnce(createMockNativeImage(true))
+      .mockReturnValueOnce(createMockNativeImage(true))
+      .mockReturnValue(createMockNativeImage(false));
 
     const sourceWc = {
       copyImageAt: jest.fn(),
@@ -167,10 +206,11 @@ describe('clipboard-bridge module', () => {
     const targetWc = {
       focus: jest.fn(),
       paste: jest.fn(),
+      executeJavaScript: jest.fn(async () => true),
       isDestroyed: () => false,
     } as unknown as WebContents;
 
-    const result = bridge.copyImageFromView(sourceWc, 120, 240, {
+    const result = await bridge.copyImageFromView(sourceWc, 120, 240, {
       pinToShelf: true,
       forwardToWc: targetWc,
       sourceServiceId: 'svc-zalo',
@@ -179,6 +219,7 @@ describe('clipboard-bridge module', () => {
 
     expect(sourceWc.copyImageAt).toHaveBeenCalledWith(120, 240);
     expect(targetWc.focus).toHaveBeenCalledTimes(1);
+    expect(targetWc.executeJavaScript).toHaveBeenCalledTimes(1);
     expect(targetWc.paste).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(true);
     expect(result.item).toBeDefined();
@@ -190,9 +231,15 @@ describe('clipboard-bridge module', () => {
     // Re-instantiating loads persisted manifest cleanly
     const reloadedBridge = new ClipboardBridge(tmpDir);
     expect(reloadedBridge.list()).toHaveLength(1);
+
+    // When clipboard image stays empty, copyImageFromView resolves ok: false cleanly
+    mockClipboardReadImage.mockReturnValue(createMockNativeImage(true));
+    const emptyResult = await bridge.copyImageFromView(sourceWc, 10, 10, { pinToShelf: true });
+    expect(emptyResult.ok).toBe(false);
+    expect(emptyResult.item).toBeUndefined();
   });
 
-  it('handles CRUD, edge cases, native drag, and NEVER deletes user Downloads files', () => {
+  it('handles CRUD, edge cases, native drag, and NEVER deletes user Downloads files', async () => {
     const bridge = new ClipboardBridge(tmpDir);
     const userDownload = path.join(downloadsDir, 'contract.xlsx');
     const userPhoto = path.join(downloadsDir, 'pic.jpg');
@@ -211,7 +258,7 @@ describe('clipboard-bridge module', () => {
     expect(photoItem.kind).toBe('photo');
 
     const sourceWc = { copyImageAt: jest.fn(), isDestroyed: () => false } as unknown as WebContents;
-    const pinned = bridge.copyImageFromView(sourceWc, 10, 20, { pinToShelf: true }).item!;
+    const pinned = (await bridge.copyImageFromView(sourceWc, 10, 20, { pinToShelf: true })).item!;
     expect(fs.existsSync(pinned.filePath)).toBe(true);
 
     // Paste item to live & destroyed webContents
@@ -248,14 +295,14 @@ describe('clipboard-bridge module', () => {
 
     // Clear with both user file & staged file
     bridge.addFile(userDownload);
-    const pinned2 = bridge.copyImageFromView(sourceWc, 1, 1, { pinToShelf: true }).item!;
+    const pinned2 = (await bridge.copyImageFromView(sourceWc, 1, 1, { pinToShelf: true })).item!;
     bridge.clear();
     expect(bridge.list()).toHaveLength(0);
     expect(fs.existsSync(userDownload)).toBe(true);
     expect(fs.existsSync(pinned2.filePath)).toBe(false);
   });
 
-  it('auto-prunes missing files, staged files older than 7 days, and enforces 50-item cap', () => {
+  it('auto-prunes missing files, staged files older than 7 days, and enforces 50-item cap', async () => {
     const bridge = new ClipboardBridge(tmpDir);
     const sourceWc = { copyImageAt: jest.fn(), isDestroyed: () => false } as unknown as WebContents;
 
@@ -274,7 +321,7 @@ describe('clipboard-bridge module', () => {
     expect(bridge.list().some((i) => i.filePath === firstFile)).toBe(false);
 
     // Pin a staged photo, then prune with future clock (+8 days)
-    const staged = bridge.copyImageFromView(sourceWc, 5, 5, { pinToShelf: true }).item!;
+    const staged = (await bridge.copyImageFromView(sourceWc, 5, 5, { pinToShelf: true })).item!;
     expect(fs.existsSync(staged.filePath)).toBe(true);
 
     bridge.prune(Date.now() + MAX_STAGED_AGE_MS + 60_000);

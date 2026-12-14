@@ -42,6 +42,7 @@ interface MockWebContents extends EventEmitter {
   executeJavaScript: jest.Mock;
   capturePage: jest.Mock;
   getURL: jest.Mock;
+  getOSProcessId: jest.Mock;
   close: jest.Mock;
   copyImageAt: jest.Mock;
   paste: jest.Mock;
@@ -113,6 +114,7 @@ function createMockWebContentsView(options: Record<string, unknown>): MockWebCon
       }),
     ),
     getURL: jest.fn(() => 'https://chat.zalo.me/'),
+    getOSProcessId: jest.fn(() => 4242),
     close: jest.fn(() => {
       wc.destroyed = true;
     }),
@@ -1042,6 +1044,99 @@ describe('view-manager module', () => {
     // Locked/forceHidden returns empty preview map
     vmgr.setForceHidden(true);
     expect(await vmgr.captureActivePreviews()).toEqual({});
+
+    vmgr.destroyAll();
+  });
+
+  it('focuses activated primary view and allows redirected recipe draft origins while blocking auth hosts', async () => {
+    const config = createDefaultConfig();
+    const teamsService = config.services.find((s) => s.recipeId === 'teams')!;
+    teamsService.url = 'https://teams.cloud.microsoft/';
+
+    const contentView = {
+      addChildView: jest.fn(),
+      removeChildView: jest.fn(),
+    };
+    const mainWindow = {
+      isDestroyed: () => false,
+      contentView,
+    } as unknown as BrowserWindow;
+
+    const vmgr = new ViewManager({
+      mainWindow,
+      servicePreloadPath: '/preload/service.js',
+      getConfig: () => config,
+      clipboardBridge: new ClipboardBridge(tmpDir),
+      downloadsDir: tmpDir,
+    });
+
+    vmgr.setBounds({ x: 0, y: 0, width: 1000, height: 700 });
+    vmgr.activate(teamsService.id);
+    const [teamsView] = createdViews;
+    expect(teamsView.webContents.focus).toHaveBeenCalledTimes(1);
+
+    // Overlay active suppresses stealing focus from the shell modal
+    teamsView.webContents.focus.mockClear();
+    vmgr.setOverlayActive(true);
+    vmgr.activate(teamsService.id);
+    expect(teamsView.webContents.focus).not.toHaveBeenCalled();
+    vmgr.setOverlayActive(false);
+
+    // Redirected recipe host (teams.microsoft.com) is accepted for draft insertion
+    teamsView.webContents.getURL.mockReturnValue('https://teams.microsoft.com/v2/');
+    teamsView.webContents.executeJavaScript.mockResolvedValueOnce(true);
+    expect(await vmgr.insertText(teamsService.id, 'Hello Teams')).toBe(true);
+
+    // SSO login host (login.microsoftonline.com) is blocked even though it is in allowedAuthHosts
+    teamsView.webContents.getURL.mockReturnValue('https://login.microsoftonline.com/common/oauth2');
+    expect(await vmgr.insertText(teamsService.id, 'Do not type on SSO')).toBe(false);
+
+    // Unrelated external host, invalid URL, and non-HTTP URL are blocked
+    teamsView.webContents.getURL.mockReturnValue('https://untrusted.example.com/');
+    expect(await vmgr.insertText(teamsService.id, 'Do not type external')).toBe(false);
+    teamsView.webContents.getURL.mockReturnValue('data:text/html,<h1>Hi</h1>');
+    expect(await vmgr.insertText(teamsService.id, 'Do not type data URL')).toBe(false);
+    teamsView.webContents.getURL.mockReturnValue('not-a-valid-url');
+    expect(await vmgr.insertText(teamsService.id, 'Do not type bad URL')).toBe(false);
+    expect(await vmgr.insertShelfItem(teamsService.id, 'missing-item')).toBe(false);
+
+    // getLoadedProcessIds reports live renderer PIDs
+    expect(vmgr.getLoadedProcessIds()).toEqual({ [teamsService.id]: 4242 });
+
+    // Context-menu photo actions invoke ClipboardBridge asynchronously
+    const { Menu } = jest.requireMock('electron') as {
+      Menu: { buildFromTemplate: jest.Mock };
+    };
+    const zaloService = config.services.find((s) => s.recipeId === 'zalo')!;
+    vmgr.activate(teamsService.id, zaloService.id, 0.5);
+    Menu.buildFromTemplate.mockClear();
+    teamsView.webContents.emit('context-menu', {}, {
+      mediaType: 'image',
+      x: 24,
+      y: 36,
+      isEditable: false,
+      selectionText: '',
+      linkURL: '',
+      misspelledWord: '',
+      dictionarySuggestions: [],
+      editFlags: {
+        canCut: false,
+        canCopy: false,
+        canPaste: false,
+        canSelectAll: false,
+      },
+    });
+    const template = Menu.buildFromTemplate.mock.calls[0]?.[0] as Array<{
+      label?: string;
+      click?: () => void;
+    }>;
+    expect(Array.isArray(template)).toBe(true);
+    expect(template.length).toBeGreaterThanOrEqual(3);
+    template[0]?.click?.();
+    template[1]?.click?.();
+    template[2]?.click?.();
+    expect(teamsView.webContents.copyImageAt).toHaveBeenCalledWith(24, 36);
+    expect(teamsView.webContents.copyImageAt).toHaveBeenCalledTimes(3);
 
     vmgr.destroyAll();
   });

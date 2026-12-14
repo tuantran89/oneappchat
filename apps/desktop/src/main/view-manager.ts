@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { BrowserWindow, WebContents, WebContentsView, session } from 'electron';
 import {
   AppConfig,
+  COMMON_SSO_AUTH_HOSTS,
   DesktopLoginQrSnapshot,
   DownloadRecord,
   FindInPageOptions,
@@ -28,6 +29,7 @@ import {
   PermissionPromptHandler,
   attachWebContentsGuards,
   configureSessionSecurity,
+  isAllowedInternalNavigation,
   sanitizeUserAgent,
 } from './security';
 import { attachShortcutListener } from './shortcuts';
@@ -818,6 +820,12 @@ export class ViewManager {
     });
 
     this.layoutViews();
+    if (!this.overlayActive && !this.forceHidden && this.activePrimaryId) {
+      const primaryWc = this.getWebContents(this.activePrimaryId);
+      if (primaryWc && typeof primaryWc.focus === 'function') {
+        primaryWc.focus();
+      }
+    }
   }
 
   /**
@@ -1087,8 +1095,27 @@ export class ViewManager {
     const service = this.findService(serviceId);
     if (!wc || !service) return null;
     try {
-      const { origin } = new URL(service.url);
-      return origin !== 'null' && new URL(wc.getURL()).origin === origin ? origin : null;
+      const liveUrl = wc.getURL();
+      const parsedLive = new URL(liveUrl);
+      if (parsedLive.origin === 'null' || !isSafeHttpUrl(liveUrl)) {
+        return null;
+      }
+      const liveHost = parsedLive.hostname.toLowerCase();
+      const isAuthHost = [
+        ...COMMON_SSO_AUTH_HOSTS,
+        'id.zalo.me',
+        'accounts.zalo.me',
+        'login.facebook.com',
+        'oauth.telegram.org',
+      ].some((authHost) => liveHost === authHost || liveHost.endsWith(`.${authHost}`));
+      if (isAuthHost) {
+        return null;
+      }
+      const recipe = resolveEffectiveRecipe(service);
+      if (isAllowedInternalNavigation(liveUrl, service.url, recipe.allowedAuthHosts)) {
+        return parsedLive.origin;
+      }
+      return null;
     } catch {
       return null;
     }
@@ -1686,27 +1713,33 @@ export class ViewManager {
       getLanguage: () => this.getConfig().settings.language ?? 'en',
       hasSplitPane: () => Boolean(this.getOtherSplitWebContents(service.id)),
       onCopyPhoto: (x, y) => {
-        this.clipboardBridge.copyImageFromView(webContents, x, y, {
-          pinToShelf: false,
-          sourceServiceId: service.id,
-          sourceName: service.name,
-        });
+        this.clipboardBridge
+          .copyImageFromView(webContents, x, y, {
+            pinToShelf: false,
+            sourceServiceId: service.id,
+            sourceName: service.name,
+          })
+          .catch(() => {});
       },
       onSendPhotoToSplit: (x, y) => {
         const targetWc = this.getOtherSplitWebContents(service.id);
-        this.clipboardBridge.copyImageFromView(webContents, x, y, {
-          pinToShelf: false,
-          forwardToWc: targetWc,
-          sourceServiceId: service.id,
-          sourceName: service.name,
-        });
+        this.clipboardBridge
+          .copyImageFromView(webContents, x, y, {
+            pinToShelf: false,
+            forwardToWc: targetWc,
+            sourceServiceId: service.id,
+            sourceName: service.name,
+          })
+          .catch(() => {});
       },
       onPinPhotoToShelf: (x, y) => {
-        this.clipboardBridge.copyImageFromView(webContents, x, y, {
-          pinToShelf: true,
-          sourceServiceId: service.id,
-          sourceName: service.name,
-        });
+        this.clipboardBridge
+          .copyImageFromView(webContents, x, y, {
+            pinToShelf: true,
+            sourceServiceId: service.id,
+            sourceName: service.name,
+          })
+          .catch(() => {});
       },
     });
 

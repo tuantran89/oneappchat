@@ -1,14 +1,5 @@
 import { BrowserWindow, Menu, Tray, app, nativeImage } from 'electron';
-
-/** 16x16 PNG data URL for the default OneChatApp tray icon (indigo badge). */
-const TRAY_ICON_NORMAL_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAKklEQVR4nGP8z8DA' +
-  'wMDAxMDAwMDw////fzTJwMDAwMDAgGwBqYZA3QCKAQB/pQgR+8N1eAAAAABJRU5ErkJggg==';
-
-/** 16x16 PNG data URL for the unread-alert tray icon (coral accent). */
-const TRAY_ICON_UNREAD_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAKklEQVR4nGP8z8DA' +
-  'wMDw////f4b///8zMDAwMDAwMDCgWoBmCNUNoBgAAP/YCRFz7zT7AAAAAElFTkSuQmCC';
+import { TRAY_ICON_NORMAL_DATA_URL, TRAY_ICON_UNREAD_DATA_URL } from './tray-icons';
 
 /** Options and callbacks for TrayManager. */
 export interface TrayManagerOptions {

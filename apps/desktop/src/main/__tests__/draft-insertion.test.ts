@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { WebContents } from 'electron';
 import { SharedShelfItem } from '@onechat/shared';
-import { insertDraftFile, insertDraftText } from '../draft-insertion';
+import { focusDraftComposer, insertDraftFile, insertDraftText } from '../draft-insertion';
 
 describe('draft text insertion', () => {
   beforeEach(() => {
@@ -80,5 +80,78 @@ describe('draft text insertion', () => {
       ),
     ).toBe(false);
     expect(copy).not.toHaveBeenCalled();
+  });
+
+  it('matches Zalo, Telegram, and WhatsApp composers and detects portal attachment modals', async () => {
+    document.body.innerHTML =
+      '<div id="richInput" contenteditable="true"></div><div id="portal"></div>';
+    const rich = document.getElementById('richInput') as HTMLDivElement;
+    const wc = target((text) => {
+      rich.innerText = `${rich.innerText ?? ''}${text}`;
+    });
+    wc.isDestroyed = jest.fn(() => false);
+    wc.getURL = jest.fn(() => window.location.href);
+    wc.paste = jest.fn(() => {
+      const modalImg = document.createElement('img');
+      modalImg.src = 'blob:https://chat.zalo.me/photo-1';
+      document.getElementById('portal')!.append(modalImg);
+    });
+
+    expect(await focusDraftComposer(wc)).toBe(true);
+    expect(await insertDraftText(wc, 'xin chao', window.location.origin)).toBe(true);
+    expect(
+      await insertDraftFile(
+        wc,
+        { fileName: 'photo.png' } as SharedShelfItem,
+        window.location.origin,
+        () => true,
+      ),
+    ).toBe(true);
+
+    // Telegram Web A & WhatsApp aria-placeholder composers
+    document.body.innerHTML = '<div id="editable-message-text" contenteditable="true"></div>';
+    expect(await focusDraftComposer(wc)).toBe(true);
+
+    document.body.innerHTML =
+      '<div contenteditable="true" aria-placeholder="Type a message"></div>';
+    expect(await focusDraftComposer(wc)).toBe(true);
+
+    // Graceful failure paths: empty text, destroyed wc, missing composer, thrown script, copy false
+    expect(await insertDraftText(wc, '', window.location.origin)).toBe(false);
+    const destroyedWc = {
+      isDestroyed: () => true,
+      focus: jest.fn(),
+      executeJavaScript: jest.fn(),
+    } as unknown as WebContents;
+    expect(await focusDraftComposer(destroyedWc)).toBe(false);
+
+    document.body.innerHTML = '<div>no input here</div>';
+    expect(await focusDraftComposer(wc)).toBe(false);
+
+    const throwingWc = {
+      isDestroyed: () => false,
+      focus: jest.fn(),
+      executeJavaScript: jest.fn().mockRejectedValue(new Error('IPC error')),
+    } as unknown as WebContents;
+    expect(await focusDraftComposer(throwingWc)).toBe(false);
+    expect(await insertDraftText(throwingWc, 'hi', window.location.origin)).toBe(false);
+    expect(
+      await insertDraftFile(
+        throwingWc,
+        { fileName: 'a.pdf' } as SharedShelfItem,
+        window.location.origin,
+        () => true,
+      ),
+    ).toBe(false);
+
+    document.body.innerHTML = '<textarea aria-label="Message"></textarea>';
+    expect(
+      await insertDraftFile(
+        wc,
+        { fileName: 'a.pdf' } as SharedShelfItem,
+        window.location.origin,
+        () => false,
+      ),
+    ).toBe(false);
   });
 });

@@ -1,10 +1,12 @@
 import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { WebContents, clipboard, nativeImage } from 'electron';
+import { NativeImage, WebContents, clipboard, nativeImage } from 'electron';
 import { BroadcastShelfResult, SharedShelfItem } from '@onechat/shared';
+import { focusDraftComposer } from './draft-insertion';
 
 /** Supported image file extensions for dual NativeImage + OS file-drop clipboard copy. */
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -204,26 +206,53 @@ export function writeFileToOsClipboard(
   if (platform === 'win32') {
     // Electron's writeBuffer registers a custom format named CF_HDROP instead of
     // the standard Windows file-drop format. SetFileDropList creates the real one.
+    const isImage = isImageExtension(absPath);
+    let imageBitmapPath = absPath;
+    let tempBitmapPath: string | null = null;
+
+    if (isImage && path.extname(absPath).toLowerCase() === '.webp') {
+      // Windows Forms GDI+ (System.Drawing.Image) cannot decode WebP files;
+      // transcode to a temporary PNG via Chromium nativeImage so SetImage succeeds.
+      const decoded = nativeImage.createFromPath(absPath);
+      if (!decoded.isEmpty()) {
+        tempBitmapPath = path.join(os.tmpdir(), `onechat-clip-${crypto.randomUUID()}.png`);
+        fs.writeFileSync(tempBitmapPath, decoded.toPNG());
+        imageBitmapPath = tempBitmapPath;
+      }
+    }
+
     const script = [
       'Add-Type -AssemblyName System.Windows.Forms',
       '$files = New-Object System.Collections.Specialized.StringCollection',
       '[void]$files.Add($env:ONECHAT_CLIPBOARD_FILE)',
       '$data = New-Object System.Windows.Forms.DataObject',
       '$data.SetFileDropList($files)',
-      'if ($env:ONECHAT_CLIPBOARD_IMAGE -eq "1") { Add-Type -AssemblyName System.Drawing; $image = [System.Drawing.Image]::FromFile($env:ONECHAT_CLIPBOARD_FILE); $data.SetImage($image) }',
+      'if ($env:ONECHAT_CLIPBOARD_IMAGE -eq "1") { try { Add-Type -AssemblyName System.Drawing; $imgPath = if ($env:ONECHAT_CLIPBOARD_IMAGE_FILE) { $env:ONECHAT_CLIPBOARD_IMAGE_FILE } else { $env:ONECHAT_CLIPBOARD_FILE }; $image = [System.Drawing.Image]::FromFile($imgPath); $data.SetImage($image) } catch {} }',
       '[System.Windows.Forms.Clipboard]::SetDataObject($data, $true)',
       'if ($image) { $image.Dispose() }',
     ].join('; ');
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', script], {
-      env: {
-        ...process.env,
-        ONECHAT_CLIPBOARD_FILE: absPath,
-        ONECHAT_CLIPBOARD_IMAGE: isImageExtension(absPath) ? '1' : '0',
-      },
-      windowsHide: true,
-      timeout: 5000,
-      stdio: 'ignore',
-    });
+
+    try {
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', script], {
+        env: {
+          ...process.env,
+          ONECHAT_CLIPBOARD_FILE: absPath,
+          ONECHAT_CLIPBOARD_IMAGE: isImage ? '1' : '0',
+          ONECHAT_CLIPBOARD_IMAGE_FILE: imageBitmapPath,
+        },
+        windowsHide: true,
+        timeout: 5000,
+        stdio: 'ignore',
+      });
+    } finally {
+      if (tempBitmapPath && fs.existsSync(tempBitmapPath)) {
+        try {
+          fs.unlinkSync(tempBitmapPath);
+        } catch {
+          // Best-effort cleanup of temporary PNG bitmap.
+        }
+      }
+    }
   } else if (platform === 'darwin') {
     clipboard.writeBuffer('NSFilenamesPboardType', buildMacFilenamesPlist([absPath]));
   } else {
@@ -356,24 +385,61 @@ export class ClipboardBridge {
   }
 
   /**
+   * Waits for Electron's asynchronous `copyImageAt` IPC to commit the image bitmap
+   * into the OS clipboard, returning as soon as a non-empty (and updated) image arrives.
+   */
+  private static async waitForClipboardImage(
+    beforePng: Buffer | null,
+    maxWaitMs = 600,
+  ): Promise<NativeImage> {
+    const startMs = Date.now();
+    let img = clipboard.readImage();
+    let attempts = 0;
+
+    while (Date.now() - startMs < maxWaitMs) {
+      if (!img.isEmpty()) {
+        const currentPng = img.toPNG();
+        if (!beforePng || !currentPng.equals(beforePng) || attempts >= 3) {
+          return img;
+        }
+      }
+      attempts += 1;
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 25);
+        if (typeof timer.unref === 'function') {
+          timer.unref();
+        }
+      });
+      img = clipboard.readImage();
+    }
+
+    return img;
+  }
+
+  /**
    * Copies a photo directly from a source service WebContents at `(x, y)` using
-   * Chromium's `copyImageAt`, optionally pins the PNG bitmap to the Shared Shelf,
-   * and optionally forwards/pastes it directly into a target split-pane WebContents.
+   * Chromium's asynchronous `copyImageAt`, waits for the bitmap to land on the OS clipboard,
+   * optionally pins the PNG bitmap to the Shared Shelf, and optionally focuses the target
+   * chat composer and pastes it directly into a split-pane WebContents.
    *
    * @param sourceWc - Service WebContents containing the image.
    * @param x - Horizontal click coordinate inside `sourceWc`.
    * @param y - Vertical click coordinate inside `sourceWc`.
    * @param opts - Pinning and split-pane forwarding options.
-   * @returns Outcome object containing `ok` and optional pinned `item`.
+   * @returns Promise resolving to outcome object containing `ok` and optional pinned `item`.
    */
-  public copyImageFromView(
+  public async copyImageFromView(
     sourceWc: WebContents,
     x: number,
     y: number,
     opts: CopyImageOptions = {},
-  ): CopyImageResult {
+  ): Promise<CopyImageResult> {
+    const beforeImg = clipboard.readImage();
+    const beforePng = beforeImg && !beforeImg.isEmpty() ? beforeImg.toPNG() : null;
+
     sourceWc.copyImageAt(x, y);
-    const img = clipboard.readImage();
+    const img = await ClipboardBridge.waitForClipboardImage(beforePng);
     let pinnedItem: SharedShelfItem | undefined;
 
     if (opts.pinToShelf && !img.isEmpty()) {
@@ -406,6 +472,7 @@ export class ClipboardBridge {
 
     if (opts.forwardToWc && !opts.forwardToWc.isDestroyed()) {
       opts.forwardToWc.focus();
+      await focusDraftComposer(opts.forwardToWc);
       opts.forwardToWc.paste();
     }
 

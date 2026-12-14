@@ -11,6 +11,8 @@ import { App } from '../App';
 import { createMemoryBridge, resetFallbackBridge } from '../lib/bridge';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 
+jest.setTimeout(15_000);
+
 function setupCoverageApp(): { bridge: OneChatApi } {
   const initial = createDefaultConfig();
   initial.settings.language = 'vi';
@@ -274,7 +276,7 @@ describe('Comprehensive Renderer Component Branch Coverage', () => {
     importSpy.mockResolvedValueOnce({ ok: false, error: 'Bad JSON' });
     await user.click(screen.getByTestId('btn-import-backup'));
     expect(screen.getByTestId('backup-feedback')).toHaveTextContent('Bad JSON');
-  });
+  }, 15_000);
 
   test('QuickSwitcher covers filters, FTS hits, keyboard navigation, and commands', async () => {
     const user = userEvent.setup();

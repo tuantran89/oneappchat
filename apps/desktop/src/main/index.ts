@@ -1,5 +1,16 @@
+import fs from 'fs';
 import path from 'path';
-import { BrowserWindow, Menu, Notification, app, powerMonitor, session, shell } from 'electron';
+import {
+  BrowserWindow,
+  Menu,
+  NativeImage,
+  Notification,
+  app,
+  nativeImage,
+  powerMonitor,
+  session,
+  shell,
+} from 'electron';
 import {
   AppConfig,
   DownloadRecord,
@@ -57,6 +68,28 @@ function sendToRenderer(channel: string, payload: unknown): void {
 }
 
 /**
+ * Resolves the bundled OneChatApp desktop window icon across dev and packaged builds.
+ *
+ * @returns Loaded `NativeImage` if found, or `undefined` to fall back to OS default.
+ */
+function resolveWindowIcon(): NativeImage | undefined {
+  const candidates = [
+    path.join(__dirname, '../../build/icon.png'),
+    path.join(__dirname, '../../build/icon.ico'),
+    path.join(process.resourcesPath ?? '', 'build/icon.png'),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) {
+        return img;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
  * Creates the main OneChatApp shell BrowserWindow and boots all core main-process
  * managers (ConfigStore, ClipboardBridge, NotificationManager, ViewManager,
  * HibernationManager, TrayManager, Shortcuts, and IPC handlers).
@@ -77,6 +110,7 @@ function createMainWindow(): void {
     minWidth: 960,
     minHeight: 620,
     title: 'OneChatApp',
+    icon: resolveWindowIcon(),
     backgroundColor: '#0F172A',
     show: false,
     webPreferences: {

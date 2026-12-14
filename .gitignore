@@ -16,6 +16,8 @@ dist/
 out/
 release/
 build/
+!apps/desktop/build/
+!apps/desktop/build/**
 *.tsbuildinfo
 
 # Android & Play Store signing secrets

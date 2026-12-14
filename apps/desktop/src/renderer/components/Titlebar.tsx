@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, MessageSquare, Moon, Plus, Search, VolumeX } from 'lucide-react';
+import { ChevronDown, Moon, Plus, Search, VolumeX } from 'lucide-react';
 import { isWorkspaceInQuietHours } from '@onechat/shared';
+import { APP_ICON_DATA_URL } from '../lib/app-icon';
 import { useTranslation } from '../lib/i18n';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { computeWorkspaceBadges, isDndCurrentlyActive } from '../lib/utils';
@@ -77,12 +78,11 @@ export function Titlebar(): React.ReactElement {
       {/* Left: App Brand + Horizontal Workspace Tabs */}
       <div className="app-no-drag flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
         <div className="mr-1 flex shrink-0 items-center gap-1.5 font-semibold tracking-tight">
-          <span
-            className="flex h-5 w-5 items-center justify-center rounded-md bg-blue-600
-              text-white shadow-sm"
-          >
-            <MessageSquare className="h-3 w-3" />
-          </span>
+          <img
+            src={APP_ICON_DATA_URL}
+            alt="OneChatApp"
+            className="h-5 w-5 rounded-md shadow-sm"
+          />
           <span className="hidden sm:inline">OneChat</span>
         </div>
 
