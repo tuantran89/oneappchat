@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.3.5] - 2026-12-14
+
+### Highlights
+
+Fixed services (including Zalo) failing to wake cleanly after Put to sleep by guarding stale render-process-gone teardown events, null-guarding closed WebContentsView references, clearing context-menu overlays before waking, bringing woken background apps into view, and forcing bounds re-sync and compositor repaint on wake.
+
+### What's Changed
+
+#### Bug Fixes
+
+- **desktop**: harden service sleep-to-wake recovery and overlay sync (`987d659`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.3.4...v1.3.5
+
 ## [v1.3.4] - 2026-12-14
 
 ### Highlights
@@ -115,6 +129,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
