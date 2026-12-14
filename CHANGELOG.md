@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.3.3] - 2026-12-14
+
+### Highlights
+
+Fixed cross-service copy-and-paste between apps (asynchronous copyImageAt clipboard wait, Windows WebP clipboard safety, automatic view focus on service switch, Zalo/Telegram/WhatsApp composer targeting, and redirected recipe origins) and added a custom OneChatApp desktop, tray, titlebar, and installer icon.
+
+### What's Changed
+
+#### Bug Fixes
+
+- **desktop**: resolve cross-service copy-paste races and add custom app icon (`a18a39c`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.3.2...v1.3.3
+
 ## [v1.3.2] - 2026-12-12
 
 ### Highlights
@@ -87,5 +101,6 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
