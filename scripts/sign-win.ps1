@@ -169,7 +169,7 @@ function Invoke-SignWithSignTool {
     $baseArgs += @('/p', $CertPassword)
   }
 
-  $maxAttempts = if ($SkipTimestamp) { 1 } else { 3 }
+  $maxAttempts = 5
   for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
     $args = @() + $baseArgs
     if (-not $SkipTimestamp) {
@@ -177,17 +177,26 @@ function Invoke-SignWithSignTool {
     }
     $args += $TargetFile
 
-    $output = & $SignToolExe @args 2>&1
-    if ($LASTEXITCODE -eq 0) {
+    # Windows PowerShell 5.1 turns native stderr redirected via 2>&1 into a terminating
+    # RemoteException when $ErrorActionPreference is 'Stop', bypassing the retry loop.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $output = & $SignToolExe @args 2>&1
+      $exitCode = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $prevEap
+    }
+    if ($exitCode -eq 0) {
       return
     }
 
     if ($attempt -lt $maxAttempts) {
-      Write-Warning "[OneChat Signing] signtool attempt $attempt failed for '$(Split-Path $TargetFile -Leaf)'; retrying in 2s..."
+      Write-Warning "[OneChat Signing] signtool attempt $attempt failed for '$(Split-Path $TargetFile -Leaf)' (exit $exitCode); retrying in 2s..."
       Start-Sleep -Seconds 2
     } else {
       $joined = ($output | Out-String).Trim()
-      throw "signtool.exe failed signing '$TargetFile' (exit $LASTEXITCODE): $joined"
+      throw "signtool.exe failed signing '$TargetFile' (exit $exitCode): $joined"
     }
   }
 }
