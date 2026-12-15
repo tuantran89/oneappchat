@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.2] - 2026-12-15
+
+### Highlights
+
+Fixed blank white panes in Zalo (and WhatsApp/Telegram) when resizing split panes narrower than 700px by replacing display:none with off-flow layout-preserving hiding so virtualized lists never collapse to 0x0, keeping already-open chats visible on narrow resize, and fixing Zalo list/item selectors.
+
+### What's Changed
+
+#### Bug Fixes
+
+- **desktop**: prevent blank panes in Zalo when resizing narrow panes below 700px (`c78eecb`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.1...v1.4.2
+
 ## [v1.4.1] - 2026-12-15
 
 ### Highlights
@@ -200,6 +214,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
