@@ -4,7 +4,13 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { NativeImage, WebContents, clipboard, nativeImage } from 'electron';
+import {
+  ClipboardItem as ElectronClipboardItem,
+  NativeImage,
+  WebContents,
+  clipboard,
+  nativeImage,
+} from 'electron';
 import { BroadcastShelfResult, SharedShelfItem } from '@onechat/shared';
 import { focusDraftComposer } from './draft-insertion';
 
@@ -187,6 +193,38 @@ export function buildLinuxUriListBuffer(filePaths: string[]): Buffer {
  * @param filePath - Absolute or relative path to an existing local file.
  * @param platform - Target OS platform (defaults to `process.platform`).
  */
+/**
+ * Reads an image from the OS clipboard using Electron 45's async `clipboard.read()` API.
+ * Strictly inspects `image/*` MIME types and NEVER reads plain-text clipboard entries.
+ */
+async function readClipboardImage(): Promise<NativeImage> {
+  try {
+    const items = await clipboard.read();
+    for (const item of items) {
+      const imageType = item.types.find((type) => type.startsWith('image/'));
+      if (imageType) {
+        // eslint-disable-next-line no-await-in-loop
+        const payload = await item.getType(imageType);
+        if (payload && typeof (payload as Blob).arrayBuffer === 'function') {
+          // eslint-disable-next-line no-await-in-loop
+          const buffer = Buffer.from(await (payload as Blob).arrayBuffer());
+          if (buffer.length > 0) {
+            const img = nativeImage.createFromBuffer(buffer);
+            if (!img.isEmpty()) {
+              return img;
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Return empty NativeImage if clipboard cannot be read or holds no image.
+  }
+  return typeof nativeImage.createEmpty === 'function'
+    ? nativeImage.createEmpty()
+    : ({ isEmpty: () => true } as unknown as NativeImage);
+}
+
 export function writeFileToOsClipboard(
   filePath: string,
   platform: NodeJS.Platform = process.platform,
@@ -194,13 +232,6 @@ export function writeFileToOsClipboard(
   const absPath = path.resolve(filePath);
   if (!fs.existsSync(absPath)) {
     throw new Error(`File does not exist: ${absPath}`);
-  }
-
-  if (platform !== 'win32' && isImageExtension(absPath)) {
-    const img = nativeImage.createFromPath(absPath);
-    if (!img.isEmpty()) {
-      clipboard.writeImage(img);
-    }
   }
 
   if (platform === 'win32') {
@@ -253,11 +284,28 @@ export function writeFileToOsClipboard(
         }
       }
     }
-  } else if (platform === 'darwin') {
-    clipboard.writeBuffer('NSFilenamesPboardType', buildMacFilenamesPlist([absPath]));
-  } else {
-    clipboard.writeBuffer('text/uri-list', buildLinuxUriListBuffer([absPath]));
+    return;
   }
+
+  const entries: Record<string, Blob> = {};
+  if (isImageExtension(absPath)) {
+    const img = nativeImage.createFromPath(absPath);
+    if (!img.isEmpty()) {
+      entries['image/png'] = new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' });
+    }
+  }
+
+  if (platform === 'darwin') {
+    entries['electron application/osclipboard;format="NSFilenamesPboardType"'] = new Blob([
+      new Uint8Array(buildMacFilenamesPlist([absPath])),
+    ]);
+  } else {
+    entries['text/uri-list'] = new Blob([new Uint8Array(buildLinuxUriListBuffer([absPath]))], {
+      type: 'text/uri-list',
+    });
+  }
+
+  clipboard.write([new ElectronClipboardItem(entries)]).catch(() => {});
 }
 
 /**
@@ -393,7 +441,7 @@ export class ClipboardBridge {
     maxWaitMs = 600,
   ): Promise<NativeImage> {
     const startMs = Date.now();
-    let img = clipboard.readImage();
+    let img = await readClipboardImage();
     let attempts = 0;
 
     while (Date.now() - startMs < maxWaitMs) {
@@ -411,7 +459,8 @@ export class ClipboardBridge {
           timer.unref();
         }
       });
-      img = clipboard.readImage();
+      // eslint-disable-next-line no-await-in-loop
+      img = await readClipboardImage();
     }
 
     return img;
@@ -435,7 +484,7 @@ export class ClipboardBridge {
     y: number,
     opts: CopyImageOptions = {},
   ): Promise<CopyImageResult> {
-    const beforeImg = clipboard.readImage();
+    const beforeImg = await readClipboardImage();
     const beforePng = beforeImg && !beforeImg.isEmpty() ? beforeImg.toPNG() : null;
 
     sourceWc.copyImageAt(x, y);
@@ -532,14 +581,16 @@ export class ClipboardBridge {
 
   /**
    * Captures an image currently on the OS clipboard and stages it as a PNG onto the
-   * Shared Media Shelf. Strictly inspects `clipboard.readImage()` and NEVER reads or logs
-   * plain-text clipboard contents (`clipboard.readText()`).
+   * Shared Media Shelf. Strictly inspects `image/*` items via `clipboard.read()` and NEVER
+   * reads or logs plain-text clipboard contents (`clipboard.readText()`).
    *
    * @param sourceName - Display label for the captured item's origin.
    * @returns Newly staged SharedShelfItem, or `null` if the clipboard holds no image.
    */
-  public captureClipboardMedia(sourceName: string = 'Global Capture'): SharedShelfItem | null {
-    const img = clipboard.readImage();
+  public async captureClipboardMedia(
+    sourceName: string = 'Global Capture',
+  ): Promise<SharedShelfItem | null> {
+    const img = await readClipboardImage();
     if (!img || img.isEmpty()) {
       return null;
     }

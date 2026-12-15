@@ -19,21 +19,44 @@ jest.mock('child_process', () => ({
   execFileSync: (...args: unknown[]) => mockExecFileSync(...args),
 }));
 
-const mockClipboardWriteImage = jest.fn();
-const mockClipboardWriteBuffer = jest.fn();
-const mockClipboardReadImage = jest.fn();
+const mockClipboardWrite = jest.fn<Promise<void>, [unknown[]]>(() => Promise.resolve());
+const mockClipboardRead = jest.fn();
 const mockCreateFromPath = jest.fn();
 const mockCreateFromDataURL = jest.fn();
+const mockCreateFromBuffer = jest.fn();
+const mockCreateEmpty = jest.fn();
+
+interface MockClipboardItemLike {
+  items: Record<string, Blob>;
+  types: string[];
+  getType: (type: string) => Promise<Blob>;
+}
+
+function createMockClipboardItem(items: Record<string, Blob>): MockClipboardItemLike {
+  return {
+    items,
+    types: Object.keys(items),
+    getType: async (type: string) => items[type],
+  };
+}
 
 jest.mock('electron', () => ({
+  ClipboardItem: jest
+    .fn()
+    .mockImplementation((items: Record<string, Blob>) => ({
+      items,
+      types: Object.keys(items),
+      getType: async (type: string) => items[type],
+    })),
   clipboard: {
-    writeImage: (...args: unknown[]) => mockClipboardWriteImage(...args),
-    writeBuffer: (...args: unknown[]) => mockClipboardWriteBuffer(...args),
-    readImage: () => mockClipboardReadImage(),
+    write: (items: unknown[]) => mockClipboardWrite(items),
+    read: () => mockClipboardRead(),
   },
   nativeImage: {
     createFromPath: (...args: unknown[]) => mockCreateFromPath(...args),
     createFromDataURL: (...args: unknown[]) => mockCreateFromDataURL(...args),
+    createFromBuffer: (...args: unknown[]) => mockCreateFromBuffer(...args),
+    createEmpty: () => mockCreateEmpty(),
   },
 }));
 
@@ -50,6 +73,14 @@ function createMockNativeImage(empty = false) {
   };
 }
 
+function createMockClipboardItems(hasImage = true) {
+  if (!hasImage) {
+    return [];
+  }
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return [createMockClipboardItem({ 'image/png': new Blob([pngBytes], { type: 'image/png' }) })];
+}
+
 describe('clipboard-bridge module', () => {
   let tmpDir: string;
   let downloadsDir: string;
@@ -61,7 +92,9 @@ describe('clipboard-bridge module', () => {
     fs.mkdirSync(downloadsDir, { recursive: true });
     mockCreateFromPath.mockReturnValue(createMockNativeImage(false));
     mockCreateFromDataURL.mockReturnValue(createMockNativeImage(false));
-    mockClipboardReadImage.mockReturnValue(createMockNativeImage(false));
+    mockCreateFromBuffer.mockReturnValue(createMockNativeImage(false));
+    mockCreateEmpty.mockReturnValue(createMockNativeImage(true));
+    mockClipboardRead.mockResolvedValue(createMockClipboardItems(true));
   });
 
   afterEach(() => {
@@ -128,7 +161,7 @@ describe('clipboard-bridge module', () => {
 
     jest.clearAllMocks();
     writeFileToOsClipboard(pdfPath, 'win32');
-    expect(mockClipboardWriteImage).not.toHaveBeenCalled();
+    expect(mockClipboardWrite).not.toHaveBeenCalled();
     expect(mockExecFileSync).toHaveBeenCalledWith(
       'powershell.exe',
       expect.arrayContaining(['-STA']),
@@ -142,22 +175,27 @@ describe('clipboard-bridge module', () => {
 
     jest.clearAllMocks();
     writeFileToOsClipboard(imgPath, 'darwin');
-    expect(mockClipboardWriteImage).toHaveBeenCalledTimes(1);
-    expect(mockClipboardWriteBuffer).toHaveBeenCalledWith(
-      'NSFilenamesPboardType',
-      expect.any(Buffer),
+    expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+    const darwinImgItem = (mockClipboardWrite.mock.calls[0][0] as MockClipboardItemLike[])[0];
+    expect(darwinImgItem.types).toContain('image/png');
+    expect(darwinImgItem.types).toContain(
+      'electron application/osclipboard;format="NSFilenamesPboardType"',
     );
 
     jest.clearAllMocks();
     writeFileToOsClipboard(pdfPath, 'darwin');
-    expect(mockClipboardWriteBuffer).toHaveBeenCalledWith(
-      'NSFilenamesPboardType',
-      expect.any(Buffer),
+    expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+    const darwinPdfItem = (mockClipboardWrite.mock.calls[0][0] as MockClipboardItemLike[])[0];
+    expect(darwinPdfItem.types).not.toContain('image/png');
+    expect(darwinPdfItem.types).toContain(
+      'electron application/osclipboard;format="NSFilenamesPboardType"',
     );
 
     jest.clearAllMocks();
     writeFileToOsClipboard(pdfPath, 'linux');
-    expect(mockClipboardWriteBuffer).toHaveBeenCalledWith('text/uri-list', expect.any(Buffer));
+    expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+    const linuxPdfItem = (mockClipboardWrite.mock.calls[0][0] as MockClipboardItemLike[])[0];
+    expect(linuxPdfItem.types).toContain('text/uri-list');
 
     expect(() => writeFileToOsClipboard(path.join(downloadsDir, 'nope.pdf'), 'win32')).toThrow();
   });
@@ -193,10 +231,10 @@ describe('clipboard-bridge module', () => {
     expect(bridge.getStagedDir()).toContain('shared-shelf');
 
     // Simulate Chromium async copyImageAt: clipboard starts empty, then populates on poll #2
-    mockClipboardReadImage
-      .mockReturnValueOnce(createMockNativeImage(true))
-      .mockReturnValueOnce(createMockNativeImage(true))
-      .mockReturnValue(createMockNativeImage(false));
+    mockClipboardRead
+      .mockResolvedValueOnce(createMockClipboardItems(false))
+      .mockResolvedValueOnce(createMockClipboardItems(false))
+      .mockResolvedValue(createMockClipboardItems(true));
 
     const sourceWc = {
       copyImageAt: jest.fn(),
@@ -233,7 +271,7 @@ describe('clipboard-bridge module', () => {
     expect(reloadedBridge.list()).toHaveLength(1);
 
     // When clipboard image stays empty, copyImageFromView resolves ok: false cleanly
-    mockClipboardReadImage.mockReturnValue(createMockNativeImage(true));
+    mockClipboardRead.mockResolvedValue(createMockClipboardItems(false));
     const emptyResult = await bridge.copyImageFromView(sourceWc, 10, 10, { pinToShelf: true });
     expect(emptyResult.ok).toBe(false);
     expect(emptyResult.item).toBeUndefined();

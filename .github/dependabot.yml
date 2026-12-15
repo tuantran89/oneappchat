@@ -11,6 +11,10 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      - dependency-name: '@capacitor/*'
+        update-types:
+          - version-update:semver-major
     labels:
       - dependencies
       - security

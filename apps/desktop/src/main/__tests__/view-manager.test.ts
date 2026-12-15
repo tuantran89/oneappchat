@@ -169,14 +169,9 @@ jest.mock('electron', () => ({
     buildFromTemplate: jest.fn(() => ({ popup: jest.fn() })),
   },
   clipboard: {
-    writeImage: jest.fn(),
-    writeBuffer: jest.fn(),
-    writeText: jest.fn(),
-    readImage: jest.fn(() => ({
-      isEmpty: () => true,
-      toPNG: () => Buffer.alloc(0),
-      resize: () => ({ toDataURL: () => 'data:image/png;base64,' }),
-    })),
+    write: jest.fn(async () => undefined),
+    writeText: jest.fn(async () => undefined),
+    read: jest.fn(async () => []),
   },
   nativeImage: {
     createFromPath: jest.fn(() => ({
@@ -1176,6 +1171,9 @@ describe('view-manager module', () => {
     template[0]?.click?.();
     template[1]?.click?.();
     template[2]?.click?.();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
     expect(teamsView.webContents.copyImageAt).toHaveBeenCalledWith(24, 36);
     expect(teamsView.webContents.copyImageAt).toHaveBeenCalledTimes(3);
 

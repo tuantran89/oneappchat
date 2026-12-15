@@ -78,7 +78,7 @@ export class GlobalCaptureManager {
 
     try {
       const registered = this.shortcutApi.register(candidate, () => {
-        this.triggerCapture();
+        this.triggerCapture().catch(() => {});
       });
       if (registered) {
         this.activeHotkey = candidate;
@@ -97,8 +97,8 @@ export class GlobalCaptureManager {
    *
    * @returns Newly staged SharedShelfItem, or `null` when clipboard contains no image.
    */
-  public triggerCapture(): SharedShelfItem | null {
-    const captured = this.clipboardBridge.captureClipboardMedia('Global Capture');
+  public async triggerCapture(): Promise<SharedShelfItem | null> {
+    const captured = await this.clipboardBridge.captureClipboardMedia('Global Capture');
     if (!captured) {
       return null;
     }

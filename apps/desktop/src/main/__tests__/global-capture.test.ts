@@ -14,23 +14,32 @@ jest.mock('child_process', () => ({
   execFileSync: (...args: unknown[]) => mockExecFileSync(...args),
 }));
 
-const mockClipboardWriteImage = jest.fn();
-const mockClipboardWriteBuffer = jest.fn();
-const mockClipboardReadImage = jest.fn();
+const mockClipboardWrite = jest.fn<Promise<void>, [unknown[]]>(() => Promise.resolve());
+const mockClipboardRead = jest.fn();
 const mockClipboardReadText = jest.fn();
 const mockCreateFromPath = jest.fn();
 const mockCreateFromDataURL = jest.fn();
+const mockCreateFromBuffer = jest.fn();
+const mockCreateEmpty = jest.fn();
 
 jest.mock('electron', () => ({
+  ClipboardItem: jest
+    .fn()
+    .mockImplementation((items: Record<string, Blob>) => ({
+      items,
+      types: Object.keys(items),
+      getType: async (type: string) => items[type],
+    })),
   clipboard: {
-    writeImage: (...args: unknown[]) => mockClipboardWriteImage(...args),
-    writeBuffer: (...args: unknown[]) => mockClipboardWriteBuffer(...args),
-    readImage: () => mockClipboardReadImage(),
+    write: (items: unknown[]) => mockClipboardWrite(items),
+    read: () => mockClipboardRead(),
     readText: () => mockClipboardReadText(),
   },
   nativeImage: {
     createFromPath: (...args: unknown[]) => mockCreateFromPath(...args),
     createFromDataURL: (...args: unknown[]) => mockCreateFromDataURL(...args),
+    createFromBuffer: (...args: unknown[]) => mockCreateFromBuffer(...args),
+    createEmpty: () => mockCreateEmpty(),
   },
   globalShortcut: {
     register: jest.fn(() => true),
@@ -51,6 +60,15 @@ function createMockNativeImage(empty = false) {
   };
 }
 
+function createMockClipboardItems(hasImage = true) {
+  if (!hasImage) {
+    return [];
+  }
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const blob = new Blob([pngBytes], { type: 'image/png' });
+  return [{ types: ['image/png'], getType: async () => blob }];
+}
+
 describe('GlobalCaptureManager and ClipboardBridge multi-chat broadcast', () => {
   let tmpDir: string;
 
@@ -59,18 +77,20 @@ describe('GlobalCaptureManager and ClipboardBridge multi-chat broadcast', () => 
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onechat-capture-test-'));
     mockCreateFromPath.mockReturnValue(createMockNativeImage(false));
     mockCreateFromDataURL.mockReturnValue(createMockNativeImage(false));
-    mockClipboardReadImage.mockReturnValue(createMockNativeImage(false));
+    mockCreateFromBuffer.mockReturnValue(createMockNativeImage(false));
+    mockCreateEmpty.mockReturnValue(createMockNativeImage(true));
+    mockClipboardRead.mockResolvedValue(createMockClipboardItems(true));
   });
 
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('captures clipboard PNG media onto the Shared Shelf without EVER calling clipboard.readText()', () => {
+  it('captures clipboard PNG media onto the Shared Shelf without EVER calling clipboard.readText()', async () => {
     const onChange = jest.fn();
     const bridge = new ClipboardBridge(tmpDir, onChange);
 
-    const item = bridge.captureClipboardMedia();
+    const item = await bridge.captureClipboardMedia();
     expect(item).not.toBeNull();
     expect(item?.kind).toBe('photo');
     expect(item?.mimeType).toBe('image/png');
@@ -80,14 +100,14 @@ describe('GlobalCaptureManager and ClipboardBridge multi-chat broadcast', () => 
     expect(onChange).toHaveBeenCalledTimes(1);
 
     // Empty clipboard image returns null without reading text
-    mockClipboardReadImage.mockReturnValueOnce(createMockNativeImage(true));
-    expect(bridge.captureClipboardMedia()).toBeNull();
+    mockClipboardRead.mockResolvedValueOnce(createMockClipboardItems(false));
+    expect(await bridge.captureClipboardMedia()).toBeNull();
     expect(mockClipboardReadText).not.toHaveBeenCalled();
   });
 
-  it('broadcasts a shelf item once to clipboard and pastes to all active target WebContents', () => {
+  it('broadcasts a shelf item once to clipboard and pastes to all active target WebContents', async () => {
     const bridge = new ClipboardBridge(tmpDir);
-    const staged = bridge.captureClipboardMedia()!;
+    const staged = (await bridge.captureClipboardMedia())!;
 
     const wcA = {
       focus: jest.fn(),
@@ -147,7 +167,7 @@ describe('GlobalCaptureManager and ClipboardBridge multi-chat broadcast', () => 
     });
   });
 
-  it('syncs global shortcut registration, invokes capture + window restore, and handles conflicts safely', () => {
+  it('syncs global shortcut registration, invokes capture + window restore, and handles conflicts safely', async () => {
     const bridge = new ClipboardBridge(tmpDir);
     const onCaptured = jest.fn();
     const restoreWindow = jest.fn();
@@ -190,12 +210,15 @@ describe('GlobalCaptureManager and ClipboardBridge multi-chat broadcast', () => 
 
     // Fire registered OS hotkey -> captures clipboard image, restores window, emits event
     registeredCallbacks.get(DEFAULT_GLOBAL_CAPTURE_HOTKEY)?.();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
     expect(restoreWindow).toHaveBeenCalledTimes(1);
     expect(onCaptured).toHaveBeenCalledTimes(1);
 
     // Empty clipboard -> does not restore window or fire onCaptured
-    mockClipboardReadImage.mockReturnValueOnce(createMockNativeImage(true));
-    expect(manager.triggerCapture()).toBeNull();
+    mockClipboardRead.mockResolvedValueOnce(createMockClipboardItems(false));
+    expect(await manager.triggerCapture()).toBeNull();
     expect(restoreWindow).toHaveBeenCalledTimes(1);
 
     // Switching hotkey unregisters the previous one first
