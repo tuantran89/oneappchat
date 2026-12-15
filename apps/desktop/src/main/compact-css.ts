@@ -3,9 +3,14 @@ import type { DesktopPaneMode, RecipeId } from '@onechat/shared';
 const MULTI_COLUMN_RECIPES = new Set<RecipeId>([
   'zalo',
   'whatsapp',
-  'teams',
   'telegram',
 ]);
+
+/**
+ * Recipes whose web apps already ship native narrow-pane responsive layouts and collapsible
+ * chat drawers; forcing `display: none` compact CSS conflicts with their virtualized panes.
+ */
+const NATIVE_RESPONSIVE_RECIPES = new Set<RecipeId>(['messenger', 'teams']);
 
 interface CompactRecipeSelectors {
   listSelectors: readonly string[];
@@ -27,11 +32,6 @@ const COMPACT_SELECTORS_BY_RECIPE: Partial<Record<RecipeId, CompactRecipeSelecto
       '#pane-side [role="row"]',
       '[data-testid="cell-frame-container"]',
     ],
-  },
-  teams: {
-    listSelectors: ['[data-tid="chat-list"]', '[data-tid="left-rail-pane"]'],
-    chatSelectors: ['[data-tid="message-pane-layout"]', '[data-tid="message-pane"]', 'main'],
-    itemSelectors: ['[data-tid="chat-list-item"]', '[role="treeitem"]', '[role="listitem"]'],
   },
   telegram: {
     listSelectors: ['#column-left', '.left-column'],
@@ -129,7 +129,7 @@ export function buildCompactPaneAdaptationScript(
   const STYLE_ID = '__onechat_compact_css';
   const BACK_BTN_ID = '__onechat_back_to_list';
 
-  if (!enableCompact || recipeId === 'messenger') {
+  if (!enableCompact || NATIVE_RESPONSIVE_RECIPES.has(recipeId)) {
     return `(function() {
   try {
     var root = document.documentElement;
@@ -189,6 +189,21 @@ export function buildCompactPaneAdaptationScript(
       existingBackButton.textContent = window.__onechatCompactBackLabel;
     }
 
+    function notifyLayoutResize() {
+      var fire = function() {
+        try {
+          if (typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+            window.dispatchEvent(new Event('resize'));
+          }
+        } catch (_) {}
+      };
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(fire);
+      } else {
+        fire();
+      }
+    }
+
     function ensureBackButton() {
       if (document.getElementById(backBtnId)) { return; }
       var btn = document.createElement('button');
@@ -203,6 +218,7 @@ export function buildCompactPaneAdaptationScript(
         if (btn.parentNode) {
           btn.parentNode.removeChild(btn);
         }
+        notifyLayoutResize();
       });
       var host = document.body || root;
       if (host) {
@@ -223,6 +239,7 @@ export function buildCompactPaneAdaptationScript(
         if (target.closest(query)) {
           root.setAttribute('data-onechat-compact-view', 'chat');
           ensureBackButton();
+          notifyLayoutResize();
         }
       }, true);
     }
