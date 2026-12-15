@@ -73,11 +73,19 @@ function sendToRenderer(channel: string, payload: unknown): void {
  * @returns Loaded `NativeImage` if found, or `undefined` to fall back to OS default.
  */
 function resolveWindowIcon(): NativeImage | undefined {
-  const candidates = [
-    path.join(__dirname, '../../build/icon.png'),
-    path.join(__dirname, '../../build/icon.ico'),
-    path.join(process.resourcesPath ?? '', 'build/icon.png'),
-  ];
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(process.resourcesPath ?? '', 'icon.ico'),
+          path.join(__dirname, '../../build/icon.ico'),
+          path.join(__dirname, '../../build/icon.png'),
+          path.join(process.resourcesPath ?? '', 'build/icon.png'),
+        ]
+      : [
+          path.join(__dirname, '../../build/icon.png'),
+          path.join(__dirname, '../../build/icon.ico'),
+          path.join(process.resourcesPath ?? '', 'build/icon.png'),
+        ];
   for (const candidate of candidates) {
     if (candidate && fs.existsSync(candidate)) {
       const img = nativeImage.createFromPath(candidate);
@@ -543,6 +551,10 @@ function createMainWindow(): void {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html')).catch(() => {});
   }
+}
+
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId('com.onechatapp.desktop');
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();

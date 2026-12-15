@@ -7,6 +7,7 @@ const path = require('path');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SIGN_SCRIPT = path.join(__dirname, 'sign-win.ps1');
 const LOCAL_ENV_FILE = path.join(REPO_ROOT, '.env.signing.local');
+const DEFAULT_ICON_PATH = path.join(REPO_ROOT, 'apps', 'desktop', 'build', 'icon.ico');
 
 let skipNoticeLogged = false;
 
@@ -148,10 +149,55 @@ async function sign(configuration) {
 }
 
 /**
- * electron-builder afterPack hook.
- * Signs win-unpacked\OneChatApp.exe while win.signAndEditExecutable remains false
+ * Embeds the OneChatApp Windows .ico icon and PE version metadata (ProductName,
+ * FileDescription, CompanyName, OriginalFilename, version) into win-unpacked\OneChatApp.exe
+ * via rcedit BEFORE Authenticode signing, while win.signAndEditExecutable remains false
  * (avoiding winCodeSign non-admin symlink extraction failures on Windows).
- * @param {{ electronPlatformName: string; appOutDir: string; packager: { appInfo: { productFilename: string } } }} context
+ *
+ * @param {string} exePath
+ * @param {{ packager?: { appInfo?: { productName?: string; productFilename?: string; version?: string; copyright?: string } } }} context
+ */
+async function patchExecutableResources(exePath, context) {
+  if (process.platform !== 'win32') {
+    return;
+  }
+  if (!exePath || !fs.existsSync(exePath)) {
+    return;
+  }
+
+  const { rcedit } = require('rcedit');
+  const appInfo = (context && context.packager && context.packager.appInfo) || {};
+  const productName = appInfo.productName || 'OneChatApp';
+  const version = appInfo.version || '1.0.0';
+  const copyright = appInfo.copyright || 'Copyright © 2026 OneChatApp';
+  const exeName = path.basename(exePath);
+
+  const options = {
+    'file-version': version,
+    'product-version': version,
+    'version-string': {
+      CompanyName: productName,
+      FileDescription: productName,
+      InternalName: productName,
+      LegalCopyright: copyright,
+      OriginalFilename: exeName,
+      ProductName: productName,
+    },
+  };
+
+  if (fs.existsSync(DEFAULT_ICON_PATH)) {
+    options.icon = DEFAULT_ICON_PATH;
+  }
+
+  await rcedit(exePath, options);
+  console.log(`[OneChat Packaging] Embedded Windows icon & metadata into ${exeName} (${version}).`);
+}
+
+/**
+ * electron-builder afterPack hook.
+ * Embeds icon + PE metadata and signs win-unpacked\OneChatApp.exe while
+ * win.signAndEditExecutable remains false (avoiding winCodeSign symlink errors on Windows).
+ * @param {{ electronPlatformName: string; appOutDir: string; packager: { appInfo: { productFilename: string; productName?: string; version?: string; copyright?: string } } }} context
  */
 async function afterPack(context) {
   if (!context || context.electronPlatformName !== 'win32') {
@@ -159,11 +205,13 @@ async function afterPack(context) {
   }
   const exeName = `${context.packager.appInfo.productFilename}.exe`;
   const exePath = path.join(context.appOutDir, exeName);
+  await patchExecutableResources(exePath, context);
   signExecutable(exePath, null);
 }
 
 module.exports = {
   afterPack,
+  patchExecutableResources,
   sign,
   signExecutable,
 };

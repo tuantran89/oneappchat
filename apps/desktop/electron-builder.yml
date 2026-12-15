@@ -10,6 +10,9 @@ files:
   - build/icon.png
   - build/icon.ico
   - package.json
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
 asar: true
 afterPack: ../../scripts/sign-win.cjs
 win:
