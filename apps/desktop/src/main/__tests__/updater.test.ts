@@ -184,4 +184,28 @@ describe('UpdateManager', () => {
       else process.env.PORTABLE_EXECUTABLE_FILE = originalFile;
     }
   });
+
+  it('recovers cleanly when checkForUpdates resolves without emitting an event', async () => {
+    const updater = createMockUpdater();
+    const manager = new UpdateManager({
+      updater,
+      isPackaged: true,
+      isPortable: false,
+      currentVersion: '1.4.2',
+    });
+
+    // Resolves with updateInfo version without emitting 'update-available'
+    (updater.checkForUpdates as jest.Mock).mockResolvedValueOnce({
+      updateInfo: { version: '1.4.3' },
+    });
+    const available = await manager.checkForUpdates();
+    expect(available.state).toBe('available');
+    expect(available.availableVersion).toBe('1.4.3');
+
+    // Resolves with null without emitting 'update-not-available'
+    (updater.checkForUpdates as jest.Mock).mockResolvedValueOnce(null);
+    const upToDate = await manager.checkForUpdates();
+    expect(upToDate.state).toBe('not-available');
+    expect(upToDate.message).toBe('OneChatApp is up to date.');
+  });
 });

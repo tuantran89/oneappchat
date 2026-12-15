@@ -45,6 +45,7 @@ import { clampZoomFactor, computeDndUntil, createId, stepZoomFactor } from '../l
 export type DrawerType = 'shelf' | 'notifications' | 'snippets' | 'nativeInbox' | null;
 export type ModalType =
   'quickSwitcher' | 'serviceCatalog' | 'settings' | 'help' | 'phoneLink' | 'broadcastMedia' | null;
+export type SettingsTabType = 'security' | 'general' | 'backup';
 export type RendererShortcutCommand =
   ShortcutCommand | 'toggle-privacy-blur' | `switch-service:${number}`;
 
@@ -100,6 +101,7 @@ export interface AppStoreState {
   isPrivacyBlurred: boolean;
   activeDrawer: DrawerType;
   activeModal: ModalType;
+  settingsTab: SettingsTabType;
   contextMenuServiceId: string | null;
   workspacePopoverId: string | null;
   isAddWorkspaceOpen: boolean;
@@ -166,6 +168,8 @@ export interface AppStoreState {
   setActiveDrawerTab: (drawer: DrawerType) => void;
   closeDrawer: () => void;
   openModal: (modal: Exclude<ModalType, null>, editingServiceId?: string | null) => void;
+  openSettingsTab: (tab: SettingsTabType) => void;
+  setSettingsTab: (tab: SettingsTabType) => void;
   closeModal: () => void;
   setContextMenuServiceId: (serviceId: string | null) => void;
   setWorkspacePopoverId: (workspaceId: string | null) => void;
@@ -353,6 +357,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     isPrivacyBlurred: false,
     activeDrawer: null,
     activeModal: null,
+    settingsTab: 'security',
     contextMenuServiceId: null,
     workspacePopoverId: null,
     isAddWorkspaceOpen: false,
@@ -502,7 +507,16 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       if (bridge.events.onUpdaterStatusChanged) {
         unsubs.push(
           bridge.events.onUpdaterStatusChanged((nextUpdaterStatus) => {
-            set({ updaterStatus: nextUpdaterStatus });
+            const prevState = get().updaterStatus?.state ?? null;
+            let nextToast = get().toastMessage;
+            if (get().activeModal !== 'settings') {
+              if (nextUpdaterStatus.state === 'available' && prevState !== 'available') {
+                nextToast = localize('A new update is available.');
+              } else if (nextUpdaterStatus.state === 'downloaded' && prevState !== 'downloaded') {
+                nextToast = localize('Update downloaded and ready to install.');
+              }
+            }
+            set({ updaterStatus: nextUpdaterStatus, toastMessage: nextToast });
           }),
         );
       }
@@ -1420,9 +1434,24 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     openModal(modal, editingServiceId = null) {
-      set({
+      set((state) => ({
         activeModal: modal,
+        settingsTab: modal === 'settings' ? 'security' : state.settingsTab,
         editingServiceId,
+        contextMenuServiceId: null,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        isSidebarMoreOpen: false,
+      }));
+      get().syncOverlayState();
+    },
+
+    openSettingsTab(tab) {
+      set({
+        activeModal: 'settings',
+        settingsTab: tab,
+        editingServiceId: null,
         contextMenuServiceId: null,
         workspacePopoverId: null,
         isAddWorkspaceOpen: false,
@@ -1430,6 +1459,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isSidebarMoreOpen: false,
       });
       get().syncOverlayState();
+    },
+
+    setSettingsTab(tab) {
+      set({ settingsTab: tab });
     },
 
     closeModal() {
@@ -2200,6 +2233,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }
       if (command === 'open-settings') {
         state.openModal('settings');
+        return;
+      }
+      if (command === 'open-updates') {
+        state.openSettingsTab('general');
         return;
       }
       if (command === 'set-language-en' || command === 'set-language-vi') {

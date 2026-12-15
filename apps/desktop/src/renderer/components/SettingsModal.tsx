@@ -16,10 +16,10 @@ import {
   type SmartHibernationSettings,
   type UpdaterStatus,
 } from '@onechat/shared';
-import { useAppStore } from '../stores/useAppStore';
+import { useAppStore, type SettingsTabType } from '../stores/useAppStore';
 import { useTranslation } from '../lib/i18n';
 
-type SettingsTab = 'security' | 'general' | 'backup';
+type SettingsTab = SettingsTabType;
 
 const UPDATE_ERRORS_VI: Record<string, string> = {
   'The update release source is unavailable or inaccessible.':
@@ -86,6 +86,8 @@ export function SettingsModal(): React.ReactElement {
   const config = useAppStore((s) => s.config);
   const originPermissions = useAppStore((s) => s.originPermissions);
   const updaterStatus = useAppStore((s) => s.updaterStatus);
+  const tab = useAppStore((s) => s.settingsTab);
+  const setTab = useAppStore((s) => s.setSettingsTab);
   const closeModal = useAppStore((s) => s.closeModal);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setPin = useAppStore((s) => s.setPin);
@@ -98,7 +100,6 @@ export function SettingsModal(): React.ReactElement {
   const exportBackup = useAppStore((s) => s.exportBackup);
   const importBackup = useAppStore((s) => s.importBackup);
 
-  const [tab, setTab] = useState<SettingsTab>('security');
   const [confirmInstall, setConfirmInstall] = useState(false);
 
   // PIN state
@@ -738,6 +739,19 @@ export function SettingsModal(): React.ReactElement {
                     />
                   </label>
 
+                  {updaterStatus?.state === 'downloading' && (
+                    <div className="space-y-1" data-testid="updater-progress-bar">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-blue-600 transition-[width] duration-150"
+                          style={{
+                            width: `${Math.min(100, Math.max(4, Math.round(updaterStatus.progressPercent ?? 0)))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p
                       data-testid="updater-status-text"
@@ -745,7 +759,8 @@ export function SettingsModal(): React.ReactElement {
                     >
                       {formatUpdaterStatus(updaterStatus, config.settings.language ?? 'en')}
                     </p>
-                    {updaterStatus?.state === 'available' && (
+                    {(updaterStatus?.state === 'available' ||
+                      (updaterStatus?.state === 'error' && Boolean(updaterStatus.availableVersion))) && (
                       <button
                         type="button"
                         onClick={() => downloadUpdate()}

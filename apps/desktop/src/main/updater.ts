@@ -172,7 +172,33 @@ export class UpdateManager {
         this.updateStatus({ state: version ? 'available' : 'not-available', availableVersion: version,
           checkedAt: new Date().toISOString(), message: version ? `Version ${version} is available.` : 'OneChatApp is up to date.' });
       } else {
-        await this.updater.checkForUpdates();
+        const result = (await this.updater.checkForUpdates()) as
+          | { updateInfo?: { version?: string } }
+          | null
+          | undefined;
+        // Guard against adapters or builds that resolve without emitting an update event
+        // so the updater never stays stuck in 'checking' indefinitely.
+        if (this.getStatus().state === 'checking') {
+          const foundVersion =
+            typeof result?.updateInfo?.version === 'string' ? result.updateInfo.version : null;
+          if (foundVersion && foundVersion !== this.status.currentVersion) {
+            this.updateStatus({
+              state: 'available',
+              availableVersion: foundVersion,
+              progressPercent: null,
+              checkedAt: new Date().toISOString(),
+              message: `Version ${foundVersion} is available.`,
+            });
+          } else {
+            this.updateStatus({
+              state: 'not-available',
+              availableVersion: null,
+              progressPercent: null,
+              checkedAt: new Date().toISOString(),
+              message: 'OneChatApp is up to date.',
+            });
+          }
+        }
       }
     } catch (error) {
       this.updateStatus({

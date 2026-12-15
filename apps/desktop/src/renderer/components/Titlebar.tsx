@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Moon, Plus, Search, VolumeX } from 'lucide-react';
+import { ChevronDown, Download, Moon, Plus, RefreshCw, Search, VolumeX } from 'lucide-react';
 import { isWorkspaceInQuietHours } from '@onechat/shared';
 import { APP_ICON_DATA_URL } from '../lib/app-icon';
 import { useTranslation } from '../lib/i18n';
@@ -16,12 +16,14 @@ export function Titlebar(): React.ReactElement {
   const t = useTranslation();
   const config = useAppStore((s) => s.config);
   const badges = useAppStore((s) => s.badges);
+  const updaterStatus = useAppStore((s) => s.updaterStatus);
   const workspacePopoverId = useAppStore((s) => s.workspacePopoverId);
   const isAddWorkspaceOpen = useAppStore((s) => s.isAddWorkspaceOpen);
 
   const switchWorkspace = useAppStore((s) => s.switchWorkspace);
   const addWorkspace = useAppStore((s) => s.addWorkspace);
   const openModal = useAppStore((s) => s.openModal);
+  const openSettingsTab = useAppStore((s) => s.openSettingsTab);
   const toggleGlobalDnd = useAppStore((s) => s.toggleGlobalDnd);
   const setWorkspacePopoverId = useAppStore((s) => s.setWorkspacePopoverId);
   const setAddWorkspaceOpen = useAppStore((s) => s.setAddWorkspaceOpen);
@@ -196,6 +198,36 @@ export function Titlebar(): React.ReactElement {
             <span>{t("Do Not Disturb · Off")}</span>
           </button>
         )}
+
+        {updaterStatus &&
+          (updaterStatus.state === 'available' ||
+            updaterStatus.state === 'downloading' ||
+            updaterStatus.state === 'downloaded') && (
+            <button
+              type="button"
+              onClick={() => openSettingsTab('general')}
+              data-testid="btn-titlebar-update"
+              className={`flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11px]
+                font-semibold text-white shadow-sm transition ${
+                  updaterStatus.state === 'downloaded'
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'bg-blue-600 hover:bg-blue-500'
+                }`}
+            >
+              {updaterStatus.state === 'downloading' ? (
+                <RefreshCw className="h-3 w-3 animate-spin" />
+              ) : (
+                <Download className="h-3 w-3" />
+              )}
+              <span>
+                {updaterStatus.state === 'available' &&
+                  `${t('Update')} v${updaterStatus.availableVersion ?? ''}`}
+                {updaterStatus.state === 'downloading' &&
+                  `${t('Updating')} ${Math.round(updaterStatus.progressPercent ?? 0)}%`}
+                {updaterStatus.state === 'downloaded' && t('Restart & install')}
+              </span>
+            </button>
+          )}
 
         <button
           type="button"

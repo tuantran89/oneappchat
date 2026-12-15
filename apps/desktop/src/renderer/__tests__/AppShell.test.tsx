@@ -629,4 +629,59 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
       expect(saveSpy).toHaveBeenCalledTimes(1);
     }
   });
+
+  test('shows clickable Titlebar update pill and opens Settings Updates tab on open-updates command', async () => {
+    const user = userEvent.setup();
+    setupBridgeWithSpies();
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    expect(screen.queryByTestId('btn-titlebar-update')).not.toBeInTheDocument();
+
+    act(() => {
+      useAppStore.setState({
+        updaterStatus: {
+          state: 'available',
+          currentVersion: '1.4.2',
+          availableVersion: '1.4.3',
+          progressPercent: null,
+          message: 'Version 1.4.3 is available.',
+          checkedAt: new Date().toISOString(),
+        },
+      });
+    });
+
+    const pill = screen.getByTestId('btn-titlebar-update');
+    expect(pill).toHaveTextContent(/v1\.4\.3/);
+    await user.click(pill);
+    expect(screen.getByTestId('modal-settings')).toBeInTheDocument();
+    expect(screen.getByTestId('btn-download-update')).toBeInTheDocument();
+
+    // Downloading state shows progress bar in Settings and percentage in Titlebar pill
+    act(() => {
+      useAppStore.setState({
+        updaterStatus: {
+          state: 'downloading',
+          currentVersion: '1.4.2',
+          availableVersion: '1.4.3',
+          progressPercent: 48,
+          message: 'Downloading update (48%)...',
+          checkedAt: new Date().toISOString(),
+        },
+      });
+    });
+    expect(screen.getByTestId('updater-progress-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('btn-titlebar-update')).toHaveTextContent(/48%/);
+
+    // Closing Settings and dispatching open-updates reopens directly on Updates tab
+    act(() => {
+      useAppStore.getState().closeModal();
+    });
+    expect(screen.queryByTestId('modal-settings')).not.toBeInTheDocument();
+    await act(async () => {
+      await useAppStore.getState().handleShortcutCommand('open-updates');
+    });
+    expect(screen.getByTestId('modal-settings')).toBeInTheDocument();
+    expect(screen.getByTestId('btn-check-updates')).toBeInTheDocument();
+  });
 });

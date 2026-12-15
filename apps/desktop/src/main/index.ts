@@ -427,6 +427,7 @@ function createMainWindow(): void {
         viewManager?.reload(targetId, true);
       },
       onCheckForUpdates: async () => {
+        emitShortcutCommand('open-updates');
         await updateManager.checkForUpdates();
       },
       onQuit: () => {

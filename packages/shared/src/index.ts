@@ -405,6 +405,7 @@ export type ShortcutCommand =
   | 'add-service'
   | 'lock-app'
   | 'open-settings'
+  | 'open-updates'
   | 'set-language-en'
   | 'set-language-vi'
   | 'open-help'
