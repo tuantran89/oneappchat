@@ -12,17 +12,43 @@ const MULTI_COLUMN_RECIPES = new Set<RecipeId>([
  */
 const NATIVE_RESPONSIVE_RECIPES = new Set<RecipeId>(['messenger', 'teams']);
 
+/**
+ * Returns true when a recipe already adapts natively to narrow `<700px` panes
+ * and must not receive forced single-column compact CSS overrides.
+ *
+ * @param recipeId - Effective service recipe identifier.
+ * @returns True if the web app handles narrow panes natively.
+ */
+export function isNativeResponsiveRecipe(recipeId: RecipeId): boolean {
+  return NATIVE_RESPONSIVE_RECIPES.has(recipeId);
+}
+
 interface CompactRecipeSelectors {
   listSelectors: readonly string[];
   chatSelectors: readonly string[];
   itemSelectors: readonly string[];
+  activeChatSelectors: readonly string[];
 }
 
 const COMPACT_SELECTORS_BY_RECIPE: Partial<Record<RecipeId, CompactRecipeSelectors>> = {
   zalo: {
-    listSelectors: ['#conversationListId', '.conv-list-ctn', '[data-id="div_Left_Tab"]'],
+    listSelectors: ['#conversationListId', '.conv-list-ctn'],
     chatSelectors: ['#chatViewContainer', '#main-chat', '.chat-view-container'],
-    itemSelectors: ['.conv-item', '[data-id*="conv"]', '[role="listitem"]', '[role="row"]'],
+    itemSelectors: [
+      '.msg-item',
+      '.conv-item',
+      '[data-id*="conv"]',
+      '[data-id^="div_Conv"]',
+      '#conversationListId [class*="item"]',
+      '[role="listitem"]',
+      '[role="row"]',
+    ],
+    activeChatSelectors: [
+      '#chatViewContainer [contenteditable="true"]',
+      '#chatViewContainer textarea',
+      '#richInput',
+      '#messageViewContainer',
+    ],
   },
   whatsapp: {
     listSelectors: ['#side'],
@@ -32,11 +58,16 @@ const COMPACT_SELECTORS_BY_RECIPE: Partial<Record<RecipeId, CompactRecipeSelecto
       '#pane-side [role="row"]',
       '[data-testid="cell-frame-container"]',
     ],
+    activeChatSelectors: ['#main [contenteditable="true"]', '#main footer'],
   },
   telegram: {
     listSelectors: ['#column-left', '.left-column'],
     chatSelectors: ['#column-center', '.middle-column'],
     itemSelectors: ['.chat-item-clickable', '.ListItem', '.chatlist-chat', '[role="listitem"]'],
+    activeChatSelectors: [
+      '#column-center [contenteditable="true"]',
+      '.middle-column [contenteditable="true"]',
+    ],
   },
 };
 
@@ -89,8 +120,15 @@ function buildCompactCssText(recipeId: RecipeId): string {
     .join(', ');
 
   const fullPaneRule =
-    '{ width: 100% !important; max-width: 100vw !important; ' +
-    'min-width: 0 !important; flex: 1 1 100% !important; }';
+    '{ flex: 1 1 auto !important; min-width: 0 !important; max-width: 100% !important; }';
+
+  // Hide inactive columns off-flow with non-zero dimensions instead of `display: none`
+  // so virtualized lists (Zalo react-virtualized, WhatsApp, Telegram) never collapse to 0x0.
+  const offFlowHiddenRule =
+    '{ position: fixed !important; left: -200vw !important; top: 0 !important; ' +
+    'width: 360px !important; max-width: 360px !important; height: 100vh !important; ' +
+    'visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; ' +
+    'overflow: hidden !important; }';
 
   const backButtonCss =
     '#__onechat_back_to_list { ' +
@@ -104,9 +142,9 @@ function buildCompactCssText(recipeId: RecipeId): string {
   return [
     baseCss,
     `/* ${listJoined} | ${chatJoined} */`,
-    `${listModeChatRules} { display: none !important; }`,
+    `${listModeChatRules} ${offFlowHiddenRule}`,
     `${listModeListRules} ${fullPaneRule}`,
-    `${chatModeListRules} { display: none !important; }`,
+    `${chatModeListRules} ${offFlowHiddenRule}`,
     `${chatModeChatRules} ${fullPaneRule}`,
     backButtonCss,
   ].join('\n');
@@ -133,6 +171,7 @@ export function buildCompactPaneAdaptationScript(
     return `(function() {
   try {
     var root = document.documentElement;
+    var wasCompact = root && root.getAttribute('data-onechat-compact-active') === 'true';
     if (root) {
       root.removeAttribute('data-onechat-compact-active');
       root.removeAttribute('data-onechat-compact-view');
@@ -145,6 +184,16 @@ export function buildCompactPaneAdaptationScript(
     if (backBtn && backBtn.parentNode) {
       backBtn.parentNode.removeChild(backBtn);
     }
+    if (wasCompact && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+      var fireResize = function() {
+        try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+      };
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(fireResize);
+      } else {
+        fireResize();
+      }
+    }
   } catch (_) {}
 })();`;
   }
@@ -152,6 +201,7 @@ export function buildCompactPaneAdaptationScript(
   const isMultiColumn = MULTI_COLUMN_RECIPES.has(recipeId);
   const selectors = COMPACT_SELECTORS_BY_RECIPE[recipeId];
   const itemSelectorQuery = selectors ? selectors.itemSelectors.join(', ') : '';
+  const activeChatSelectorQuery = selectors ? selectors.activeChatSelectors.join(', ') : '';
   const cssText = buildCompactCssText(recipeId);
 
   return `(function() {
@@ -179,16 +229,6 @@ export function buildCompactPaneAdaptationScript(
       return;
     }
 
-    if (root.getAttribute('data-onechat-compact-view') !== 'chat') {
-      root.setAttribute('data-onechat-compact-view', 'list');
-    }
-
-    window.__onechatCompactBackLabel = ${JSON.stringify(language === 'vi' ? '← Danh sách' : '← Back to list')};
-    var existingBackButton = document.getElementById(backBtnId);
-    if (existingBackButton) {
-      existingBackButton.textContent = window.__onechatCompactBackLabel;
-    }
-
     function notifyLayoutResize() {
       var fire = function() {
         try {
@@ -202,10 +242,19 @@ export function buildCompactPaneAdaptationScript(
       } else {
         fire();
       }
+      if (typeof window.setTimeout === 'function') {
+        window.setTimeout(fire, 120);
+      }
     }
 
+    window.__onechatCompactBackLabel = ${JSON.stringify(language === 'vi' ? '← Danh sách' : '← Back to list')};
+
     function ensureBackButton() {
-      if (document.getElementById(backBtnId)) { return; }
+      var existing = document.getElementById(backBtnId);
+      if (existing) {
+        existing.textContent = window.__onechatCompactBackLabel;
+        return;
+      }
       var btn = document.createElement('button');
       btn.id = backBtnId;
       btn.type = 'button';
@@ -225,6 +274,25 @@ export function buildCompactPaneAdaptationScript(
         host.appendChild(btn);
       }
     }
+
+    var currentView = root.getAttribute('data-onechat-compact-view');
+    var activeChatQuery = ${JSON.stringify(activeChatSelectorQuery)};
+    var hasOpenChat = false;
+    if (activeChatQuery && typeof document.querySelector === 'function') {
+      try {
+        hasOpenChat = Boolean(document.querySelector(activeChatQuery));
+      } catch (_) {
+        hasOpenChat = false;
+      }
+    }
+
+    if (currentView === 'chat' || (!currentView && hasOpenChat)) {
+      root.setAttribute('data-onechat-compact-view', 'chat');
+      ensureBackButton();
+    } else if (currentView !== 'chat') {
+      root.setAttribute('data-onechat-compact-view', 'list');
+    }
+    notifyLayoutResize();
 
     window.__onechatCompactItemQuery = ${JSON.stringify(itemSelectorQuery)};
     if (!window.__onechatCompactListenerAttached) {

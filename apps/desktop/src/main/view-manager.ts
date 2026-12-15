@@ -21,7 +21,11 @@ import {
 } from '@onechat/shared';
 import { ClipboardBridge } from './clipboard-bridge';
 import { insertDraftFile, insertDraftText } from './draft-insertion';
-import { buildCompactPaneAdaptationScript, shouldUseCompactPane } from './compact-css';
+import {
+  buildCompactPaneAdaptationScript,
+  isNativeResponsiveRecipe,
+  shouldUseCompactPane,
+} from './compact-css';
 import { attachContextMenu } from './context-menu';
 import type { PermissionStore } from './permission-store';
 import type { ProxyManager } from './proxy-manager';
@@ -2328,7 +2332,8 @@ export class ViewManager {
     }
     const recipe = resolveEffectiveRecipe(service);
     const shouldCompact =
-      recipe.id !== 'messenger' && shouldUseCompactPane(paneWidth, service.desktopPaneMode);
+      !isNativeResponsiveRecipe(recipe.id) &&
+      shouldUseCompactPane(paneWidth, service.desktopPaneMode);
     const language = config.settings.language ?? 'en';
     const compactState = shouldCompact && language;
     if (!force && managed.appliedCompact === compactState) {

@@ -959,12 +959,15 @@ describe('view-manager module', () => {
     expect(attrs.get('data-onechat-compact-view')).toBe('list');
     const styleNode = elementsById.get('__onechat_compact_css');
     expect(String(styleNode?.textContent)).toContain('min-width: 0 !important');
+    expect(String(styleNode?.textContent)).not.toContain('display: none');
+    expect(String(styleNode?.textContent)).toContain('left: -200vw !important');
 
     // Clicking a conversation item switches to chat view and mounts #__onechat_back_to_list
+    dispatchResizeSpy.mockClear();
     const clickListener = docListeners.get('click');
     clickListener?.({
       target: {
-        closest: (selector: string) => (selector.includes('.conv-item') ? {} : null),
+        closest: (selector: string) => (selector.includes('.msg-item') ? {} : null),
       },
     });
     expect(attrs.get('data-onechat-compact-view')).toBe('chat');
@@ -976,13 +979,23 @@ describe('view-manager module', () => {
     expect(attrs.get('data-onechat-compact-view')).toBe('chat');
 
     // Clicking the back pill returns to list view, removes the pill, and dispatches resize
-    expect(dispatchResizeSpy).toHaveBeenCalledTimes(1);
+    const resizeBeforeBack = dispatchResizeSpy.mock.calls.length;
     backBtn?.listeners.get('click')?.({ stopPropagation: jest.fn() });
     expect(attrs.get('data-onechat-compact-view')).toBe('list');
     expect(elementsById.has('__onechat_back_to_list')).toBe(false);
-    expect(dispatchResizeSpy).toHaveBeenCalledTimes(2);
+    expect(dispatchResizeSpy.mock.calls.length).toBeGreaterThan(resizeBeforeBack);
 
-    // Native responsive recipes (Microsoft Teams) never inject forced compact display:none CSS
+    // Entering compact mode while a Zalo chat is open stays in chat view (no forced blank list)
+    vm.runInNewContext(buildCompactPaneAdaptationScript('zalo', false), sandbox);
+    (fakeDocument as Record<string, unknown>).querySelector = (selector: string) => (
+      selector.includes('#richInput') ? {} : null
+    );
+    vm.runInNewContext(buildCompactPaneAdaptationScript('zalo', true), sandbox);
+    expect(attrs.get('data-onechat-compact-view')).toBe('chat');
+    expect(elementsById.has('__onechat_back_to_list')).toBe(true);
+    delete (fakeDocument as Record<string, unknown>).querySelector;
+
+    // Native responsive recipes (Microsoft Teams) never inject forced compact CSS
     vm.runInNewContext(buildCompactPaneAdaptationScript('teams', true), sandbox);
     expect(elementsById.has('__onechat_compact_css')).toBe(false);
     expect(attrs.has('data-onechat-compact-active')).toBe(false);
