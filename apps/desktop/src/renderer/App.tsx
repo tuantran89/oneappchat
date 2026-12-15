@@ -97,7 +97,6 @@ export function App(): React.ReactElement {
     syncOverlayState();
   }, [
     activeModal,
-    activeDrawer,
     contextMenuServiceId,
     workspacePopoverId,
     isAddWorkspaceOpen,
@@ -132,6 +131,7 @@ export function App(): React.ReactElement {
           return;
         }
         if (
+          activeDrawer === 'shelf' ||
           activeDrawer === 'notifications' ||
           activeDrawer === 'snippets' ||
           activeDrawer === 'nativeInbox'
@@ -242,7 +242,7 @@ export function App(): React.ReactElement {
     workspacePopoverId,
   ]);
 
-  const isFloatingNotifOpen = activeDrawer === 'notifications' || activeDrawer === 'nativeInbox';
+  const isNotifDrawerOpen = activeDrawer === 'notifications' || activeDrawer === 'nativeInbox';
 
   return (
     <div
@@ -262,23 +262,21 @@ export function App(): React.ReactElement {
             <ChatViewport />
 
             {activeDrawer === 'shelf' && <SharedShelfDrawer />}
+            {isNotifDrawerOpen && <NotificationDrawer />}
+            {activeDrawer === 'snippets' && <SnippetsDrawer />}
           </div>
 
           <DownloadStatusBar />
         </div>
       </div>
 
-      {/* Floating Esc-dismissible drawers (never shrink ChatViewport) */}
-      {isFloatingNotifOpen && <NotificationDrawer />}
-      {activeDrawer === 'snippets' && <SnippetsDrawer />}
-
       {/* Transient Toast Banner */}
       {toastMessage && (
         <div
           role="status"
           data-testid="app-toast"
-          className="fixed bottom-8 left-1/2 z-40 -translate-x-1/2 rounded-full bg-slate-900/95
-            px-4 py-1.5 text-xs font-medium text-white shadow-lg dark:bg-slate-100
+          className="animate-toast-in fixed bottom-8 left-1/2 z-40 -translate-x-1/2 rounded-full
+            bg-slate-900/95 px-4 py-1.5 text-xs font-medium text-white shadow-lg dark:bg-slate-100
             dark:text-slate-900"
         >
           {toastMessage}

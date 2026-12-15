@@ -6,8 +6,8 @@ import { formatShortTime } from '../lib/utils';
 import { UnifiedInboxDrawer } from './UnifiedInboxDrawer';
 
 /**
- * Floating Esc- and outside-click-dismissible notification & API inbox panel (`z-40`)
- * with two header tabs: "Thông báo" and "Hộp thư API". Does not push or narrow ChatViewport.
+ * Docked right-hand notification & API inbox panel with two header tabs:
+ * "Notifications" and "API inbox". Keeps live WebContentsView chats interactive beside it.
  */
 export function NotificationDrawer(): React.ReactElement {
   const t = useTranslation();
@@ -28,20 +28,12 @@ export function NotificationDrawer(): React.ReactElement {
   const nativeUnreadCount = nativeThreads.reduce((sum, thread) => sum + thread.unreadCount, 0);
 
   return (
-    <>
-      <button
-        type="button"
-        aria-label={t('Close notification drawer')}
-        onClick={closeDrawer}
-        className="fixed inset-0 z-30 cursor-default bg-transparent"
-      />
-      <aside
-        className="fixed bottom-8 right-3 top-[80px] z-40 flex w-[348px] flex-col overflow-hidden
-          rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700
-          dark:bg-slate-900"
-        aria-label={t('Notifications and API inbox')}
-        data-testid="drawer-notifications"
-      >
+    <aside
+      className="animate-drawer-in flex w-[340px] shrink-0 flex-col overflow-hidden border-l
+        border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+      aria-label={t('Notifications and API inbox')}
+      data-testid="drawer-notifications"
+    >
         {/* Header with 2 Tabs */}
         <div className="flex items-center justify-between border-b border-slate-200 px-2.5 py-2 dark:border-slate-800">
           <div className="flex items-center gap-1" role="tablist" aria-label={t('Notification tabs')}>
@@ -189,6 +181,5 @@ export function NotificationDrawer(): React.ReactElement {
           </>
         )}
       </aside>
-    </>
   );
 }

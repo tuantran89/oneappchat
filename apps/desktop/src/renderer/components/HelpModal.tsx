@@ -40,8 +40,8 @@ export function HelpModal(): React.ReactElement {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4
-        backdrop-blur-sm"
+      className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center
+        bg-slate-950/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={t('Help & shortcuts')}
@@ -54,9 +54,9 @@ export function HelpModal(): React.ReactElement {
         className="fixed inset-0 cursor-default bg-transparent"
       />
       <div
-        className="relative z-10 flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden
-          rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700
-          dark:bg-slate-900"
+        className="animate-modal-in relative z-10 flex max-h-[86vh] w-full max-w-2xl flex-col
+          overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl
+          dark:border-slate-700 dark:bg-slate-900"
       >
         {/* Header */}
         <div

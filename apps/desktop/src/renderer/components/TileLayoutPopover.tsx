@@ -94,8 +94,8 @@ export function TileLayoutPopover({
         role="dialog"
         aria-label={t("Chat pane layout")}
         data-testid="tile-layout-popover"
-        className="fixed right-3 top-[78px] z-50 w-80 space-y-3 rounded-2xl border border-slate-200
-          bg-white p-3.5 text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+        className="animate-popover-in fixed right-3 top-[78px] z-50 w-80 space-y-3 rounded-2xl border
+          border-slate-200 bg-white p-3.5 text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
       >
         <div className="flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
           <span className="font-semibold text-slate-800 dark:text-slate-100">

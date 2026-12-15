@@ -4,8 +4,8 @@ import { useTranslation } from '../lib/i18n';
 import { useAppStore } from '../stores/useAppStore';
 
 /**
- * Floating Esc- and outside-click-dismissible panel (`z-40`) for managing and
- * 1-click inserting canned Quick Snippets into the active WebContentsView.
+ * Docked right-hand panel for managing and 1-click inserting canned Quick Snippets
+ * directly into the live active WebContentsView without suspending chat surfaces.
  */
 export function SnippetsDrawer(): React.ReactElement {
   const t = useTranslation();
@@ -29,20 +29,12 @@ export function SnippetsDrawer(): React.ReactElement {
   };
 
   return (
-    <>
-      <button
-        type="button"
-        aria-label={t('Close quick snippets')}
-        onClick={closeDrawer}
-        className="fixed inset-0 z-30 cursor-default bg-transparent"
-      />
-      <aside
-        className="fixed bottom-8 right-3 top-[80px] z-40 flex w-[310px] flex-col overflow-hidden
-          rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700
-          dark:bg-slate-900"
-        aria-label={t('Quick snippets')}
-        data-testid="drawer-snippets"
-      >
+    <aside
+      className="animate-drawer-in flex w-[300px] shrink-0 flex-col overflow-hidden border-l
+        border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+      aria-label={t('Quick snippets')}
+      data-testid="drawer-snippets"
+    >
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
           <div className="flex items-center gap-1.5">
             <Zap className="h-4 w-4 text-amber-500" />
@@ -146,6 +138,5 @@ export function SnippetsDrawer(): React.ReactElement {
           )}
         </div>
       </aside>
-    </>
   );
 }

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { BrowserWindow, WebContents, WebContentsView, session } from 'electron';
+import { BrowserWindow, WebContents, WebContentsView, nativeTheme, session } from 'electron';
 import {
   AppConfig,
   COMMON_SSO_AUTH_HOSTS,
@@ -70,6 +70,7 @@ export interface ViewManagerOptions {
   onShortcutCommand?: (command: ShortcutCommand) => void;
   onInternalUrlRouted?: (payload: InternalUrlRoutedPayload) => void;
   onServiceLoadFailureChanged?: (serviceId: string, failed: boolean) => void;
+  onServiceLoadingChanged?: (serviceId: string, loading: boolean) => void;
   permissionStore?: PermissionStore;
   promptPermission?: PermissionPromptHandler;
   proxyManager?: ProxyManager;
@@ -83,6 +84,7 @@ interface ManagedView {
   customCssKey: string | null;
   appliedCompact?: 'en' | 'vi' | false;
   loadFailed?: boolean;
+  loading?: boolean;
   crashed?: boolean;
   lastPaneWidth?: number;
   lastActiveAt: number;
@@ -100,6 +102,21 @@ interface ManagedView {
  */
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+function boundsEqual(a: ViewportBounds | undefined, b: ViewportBounds): boolean {
+  return Boolean(a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+}
+
+function resolveSurfaceBackgroundColor(theme: AppConfig['settings']['theme']): string {
+  if (theme === 'dark') {
+    return '#0c1017';
+  }
+  if (theme === 'light') {
+    return '#f4f6fa';
+  }
+  const shouldUseDark = Boolean(nativeTheme && nativeTheme.shouldUseDarkColors);
+  return shouldUseDark ? '#0c1017' : '#f4f6fa';
 }
 
 /**
@@ -620,6 +637,8 @@ export class ViewManager {
 
   private readonly onServiceLoadFailureChanged?: (serviceId: string, failed: boolean) => void;
 
+  private readonly onServiceLoadingChanged?: (serviceId: string, loading: boolean) => void;
+
   private readonly permissionStore?: PermissionStore;
 
   private readonly promptPermission?: PermissionPromptHandler;
@@ -627,6 +646,8 @@ export class ViewManager {
   private readonly proxyManager?: ProxyManager;
 
   private readonly views = new Map<string, ManagedView>();
+
+  private readonly lastAppliedBounds = new Map<string, ViewportBounds>();
 
   private readonly attachedIds = new Set<string>();
 
@@ -684,6 +705,7 @@ export class ViewManager {
     this.onShortcutCommand = options.onShortcutCommand;
     this.onInternalUrlRouted = options.onInternalUrlRouted;
     this.onServiceLoadFailureChanged = options.onServiceLoadFailureChanged;
+    this.onServiceLoadingChanged = options.onServiceLoadingChanged;
     this.permissionStore = options.permissionStore;
     this.promptPermission = options.promptPermission;
     this.proxyManager = options.proxyManager;
@@ -1391,9 +1413,16 @@ export class ViewManager {
         try {
           const image = await wc.capturePage();
           if (image && typeof image.isEmpty === 'function' && !image.isEmpty()) {
-            const pngBase64 = image.toPNG().toString('base64');
-            if (pngBase64.length > 0) {
-              previews[serviceId] = `data:image/png;base64,${pngBase64}`;
+            if (typeof image.toJPEG === 'function') {
+              const jpegBase64 = image.toJPEG(75).toString('base64');
+              if (jpegBase64.length > 0) {
+                previews[serviceId] = `data:image/jpeg;base64,${jpegBase64}`;
+              }
+            } else if (typeof image.toPNG === 'function') {
+              const pngBase64 = image.toPNG().toString('base64');
+              if (pngBase64.length > 0) {
+                previews[serviceId] = `data:image/png;base64,${pngBase64}`;
+              }
             }
           }
         } catch {
@@ -1433,11 +1462,17 @@ export class ViewManager {
       this.tileLayout = activeWs.tileLayout ?? 'single';
     }
 
+    const surfaceBgColor = resolveSurfaceBackgroundColor(config.settings.theme);
+
     config.services.forEach((service) => {
       const managed = this.views.get(service.id);
       const wc = managed?.view.webContents;
       if (!managed || !wc || wc.isDestroyed()) {
         return;
+      }
+
+      if (typeof managed.view.setBackgroundColor === 'function') {
+        managed.view.setBackgroundColor(surfaceBgColor);
       }
 
       const nextPartition = resolveServicePartition(service);
@@ -1877,6 +1912,10 @@ export class ViewManager {
       },
     });
 
+    if (typeof view.setBackgroundColor === 'function') {
+      view.setBackgroundColor(resolveSurfaceBackgroundColor(config.settings.theme));
+    }
+
     const { webContents } = view;
     if (recipe.stripElectronFromUA) {
       webContents.setUserAgent(sanitizeUserAgent(webContents.getUserAgent()));
@@ -1961,7 +2000,22 @@ export class ViewManager {
       this.recoverCrashedView(service.id);
     });
 
+    webContents.on('did-start-loading', () => {
+      this.setLoadingState(managed, true);
+    });
+
+    webContents.on('did-stop-loading', () => {
+      this.setLoadingState(managed, false);
+    });
+
+    webContents.on('did-fail-load', (_event, _errorCode, _description, _url, isMainFrame) => {
+      if (isMainFrame) {
+        this.setLoadingState(managed, false);
+      }
+    });
+
     webContents.on('did-finish-load', () => {
+      this.setLoadingState(managed, false);
       if (
         this.views.get(service.id) === managed &&
         this.attachedIds.has(service.id) &&
@@ -2005,6 +2059,7 @@ export class ViewManager {
     });
 
     webContents.on('dom-ready', () => {
+      this.setLoadingState(managed, false);
       webContents.executeJavaScript(buildNotificationShimScript(notifNonce)).catch(() => {});
       webContents
         .executeJavaScript(buildWhatsAppGateHealerScript())
@@ -2051,6 +2106,7 @@ export class ViewManager {
     this.views.set(service.id, managed);
 
     if (isSafeHttpUrl(service.url)) {
+      this.setLoadingState(managed, true);
       webContents.loadURL(service.url).catch(() => {});
     }
 
@@ -2101,12 +2157,6 @@ export class ViewManager {
     if (hideAll) {
       this.views.forEach((managed, serviceId) => {
         managed.view.setVisible(false);
-        managed.view.setBounds({
-          x: 0,
-          y: 0,
-          width: 0,
-          height: 0,
-        });
         if (this.attachedIds.has(serviceId)) {
           contentView.removeChildView(managed.view);
           this.attachedIds.delete(serviceId);
@@ -2191,21 +2241,19 @@ export class ViewManager {
         targetBounds.width > 0 &&
         targetBounds.height > 0
       ) {
-        if (!this.attachedIds.has(serviceId)) {
+        const wasAttached = this.attachedIds.has(serviceId);
+        if (!wasAttached) {
           contentView.addChildView(managed.view);
           this.attachedIds.add(serviceId);
         }
-        managed.view.setBounds(targetBounds);
+        if (!wasAttached || !boundsEqual(this.lastAppliedBounds.get(serviceId), targetBounds)) {
+          managed.view.setBounds(targetBounds);
+          this.lastAppliedBounds.set(serviceId, { ...targetBounds });
+        }
         managed.view.setVisible(true);
         this.applyCompactPaneAdaptation(serviceId, targetBounds.width);
       } else {
         managed.view.setVisible(false);
-        managed.view.setBounds({
-          x: 0,
-          y: 0,
-          width: 0,
-          height: 0,
-        });
         if (this.attachedIds.has(serviceId)) {
           contentView.removeChildView(managed.view);
           this.attachedIds.delete(serviceId);
@@ -2224,6 +2272,15 @@ export class ViewManager {
     this.onServiceLoadFailureChanged?.(current.serviceId, failed);
   }
 
+  private setLoadingState(managed: ManagedView, loading: boolean): void {
+    const current = this.views.get(managed.serviceId);
+    if (current !== managed || Boolean(current.loading) === loading) {
+      return;
+    }
+    current.loading = loading;
+    this.onServiceLoadingChanged?.(current.serviceId, loading);
+  }
+
   /** Detaches and destroys a single service view from memory. */
   private destroyView(serviceId: string): void {
     const managed = this.views.get(serviceId);
@@ -2238,9 +2295,13 @@ export class ViewManager {
       this.mainWindow.contentView.removeChildView(managed.view);
     }
     this.attachedIds.delete(serviceId);
+    this.lastAppliedBounds.delete(serviceId);
     this.views.delete(serviceId);
     if (managed.loadFailed) {
       this.onServiceLoadFailureChanged?.(serviceId, false);
+    }
+    if (managed.loading) {
+      this.onServiceLoadingChanged?.(serviceId, false);
     }
 
     const wc = managed.view.webContents;

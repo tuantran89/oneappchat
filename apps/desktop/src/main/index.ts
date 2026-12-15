@@ -307,6 +307,9 @@ function createMainWindow(): void {
     onServiceLoadFailureChanged: (serviceId, failed) => {
       sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_LOAD_FAILURE_CHANGED, { serviceId, failed });
     },
+    onServiceLoadingChanged: (serviceId, loading) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_LOADING_CHANGED, { serviceId, loading });
+    },
     onInternalUrlRouted: (payload) => {
       const current = configStore.get();
       const updatedWorkspaces = current.workspaces.map((ws) =>

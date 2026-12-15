@@ -77,6 +77,7 @@ export function Sidebar(): React.ReactElement {
   const [menuTopPx, setMenuTopPx] = useState<number>(96);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [draggedServiceId, setDraggedServiceId] = useState<string | null>(null);
+  const [dragOverServiceId, setDragOverServiceId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!menuServiceId) {
@@ -123,6 +124,7 @@ export function Sidebar(): React.ReactElement {
   };
 
   const handleDropService = (targetId: string): void => {
+    setDragOverServiceId(null);
     if (!activeWorkspace || !draggedServiceId || draggedServiceId === targetId) {
       setDraggedServiceId(null);
       return;
@@ -223,16 +225,43 @@ export function Sidebar(): React.ReactElement {
               'bg-violet-500/10 text-slate-800 ring-1 ring-violet-500/35 dark:text-slate-100';
           }
 
+          const isDraggingThis = draggedServiceId === service.id;
+          const isDropTarget =
+            dragOverServiceId === service.id && draggedServiceId !== null && !isDraggingThis;
+
           return (
             <div
               key={service.id}
               draggable
               onDragStart={() => setDraggedServiceId(service.id)}
-              onDragOver={(event) => event.preventDefault()}
+              onDragOver={(event) => {
+                event.preventDefault();
+                if (draggedServiceId && draggedServiceId !== service.id) {
+                  setDragOverServiceId(service.id);
+                }
+              }}
+              onDragLeave={() => {
+                if (dragOverServiceId === service.id) {
+                  setDragOverServiceId(null);
+                }
+              }}
               onDrop={() => handleDropService(service.id)}
-              onDragEnd={() => setDraggedServiceId(null)}
-              className="group relative flex w-full items-center"
+              onDragEnd={() => {
+                setDraggedServiceId(null);
+                setDragOverServiceId(null);
+              }}
+              className={`group relative flex w-full items-center transition-opacity duration-150 ${
+                isDraggingThis ? 'opacity-45' : ''
+              }`}
             >
+              {isDropTarget && (
+                <span
+                  aria-hidden="true"
+                  data-testid={`service-drop-indicator-${service.id}`}
+                  className="pointer-events-none absolute -top-1 left-1 right-1 z-20 h-0.5
+                    rounded-full bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.65)]"
+                />
+              )}
               {isPrimary && (
                 <span
                   className="absolute -left-2 h-6 w-1 rounded-r-full bg-blue-500"
@@ -434,8 +463,9 @@ export function Sidebar(): React.ReactElement {
                 setSidebarMoreOpen(false);
               }
             }}
-            className="fixed z-50 w-64 space-y-0.5 rounded-xl border border-slate-200 bg-white p-1.5
-              text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+            className="animate-popover-in fixed z-50 w-64 space-y-0.5 rounded-xl border
+              border-slate-200 bg-white p-1.5 text-xs shadow-2xl dark:border-slate-700
+              dark:bg-slate-900"
           >
             <button
               type="button"
@@ -582,8 +612,8 @@ export function Sidebar(): React.ReactElement {
           }}
           tabIndex={-1}
           style={{ top: `${menuTopPx}px`, left: `${sidebarWidthPx + 6}px` }}
-          className="fixed z-50 w-60 rounded-xl border border-slate-200 bg-white p-1.5 text-xs
-            shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          className="animate-popover-in fixed z-50 w-60 rounded-xl border border-slate-200 bg-white
+            p-1.5 text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="border-b border-slate-200 px-2.5 py-1.5 font-semibold dark:border-slate-800">
             {menuService.name}

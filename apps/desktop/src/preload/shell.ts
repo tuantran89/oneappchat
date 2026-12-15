@@ -218,6 +218,8 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_INTERNAL_URL_ROUTED, listener),
       onServiceLoadFailureChanged: (listener) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_SERVICE_LOAD_FAILURE_CHANGED, listener),
+      onServiceLoadingChanged: (listener) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_SERVICE_LOADING_CHANGED, listener),
       onBroadcastMediaPrompt: (listener: (item: SharedShelfItem) => void) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_BROADCAST_MEDIA_PROMPT, listener),
       onConnectorStatusChanged: (listener: (status: NativeConnectorStatus) => void) =>

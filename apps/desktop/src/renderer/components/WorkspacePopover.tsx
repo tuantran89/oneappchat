@@ -152,7 +152,8 @@ export function WorkspacePopover({
           aria-label={`${t('Customize')} ${workspace.name}`}
         data-testid="workspace-popover"
         style={{ left: `${clampedLeft}px`, top: '42px' }}
-        className="fixed z-50 w-[328px] space-y-3 rounded-2xl border border-slate-200 bg-white
+        className="animate-popover-in fixed z-50 w-[328px] space-y-3 rounded-2xl border
+          border-slate-200 bg-white
           p-3.5 text-xs shadow-2xl dark:border-slate-700 dark:bg-slate-900"
       >
         <div className="flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">

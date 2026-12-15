@@ -46,6 +46,7 @@ export function ContextToolbar(): React.ReactElement {
   };
   const config = useAppStore((s) => s.config);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
+  const loadingServiceIds = useAppStore((s) => s.loadingServiceIds);
   const serviceMetrics = useAppStore((s) => s.serviceMetrics);
   const findBarOpen = useAppStore((s) => s.findBarOpen);
   const findQuery = useAppStore((s) => s.findQuery);
@@ -92,6 +93,9 @@ export function ContextToolbar(): React.ReactElement {
   }, [primaryService?.id, primaryService?.zoomFactor]);
 
   const isPrimarySleeping = primaryService ? sleepingIds.includes(primaryService.id) : false;
+  const isPrimaryLoading = Boolean(
+    primaryService && !isPrimarySleeping && loadingServiceIds[primaryService.id],
+  );
   const primaryMemoryMb = primaryService ? (serviceMetrics[primaryService.id]?.memoryMb ?? 0) : 0;
   const isPrimaryMuted = primaryService
     ? primaryService.isMuted || primaryService.audioMuted
@@ -476,6 +480,17 @@ export function ContextToolbar(): React.ReactElement {
           </button>
         </div>
       </div>
+
+      {/* Non-occluded 2px loading indicator along the toolbar bottom edge */}
+      {isPrimaryLoading && (
+        <div
+          aria-hidden="true"
+          data-testid="toolbar-loading-bar"
+          className="pointer-events-none relative h-[2px] w-full overflow-hidden bg-blue-500/15"
+        >
+          <div className="animate-loading-bar h-full w-1/3 rounded-full bg-blue-500" />
+        </div>
+      )}
 
       {/* 4-Shape Layout Popover */}
       {isLayoutPopoverOpen && (

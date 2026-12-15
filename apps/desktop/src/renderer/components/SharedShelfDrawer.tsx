@@ -144,8 +144,8 @@ export function SharedShelfDrawer(): React.ReactElement {
 
   return (
     <aside
-      className="flex w-[290px] shrink-0 flex-col border-l border-slate-200 bg-white
-        dark:border-slate-800 dark:bg-slate-900"
+      className="animate-drawer-in flex w-[290px] shrink-0 flex-col border-l border-slate-200
+        bg-white dark:border-slate-800 dark:bg-slate-900"
       aria-label={t('Shared Shelf')}
       data-testid="drawer-shelf"
     >

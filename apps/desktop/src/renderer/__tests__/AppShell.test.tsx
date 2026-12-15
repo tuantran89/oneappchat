@@ -549,4 +549,84 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
     expect(screen.queryByTestId(`ws-quiet-indicator-${workWs.id}`)).not.toBeInTheDocument();
     expect(screen.getByTestId(`ws-badge-direct-${workWs.id}`)).toHaveTextContent('7');
   });
+
+  test('persists split ratio once on mouseup, renders drag shield, loading shimmer, and sidebar drop line', async () => {
+    const { bridge } = setupBridgeWithSpies();
+    const saveSpy = jest.spyOn(bridge.config, 'save');
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    const activeWs = getActiveWorkspace(useAppStore.getState().config)!;
+    const wsServices = getWorkspaceServices(useAppStore.getState().config, activeWs.id);
+
+    // Loading state shows both non-occluded toolbar bar and viewport shimmer
+    act(() => {
+      useAppStore.setState({ loadingServiceIds: { [wsServices[0].id]: true } });
+    });
+    expect(screen.getByTestId('toolbar-loading-bar')).toBeInTheDocument();
+    expect(screen.getByTestId(`pane-loading-${wsServices[0].id}`)).toBeInTheDocument();
+
+    act(() => {
+      useAppStore.setState({ loadingServiceIds: {} });
+    });
+    expect(screen.queryByTestId('toolbar-loading-bar')).not.toBeInTheDocument();
+
+    // Sidebar drag-over & drag-leave displays and clears drop target line
+    const firstRow = screen.getByTestId(`service-icon-${wsServices[0].id}`).parentElement!;
+    const secondRow = screen.getByTestId(`service-icon-${wsServices[1].id}`).parentElement!;
+    fireEvent.dragStart(firstRow);
+    fireEvent.dragOver(secondRow);
+    expect(screen.getByTestId(`service-drop-indicator-${wsServices[1].id}`)).toBeInTheDocument();
+    fireEvent.dragLeave(secondRow);
+    expect(
+      screen.queryByTestId(`service-drop-indicator-${wsServices[1].id}`),
+    ).not.toBeInTheDocument();
+    fireEvent.dragEnd(firstRow);
+
+    // Split divider drag previews in memory without calling config.save until mouseup
+    await act(async () => {
+      await useAppStore.getState().setTileLayout('2-col', activeWs.id);
+    });
+    const viewport = screen.getByTestId('chat-viewport');
+    jest.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 600,
+      width: 1000,
+      height: 600,
+      toJSON: () => ({}),
+    });
+    saveSpy.mockClear();
+    const divider = screen.getByTestId('split-view-divider');
+    fireEvent.mouseDown(divider, { clientX: 500 });
+    expect(screen.getByTestId('split-drag-shield')).toBeInTheDocument();
+    fireEvent.mouseMove(window, { clientX: 550 });
+    fireEvent.mouseMove(window, { clientX: 620 });
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(getActiveWorkspace(useAppStore.getState().config)?.splitRatio).toBeCloseTo(0.62, 2);
+
+    fireEvent.mouseUp(window);
+    expect(screen.queryByTestId('split-drag-shield')).not.toBeInTheDocument();
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+
+    // Secondary vertical split divider drag also previews in memory and persists once on mouseup
+    if (wsServices.length >= 3) {
+      await act(async () => {
+        await useAppStore.getState().setTileLayout('main-left-2', activeWs.id);
+      });
+      saveSpy.mockClear();
+      const secDivider = screen.getByTestId('secondary-split-divider');
+      fireEvent.mouseDown(secDivider, { clientY: 300 });
+      fireEvent.mouseMove(window, { clientY: 240 });
+      expect(saveSpy).not.toHaveBeenCalled();
+      expect(
+        getActiveWorkspace(useAppStore.getState().config)?.secondarySplitRatio,
+      ).toBeCloseTo(0.4, 2);
+      fireEvent.mouseUp(window);
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+    }
+  });
 });

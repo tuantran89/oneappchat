@@ -58,6 +58,7 @@ interface MockWebContentsViewInstance {
   setBounds: jest.Mock;
   getBounds: jest.Mock;
   setVisible: jest.Mock;
+  setBackgroundColor: jest.Mock;
 }
 
 const createdViews: MockWebContentsViewInstance[] = [];
@@ -145,6 +146,7 @@ function createMockWebContentsView(options: Record<string, unknown>): MockWebCon
     setVisible: jest.fn((v: boolean) => {
       instance.visible = v;
     }),
+    setBackgroundColor: jest.fn(),
   };
 
   createdViews.push(instance);
@@ -1262,5 +1264,84 @@ describe('view-manager module', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('preserves bounds on hide, deduplicates setBounds, emits loading states, and prefers JPEG previews', async () => {
+    const config = createDefaultConfig();
+    config.settings.theme = 'dark';
+    const onServiceLoadingChanged = jest.fn();
+    const contentView = {
+      addChildView: jest.fn(),
+      removeChildView: jest.fn(),
+    };
+    const fakeWindow = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isVisible: () => true,
+      contentView,
+    } as unknown as BrowserWindow;
+
+    const vmgr = new ViewManager({
+      mainWindow: fakeWindow,
+      servicePreloadPath: '/mock/preload/service.js',
+      getConfig: () => config,
+      clipboardBridge: new ClipboardBridge(tmpDir),
+      downloadsDir: tmpDir,
+      onServiceLoadingChanged,
+    });
+
+    vmgr.setBounds({ x: 200, y: 74, width: 1000, height: 700 });
+    vmgr.activate('svc-zalo-work', null);
+
+    const zaloView = createdViews[createdViews.length - 1];
+    expect(zaloView.setBackgroundColor).toHaveBeenCalledWith('#0c1017');
+    expect(onServiceLoadingChanged).toHaveBeenLastCalledWith('svc-zalo-work', true);
+
+    zaloView.webContents.emit('dom-ready');
+    expect(onServiceLoadingChanged).toHaveBeenLastCalledWith('svc-zalo-work', false);
+
+    // Identical bounds updates do not redundantly invoke setBounds
+    zaloView.setBounds.mockClear();
+    vmgr.setBounds({ x: 200, y: 74, width: 1000, height: 700 });
+    expect(zaloView.setBounds).not.toHaveBeenCalled();
+
+    // Fast JPEG preview capture when toJPEG is available
+    zaloView.webContents.capturePage.mockResolvedValueOnce({
+      isEmpty: () => false,
+      toJPEG: jest.fn(() => Buffer.from('mock-jpeg-bytes')),
+      toPNG: jest.fn(() => Buffer.from('mock-png-bytes')),
+    });
+    const jpegPreviews = await vmgr.captureActivePreviews();
+    expect(jpegPreviews['svc-zalo-work']).toMatch(/^data:image\/jpeg;base64,/);
+
+    // Hiding via overlay or tab switch preserves last bounds instead of resetting to 0x0
+    vmgr.setOverlayActive(true);
+    expect(zaloView.visible).toBe(false);
+    expect(zaloView.bounds).toEqual({ x: 200, y: 74, width: 1000, height: 700 });
+
+    vmgr.setOverlayActive(false);
+    vmgr.activate('svc-telegram-work', null);
+    expect(zaloView.visible).toBe(false);
+    expect(zaloView.bounds).toEqual({ x: 200, y: 74, width: 1000, height: 700 });
+
+    // Light and system theme sync updates WebContentsView surface background
+    config.settings.theme = 'light';
+    vmgr.syncWithConfig(config);
+    expect(zaloView.setBackgroundColor).toHaveBeenLastCalledWith('#f4f6fa');
+
+    config.settings.theme = 'system';
+    vmgr.syncWithConfig(config);
+    expect(zaloView.setBackgroundColor).toHaveBeenLastCalledWith('#f4f6fa');
+
+    // Loading lifecycle events (start -> stop, start -> fail)
+    zaloView.webContents.emit('did-start-loading');
+    expect(onServiceLoadingChanged).toHaveBeenLastCalledWith('svc-zalo-work', true);
+    zaloView.webContents.emit('did-stop-loading');
+    expect(onServiceLoadingChanged).toHaveBeenLastCalledWith('svc-zalo-work', false);
+    zaloView.webContents.emit('did-start-loading');
+    zaloView.webContents.emit('did-fail-load', {}, -106, 'ERR_INTERNET_DISCONNECTED', '', true);
+    expect(onServiceLoadingChanged).toHaveBeenLastCalledWith('svc-zalo-work', false);
+
+    vmgr.destroyAll();
   });
 });

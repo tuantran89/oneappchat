@@ -1019,6 +1019,9 @@ export interface OneChatApi {
     onServiceLoadFailureChanged?: (
       listener: (payload: { serviceId: string; failed: boolean }) => void,
     ) => Unsubscribe;
+    onServiceLoadingChanged?: (
+      listener: (payload: { serviceId: string; loading: boolean }) => void,
+    ) => Unsubscribe;
     onBroadcastMediaPrompt?: (listener: (item: SharedShelfItem) => void) => Unsubscribe;
     onConnectorStatusChanged?: (listener: (status: NativeConnectorStatus) => void) => Unsubscribe;
     onConnectorMessageNew?: (listener: (message: NativeChatMessage) => void) => Unsubscribe;

@@ -82,6 +82,7 @@ export interface AppStoreState {
   downloads: DownloadRecord[];
   serviceMetrics: ServiceMetricsMap;
   serviceLoadErrors: Record<string, boolean>;
+  loadingServiceIds: Record<string, boolean>;
   originPermissions: OriginPermissionRecord[];
   updaterStatus: UpdaterStatus | null;
   lanStatus: LanSyncStatus;
@@ -138,10 +139,12 @@ export interface AppStoreState {
   deleteService: (serviceId: string) => Promise<void>;
   toggleSplitView: () => Promise<void>;
   setSplitService: (serviceId: string | null) => Promise<void>;
+  previewSplitRatio: (ratio: number) => void;
   setSplitRatio: (ratio: number) => Promise<void>;
   swapSplitPanes: () => Promise<void>;
   setTileLayout: (layout: TileLayoutPreset, workspaceId?: string) => Promise<void>;
   setTertiaryService: (serviceId: string | null) => Promise<void>;
+  previewSecondarySplitRatio: (ratio: number) => void;
   setSecondarySplitRatio: (ratio: number) => Promise<void>;
   toggleSidebarCollapsed: () => Promise<void>;
   dismissSplitHint: () => Promise<void>;
@@ -309,6 +312,8 @@ async function activateWorkspaceViews(config: AppConfig): Promise<void> {
  */
 export const useAppStore = create<AppStoreState>((set, get) => {
   let overlaySyncVersion = 0;
+  let lastOverlayActive: boolean | null = null;
+  let lastOverlayBridge: ReturnType<typeof getBridge> | null = null;
   const localize = (key: TranslationKey): string => translate(get().config.settings.language, key);
   const persistConfig = async (nextConfig: AppConfig, activateViews = false): Promise<void> => {
     set({ config: nextConfig });
@@ -330,6 +335,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     downloads: [],
     serviceMetrics: {},
     serviceLoadErrors: {},
+    loadingServiceIds: {},
     originPermissions: [],
     updaterStatus: null,
     lanStatus: DEFAULT_LAN_STATUS,
@@ -362,6 +368,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async init() {
+      lastOverlayActive = null;
+      lastOverlayBridge = null;
       const bridge = getBridge();
       const [
         config,
@@ -447,6 +455,26 @@ export const useAppStore = create<AppStoreState>((set, get) => {
                 delete serviceLoadErrors[serviceId];
               }
               return { serviceLoadErrors };
+            });
+          }),
+        );
+      }
+
+      if (bridge.events.onServiceLoadingChanged) {
+        unsubs.push(
+          bridge.events.onServiceLoadingChanged(({ serviceId, loading }) => {
+            set((state) => {
+              const current = Boolean(state.loadingServiceIds[serviceId]);
+              if (current === loading) {
+                return state;
+              }
+              const loadingServiceIds = { ...state.loadingServiceIds };
+              if (loading) {
+                loadingServiceIds[serviceId] = true;
+              } else {
+                delete loadingServiceIds[serviceId];
+              }
+              return { loadingServiceIds };
             });
           }),
         );
@@ -1023,6 +1051,23 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       await persistConfig(nextConfig, true);
     },
 
+    previewSplitRatio(ratio) {
+      const clamped = Math.min(0.75, Math.max(0.25, Number(ratio.toFixed(3))));
+      const { config } = get();
+      const activeWs = getActiveWorkspace(config);
+      if (!activeWs || activeWs.splitRatio === clamped) {
+        return;
+      }
+      set({
+        config: {
+          ...config,
+          workspaces: config.workspaces.map((ws) =>
+            ws.id === activeWs.id ? { ...ws, splitRatio: clamped } : ws,
+          ),
+        },
+      });
+    },
+
     async setSplitRatio(ratio) {
       const clamped = Math.min(0.75, Math.max(0.25, Number(ratio.toFixed(3))));
       const { config } = get();
@@ -1037,6 +1082,23 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         ),
       };
       await persistConfig(nextConfig);
+    },
+
+    previewSecondarySplitRatio(ratio) {
+      const clamped = Math.min(0.75, Math.max(0.25, Number(ratio.toFixed(3))));
+      const { config } = get();
+      const activeWs = getActiveWorkspace(config);
+      if (!activeWs || (activeWs.secondarySplitRatio ?? 0.5) === clamped) {
+        return;
+      }
+      set({
+        config: {
+          ...config,
+          workspaces: config.workspaces.map((ws) =>
+            ws.id === activeWs.id ? { ...ws, secondarySplitRatio: clamped } : ws,
+          ),
+        },
+      });
     },
 
     async setSecondarySplitRatio(ratio) {
@@ -2039,11 +2101,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async syncOverlayState() {
-      overlaySyncVersion += 1;
-      const version = overlaySyncVersion;
       const {
         activeModal,
-        activeDrawer,
         contextMenuServiceId,
         workspacePopoverId,
         isAddWorkspaceOpen,
@@ -2052,13 +2111,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isLocked,
         isPrivacyBlurred,
       } = get();
-      const isFloatingDrawer =
-        activeDrawer === 'notifications' ||
-        activeDrawer === 'snippets' ||
-        activeDrawer === 'nativeInbox';
       const overlayActive =
         activeModal !== null ||
-        isFloatingDrawer ||
         contextMenuServiceId !== null ||
         workspacePopoverId !== null ||
         isAddWorkspaceOpen ||
@@ -2068,6 +2122,15 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isPrivacyBlurred;
 
       const bridge = getBridge();
+      if (lastOverlayBridge === bridge && lastOverlayActive === overlayActive) {
+        return;
+      }
+
+      overlaySyncVersion += 1;
+      const version = overlaySyncVersion;
+      lastOverlayBridge = bridge;
+      lastOverlayActive = overlayActive;
+
       if (overlayActive) {
         let previews: Record<string, string> = {};
         if (bridge.views.capturePreviews) {
@@ -2081,8 +2144,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         set({ viewPreviews: previews });
         await bridge.views.setOverlayActive(true);
       } else {
-        set({ viewPreviews: {} });
         await bridge.views.setOverlayActive(false);
+        if (version !== overlaySyncVersion) return;
+        if (Object.keys(get().viewPreviews).length > 0) {
+          set({ viewPreviews: {} });
+        }
       }
     },
 

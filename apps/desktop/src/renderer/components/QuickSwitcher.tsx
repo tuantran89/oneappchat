@@ -507,8 +507,8 @@ export function QuickSwitcher(): React.ReactElement {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/60 pt-16
-        backdrop-blur-sm"
+      className="animate-backdrop-in fixed inset-0 z-50 flex items-start justify-center
+        bg-slate-950/60 pt-16 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={t("Quick search and command palette")}
@@ -521,8 +521,8 @@ export function QuickSwitcher(): React.ReactElement {
         className="fixed inset-0 cursor-default bg-transparent"
       />
       <div
-        className="relative z-10 w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200
-          bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+        className="animate-modal-in relative z-10 w-full max-w-xl overflow-hidden rounded-2xl border
+          border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
       >
         <div className="flex items-center gap-2 border-b border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
           <Search className="h-4 w-4 text-slate-400" />

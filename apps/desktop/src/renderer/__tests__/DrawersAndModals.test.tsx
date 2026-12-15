@@ -275,9 +275,11 @@ describe('Drawers, Modals & Privacy Overlays', () => {
       });
     });
 
+    setOverlaySpy.mockClear();
     await user.click(screen.getByTestId('btn-drawer-notifications'));
     expect(screen.getByTestId('drawer-notifications')).toBeInTheDocument();
-    await waitFor(() => expect(setOverlaySpy).toHaveBeenLastCalledWith(true));
+    // Docked notifications drawer keeps live chats visible without overlay suspension
+    expect(setOverlaySpy).not.toHaveBeenCalledWith(true);
 
     // Switch between Thông báo & Hộp thư API tabs
     await user.click(screen.getByTestId('tab-drawer-native-inbox'));
@@ -297,9 +299,9 @@ describe('Drawers, Modals & Privacy Overlays', () => {
     expect(screen.queryByTestId('drawer-notifications')).not.toBeInTheDocument();
   });
 
-  test('SnippetsDrawer floats, adds, inserts into active chat, deletes, and closes on Esc', async () => {
+  test('SnippetsDrawer docks beside chat, adds, inserts into active chat, deletes, and closes on Esc', async () => {
     const user = userEvent.setup();
-    const { insertTextSpy } = setupApp();
+    const { insertTextSpy, setOverlaySpy } = setupApp();
 
     render(<App />);
     await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
@@ -307,6 +309,7 @@ describe('Drawers, Modals & Privacy Overlays', () => {
     await user.click(screen.getByTestId('btn-sidebar-more'));
     await user.click(screen.getByTestId('btn-drawer-snippets'));
     expect(screen.getByTestId('drawer-snippets')).toBeInTheDocument();
+    await waitFor(() => expect(setOverlaySpy).toHaveBeenLastCalledWith(false));
 
     await user.click(screen.getByTestId('btn-add-snippet'));
 
