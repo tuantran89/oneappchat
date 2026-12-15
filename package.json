@@ -1,6 +1,6 @@
 {
   "name": "onechatapp",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "private": true,
   "description": "OneChatApp unified desktop messaging shell for Windows",
   "packageManager": "pnpm@9.15.4",

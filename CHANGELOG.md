@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.4] - 2026-12-15
+
+### Highlights
+
+Fixed Check for Updates appearing silent by opening the Updates & System panel directly from Help -> Check for updates, adding a clickable Titlebar update/download/restart pill, showing a download progress bar and retry button in Settings, displaying update toast notifications, and preventing UpdateManager from ever getting stuck in checking state.
+
+### What's Changed
+
+#### Bug Fixes
+
+- **desktop**: surface update checks, Titlebar update pill, download progress, and prevent stuck checks (`404262e`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.3...v1.4.4
+
 ## [v1.4.3] - 2026-12-15
 
 ### Highlights
@@ -228,6 +242,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
