@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.5] - 2026-12-15
+
+### Highlights
+
+Fixed sibling split pane turning blank when clicking a OneChatApp Windows notification toast or Notification drawer item by preserving active split and 3-pane layouts via focusServiceInWorkspace, focusing and invalidating the target pane without detaching sibling views, and syncing renderer workspace state.
+
+### What's Changed
+
+#### Bug Fixes
+
+- **desktop**: preserve split and 3-pane views when clicking notifications (`93037ce`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.4...v1.4.5
+
 ## [v1.4.4] - 2026-12-15
 
 ### Highlights
@@ -242,6 +256,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
