@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.7] - 2026-12-15
+
+### Highlights
+
+Upgraded Electron from 42.11.16 to 45.7.0 (migrating ClipboardBridge and GlobalCaptureManager to Electron 45's async clipboard.read()/write() ClipboardItem API) and configured Dependabot to ignore @capacitor/* major bumps while Android is pending.
+
+### What's Changed
+
+#### Features
+
+- **desktop**: upgrade Electron to 45.7.0 with async Clipboard API migration (`7b57966`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.6...v1.4.7
+
 ## [v1.4.6] - 2026-12-15
 
 ### Highlights
@@ -270,6 +284,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 

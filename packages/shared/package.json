@@ -1,6 +1,6 @@
 {
   "name": "@onechat/shared",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "private": true,
   "description": "Shared domain types, recipes, IPC contracts, and Zod schemas for OneChatApp",
   "main": "./dist/index.js",
