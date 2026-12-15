@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.1] - 2026-12-15
+
+### Highlights
+
+Fixed blank white chat area in Microsoft Teams during narrow/split view by letting Teams use its native responsive drawer instead of forced compact display:none CSS, and triggered resize re-measurement on compact chat transitions for Zalo, WhatsApp, and Telegram.
+
+### What's Changed
+
+#### Bug Fixes
+
+- **desktop**: exclude Microsoft Teams from forced compact CSS and trigger resize on compact chat switch (`b3bd078`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.0...v1.4.1
+
 ## [v1.4.0] - 2026-12-15
 
 ### Highlights
@@ -186,6 +200,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
