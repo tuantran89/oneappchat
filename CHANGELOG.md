@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.3] - 2026-12-15
+
+### Highlights
+
+Fixed Windows Taskbar and Windows Search showing the default Electron icon instead of OneChatApp by embedding icon.ico and PE version metadata into OneChatApp.exe via rcedit before signing, unpacking resources/icon.ico for BrowserWindow, and setting Windows AppUserModelID (com.onechatapp.desktop).
+
+### What's Changed
+
+#### Bug Fixes
+
+- **desktop**: embed OneChatApp Windows icon, PE metadata, and AppUserModelID (`82f8596`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.2...v1.4.3
+
 ## [v1.4.2] - 2026-12-15
 
 ### Highlights
@@ -214,6 +228,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
