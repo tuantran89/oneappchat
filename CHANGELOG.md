@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.6] - 2026-12-15
+
+### Highlights
+
+Resolved all critical and high Dependabot security alerts (1 critical, 23 high) by upgrading electron-builder to 26.18.0 (patching app-builder-lib and builder-util-runtime), upgrading electron-vite to 5.0.0 (patching esbuild and Vite 6 peer support), and overriding transitive tar to >=8.0.2.
+
+### What's Changed
+
+#### Maintenance & Other Changes
+
+- **security**: upgrade electron-builder, electron-vite, and patch tar/builder-util-runtime advisories (`6b80732`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.5...v1.4.6
+
 ## [v1.4.5] - 2026-12-15
 
 ### Highlights
@@ -256,6 +270,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
