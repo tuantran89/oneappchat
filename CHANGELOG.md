@@ -2,6 +2,34 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.0] - 2026-12-15
+
+### Highlights
+
+Improved Desktop UI/UX smoothness with docked Snippets and Notifications/API Inbox drawers, zero-reflow tab switching, fast JPEG overlay previews, rAF-throttled split-pane dragging, non-occluded loading indicators, and snappy GPU-composited motion.
+
+### What's Changed
+
+#### Features
+
+- **desktop**: improve UI/UX smoothness, docked drawers, and view rendering (`28654bb`)
+
+#### Bug Fixes
+
+- **signing**: clear inherited PSModulePath before spawning powershell.exe (`dfbdef0`)
+
+#### Maintenance & Other Changes
+
+- **deps-dev**: bump @testing-library/jest-dom from 6.10.0 to 8.0.0 (#27) (`565ebb5`)
+- **deps-dev**: bump eslint-config-prettier from 9.1.2 to 10.2.0 (#26) (`3612c36`)
+- **deps**: bump the minor-and-patch group with 3 updates (#23) (`a008ec0`)
+- **deps**: bump actions/checkout from 6 to 7 (#22) (`d59bcc4`)
+- **deps**: bump actions/setup-java from 4 to 6 (#21) (`3cbae95`)
+- **deps**: bump pnpm/action-setup from 4 to 6 (#20) (`7db4039`)
+- **deps**: bump gradle/actions from 4 to 5 (#19) (`5d9d985`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.3.6...v1.4.0
+
 ## [v1.3.6] - 2026-12-14
 
 ### Highlights
@@ -158,6 +186,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
