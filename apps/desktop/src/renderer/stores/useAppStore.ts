@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   createDefaultConfig,
+  focusServiceInWorkspace,
   getRecipe,
   type AppConfig,
   type AppSettings,
@@ -521,22 +522,51 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         );
       }
 
+      if (bridge.events.onServiceFocused) {
+        unsubs.push(
+          bridge.events.onServiceFocused(({ workspaceId, serviceId }) => {
+            set((state) => {
+              const targetWs = state.config.workspaces.find((ws) => ws.id === workspaceId);
+              if (!targetWs) {
+                return state;
+              }
+              const focused = focusServiceInWorkspace(targetWs, serviceId);
+              if (
+                state.config.activeWorkspaceId === workspaceId &&
+                focused.workspace === targetWs
+              ) {
+                return state;
+              }
+              return {
+                config: {
+                  ...state.config,
+                  activeWorkspaceId: workspaceId,
+                  workspaces: state.config.workspaces.map((ws) =>
+                    ws.id === workspaceId ? focused.workspace : ws,
+                  ),
+                },
+              };
+            });
+          }),
+        );
+      }
+
       if (bridge.events.onInternalUrlRouted) {
         unsubs.push(
           bridge.events.onInternalUrlRouted((payload) => {
             bridge.config
               .get()
               .then((refreshed) => {
-                const hasTargetWs = refreshed.workspaces.some(
+                const targetWs = refreshed.workspaces.find(
                   (ws) => ws.id === payload.targetWorkspaceId,
                 );
-                const nextConfig: AppConfig = hasTargetWs
+                const nextConfig: AppConfig = targetWs
                   ? {
                       ...refreshed,
                       activeWorkspaceId: payload.targetWorkspaceId,
                       workspaces: refreshed.workspaces.map((ws) =>
                         ws.id === payload.targetWorkspaceId
-                          ? { ...ws, activeServiceId: payload.targetServiceId }
+                          ? focusServiceInWorkspace(ws, payload.targetServiceId).workspace
                           : ws,
                       ),
                     }
@@ -2067,7 +2097,21 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async jumpToNotification(record) {
-      await get().selectService(record.serviceId, false);
+      const { config } = get();
+      const targetWs = config.workspaces.find((ws) => ws.id === record.workspaceId);
+      if (targetWs) {
+        const focused = focusServiceInWorkspace(targetWs, record.serviceId);
+        const nextConfig: AppConfig = {
+          ...config,
+          activeWorkspaceId: targetWs.id,
+          workspaces: config.workspaces.map((ws) =>
+            ws.id === targetWs.id ? focused.workspace : ws,
+          ),
+        };
+        await persistConfig(nextConfig, true);
+      } else {
+        await get().selectService(record.serviceId, false);
+      }
       set((state) => ({
         notifications: state.notifications.map((item) =>
           item.id === record.id ? { ...item, read: true } : item,

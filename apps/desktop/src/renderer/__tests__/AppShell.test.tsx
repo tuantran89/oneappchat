@@ -684,4 +684,41 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
     expect(screen.getByTestId('modal-settings')).toBeInTheDocument();
     expect(screen.getByTestId('btn-check-updates')).toBeInTheDocument();
   });
+
+  test('jumpToNotification preserves split view and sibling pane when clicking secondary notification', async () => {
+    const { bridge } = setupBridgeWithSpies();
+    const activateSpy = jest.spyOn(bridge.views, 'activate');
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    const activeWs = getActiveWorkspace(useAppStore.getState().config)!;
+    const wsServices = getWorkspaceServices(useAppStore.getState().config, activeWs.id);
+
+    await act(async () => {
+      await useAppStore.getState().setTileLayout('2-col', activeWs.id);
+    });
+    const splitBefore = getActiveWorkspace(useAppStore.getState().config)!;
+    expect(splitBefore.activeServiceId).toBe(wsServices[0].id);
+    expect(splitBefore.splitServiceId).toBe(wsServices[1].id);
+
+    activateSpy.mockClear();
+    await act(async () => {
+      await useAppStore.getState().jumpToNotification({
+        id: 'notif-split-1',
+        serviceId: wsServices[1].id,
+        workspaceId: activeWs.id,
+        serviceName: wsServices[1].name,
+        title: 'New message',
+        body: 'Ping',
+        timestamp: new Date().toISOString(),
+        read: false,
+      });
+    });
+
+    const splitAfter = getActiveWorkspace(useAppStore.getState().config)!;
+    expect(splitAfter.tileLayout).toBe('2-col');
+    expect(splitAfter.activeServiceId).toBe(wsServices[0].id);
+    expect(splitAfter.splitServiceId).toBe(wsServices[1].id);
+    expect(activateSpy).toHaveBeenLastCalledWith(wsServices[0].id, wsServices[1].id, null);
+  });
 });

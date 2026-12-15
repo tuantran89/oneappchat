@@ -40,6 +40,7 @@ import {
   WorkspaceSchema,
   createDefaultConfig,
   detectBadgeCount,
+  focusServiceInWorkspace,
   getRecipe,
   isAllowedNativeAuthDeepLink,
   isPrivateLanHost,
@@ -952,6 +953,46 @@ describe('@onechat/shared contracts and schemas', () => {
           outgoing: false,
         }).success,
       ).toBe(true);
+    });
+
+    it('preserves split and 3-pane layouts in focusServiceInWorkspace', () => {
+      const baseWs = createDefaultConfig().workspaces[0];
+      const splitWs = {
+        ...baseWs,
+        activeServiceId: 'svc-teams',
+        splitServiceId: 'svc-zalo',
+        tertiaryServiceId: null,
+        tileLayout: '2-col' as const,
+      };
+
+      // Clicking notification for primary pane preserves split sibling
+      const focusPrimary = focusServiceInWorkspace(splitWs, 'svc-teams');
+      expect(focusPrimary.workspace).toBe(splitWs);
+      expect(focusPrimary.primaryId).toBe('svc-teams');
+      expect(focusPrimary.secondaryId).toBe('svc-zalo');
+      expect(focusPrimary.tertiaryId).toBeNull();
+
+      // Clicking notification for secondary pane preserves split layout without duplicating IDs
+      const focusSecondary = focusServiceInWorkspace(splitWs, 'svc-zalo');
+      expect(focusSecondary.workspace).toBe(splitWs);
+      expect(focusSecondary.primaryId).toBe('svc-teams');
+      expect(focusSecondary.secondaryId).toBe('svc-zalo');
+
+      // Clicking notification for a hidden 3rd service swaps primary while keeping split sibling
+      const focusHidden = focusServiceInWorkspace(splitWs, 'svc-telegram');
+      expect(focusHidden.workspace.activeServiceId).toBe('svc-telegram');
+      expect(focusHidden.primaryId).toBe('svc-telegram');
+      expect(focusHidden.secondaryId).toBe('svc-zalo');
+
+      // 3-pane layout preserves tertiary pane as well
+      const threePaneWs = {
+        ...splitWs,
+        tertiaryServiceId: 'svc-telegram',
+        tileLayout: '2-top-1-bottom' as const,
+      };
+      const focusTertiary = focusServiceInWorkspace(threePaneWs, 'svc-telegram');
+      expect(focusTertiary.workspace).toBe(threePaneWs);
+      expect(focusTertiary.tertiaryId).toBe('svc-telegram');
     });
   });
 });

@@ -911,6 +911,23 @@ export class ViewManager {
   }
 
   /**
+   * Brings keyboard focus to a specific currently-visible service pane (primary, secondary,
+   * or tertiary) and invalidates visible panes so split views never stay blank after restore.
+   *
+   * @param serviceId - Target service ID to focus.
+   */
+  public focusService(serviceId: string): void {
+    if (this.mainWindow.isDestroyed() || this.overlayActive || this.forceHidden) {
+      return;
+    }
+    this.invalidateActiveViews();
+    const wc = this.getWebContents(serviceId);
+    if (wc && !wc.isDestroyed() && typeof wc.focus === 'function') {
+      wc.focus();
+    }
+  }
+
+  /**
    * Reloads a service view, optionally bypassing the HTTP cache.
    *
    * @param serviceId - Target service ID.

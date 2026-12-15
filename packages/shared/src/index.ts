@@ -1023,6 +1023,9 @@ export interface OneChatApi {
     onServiceLoadingChanged?: (
       listener: (payload: { serviceId: string; loading: boolean }) => void,
     ) => Unsubscribe;
+    onServiceFocused?: (
+      listener: (payload: { workspaceId: string; serviceId: string }) => void,
+    ) => Unsubscribe;
     onBroadcastMediaPrompt?: (listener: (item: SharedShelfItem) => void) => Unsubscribe;
     onConnectorStatusChanged?: (listener: (status: NativeConnectorStatus) => void) => Unsubscribe;
     onConnectorMessageNew?: (listener: (message: NativeChatMessage) => void) => Unsubscribe;
@@ -2431,6 +2434,67 @@ export function createDefaultConfig(): AppConfig {
       globalCaptureEnabled: false,
       globalCaptureHotkey: 'CommandOrControl+Shift+A',
     },
+  };
+}
+
+/**
+ * Result of focusing a target service inside a workspace while preserving active split
+ * and 3-pane tiling layouts whenever possible.
+ */
+export interface FocusedWorkspaceLayout {
+  workspace: Workspace;
+  primaryId: string | null;
+  secondaryId: string | null;
+  tertiaryId: string | null;
+}
+
+/**
+ * Resolves the updated workspace and active pane IDs when jumping to or focusing a service
+ * (for example, from an OS notification toast, notification drawer, or routed URL).
+ * If the target service is already visible in any active pane of the workspace, the existing
+ * split/3-pane layout is preserved intact so sibling panes are never hidden or blanked.
+ *
+ * @param workspace - Target workspace containing the service.
+ * @param serviceId - Target service ID to bring into view and focus.
+ * @returns Updated workspace plus resolved primary, secondary, and tertiary pane IDs.
+ */
+export function focusServiceInWorkspace(
+  workspace: Workspace,
+  serviceId: string,
+): FocusedWorkspaceLayout {
+  const layout: TileLayoutPreset =
+    workspace.tileLayout ?? (workspace.splitServiceId ? '2-col' : 'single');
+  const isThreePane =
+    layout === '3-col' ||
+    layout === 'main-left-2' ||
+    layout === 'main-right-2' ||
+    layout === '2-top-1-bottom';
+  const currentSecondary = layout === 'single' ? null : (workspace.splitServiceId ?? null);
+  const currentTertiary = isThreePane ? (workspace.tertiaryServiceId ?? null) : null;
+
+  const isAlreadyVisible =
+    workspace.activeServiceId === serviceId ||
+    currentSecondary === serviceId ||
+    currentTertiary === serviceId;
+
+  if (isAlreadyVisible) {
+    return {
+      workspace,
+      primaryId: workspace.activeServiceId,
+      secondaryId: currentSecondary,
+      tertiaryId: currentTertiary,
+    };
+  }
+
+  const nextWorkspace: Workspace = {
+    ...workspace,
+    activeServiceId: serviceId,
+  };
+  return {
+    workspace: nextWorkspace,
+    primaryId: serviceId,
+    secondaryId: currentSecondary,
+    tertiaryId: currentTertiary,
   };
 }
 

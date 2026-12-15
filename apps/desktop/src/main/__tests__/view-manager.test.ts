@@ -1357,6 +1357,19 @@ describe('view-manager module', () => {
     expect(zaloView.visible).toBe(false);
     expect(zaloView.bounds).toEqual({ x: 200, y: 74, width: 1000, height: 700 });
 
+    // focusService focuses the target split pane while keeping both panes visible & invalidated
+    vmgr.activate('svc-zalo-work', 'svc-telegram-work');
+    const tgSplitView = createdViews[createdViews.length - 1];
+    tgSplitView.webContents.focus.mockClear();
+    zaloView.webContents.invalidate.mockClear();
+    tgSplitView.webContents.invalidate.mockClear();
+    vmgr.focusService('svc-telegram-work');
+    expect(zaloView.visible).toBe(true);
+    expect(tgSplitView.visible).toBe(true);
+    expect(tgSplitView.webContents.focus).toHaveBeenCalledTimes(1);
+    expect(zaloView.webContents.invalidate).toHaveBeenCalled();
+    expect(tgSplitView.webContents.invalidate).toHaveBeenCalled();
+
     // Light and system theme sync updates WebContentsView surface background
     config.settings.theme = 'light';
     vmgr.syncWithConfig(config);

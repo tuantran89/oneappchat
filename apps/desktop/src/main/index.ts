@@ -16,6 +16,7 @@ import {
   DownloadRecord,
   IPC_CHANNELS,
   ShortcutCommand,
+  focusServiceInWorkspace,
   isSafeHttpUrl,
   resolveServicePartition,
 } from '@onechat/shared';
@@ -205,15 +206,28 @@ function createMainWindow(): void {
     onFocusService: (workspaceId, serviceId) => {
       restoreMainWindow();
       const current = configStore.get();
-      const updatedWorkspaces = current.workspaces.map((ws) =>
-        ws.id === workspaceId ? { ...ws, activeServiceId: serviceId } : ws,
-      );
-      configStore.save({
-        ...current,
-        activeWorkspaceId: workspaceId,
-        workspaces: updatedWorkspaces,
-      });
-      viewManager?.activate(serviceId, null);
+      const targetWs = current.workspaces.find((ws) => ws.id === workspaceId);
+      if (!targetWs) {
+        viewManager?.activate(serviceId, null, null);
+        viewManager?.focusService(serviceId);
+        return;
+      }
+      const focused = focusServiceInWorkspace(targetWs, serviceId);
+      const changed =
+        current.activeWorkspaceId !== workspaceId || focused.workspace !== targetWs;
+      if (changed) {
+        const updatedWorkspaces = current.workspaces.map((ws) =>
+          ws.id === workspaceId ? focused.workspace : ws,
+        );
+        configStore.save({
+          ...current,
+          activeWorkspaceId: workspaceId,
+          workspaces: updatedWorkspaces,
+        });
+      }
+      viewManager?.activate(focused.primaryId, focused.secondaryId, focused.tertiaryId);
+      viewManager?.focusService(serviceId);
+      sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_FOCUSED, { workspaceId, serviceId });
     },
   });
   activeNotificationManager = notificationManager;
@@ -320,16 +334,20 @@ function createMainWindow(): void {
     },
     onInternalUrlRouted: (payload) => {
       const current = configStore.get();
-      const updatedWorkspaces = current.workspaces.map((ws) =>
-        ws.id === payload.targetWorkspaceId
-          ? { ...ws, activeServiceId: payload.targetServiceId }
-          : ws,
-      );
-      configStore.save({
-        ...current,
-        activeWorkspaceId: payload.targetWorkspaceId,
-        workspaces: updatedWorkspaces,
-      });
+      const targetWs = current.workspaces.find((ws) => ws.id === payload.targetWorkspaceId);
+      if (targetWs) {
+        const focused = focusServiceInWorkspace(targetWs, payload.targetServiceId);
+        const updatedWorkspaces = current.workspaces.map((ws) =>
+          ws.id === payload.targetWorkspaceId ? focused.workspace : ws,
+        );
+        configStore.save({
+          ...current,
+          activeWorkspaceId: payload.targetWorkspaceId,
+          workspaces: updatedWorkspaces,
+        });
+        viewManager?.activate(focused.primaryId, focused.secondaryId, focused.tertiaryId);
+        viewManager?.focusService(payload.targetServiceId);
+      }
       sendToRenderer(IPC_CHANNELS.EVENT_INTERNAL_URL_ROUTED, payload);
     },
   });
