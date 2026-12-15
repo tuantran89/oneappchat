@@ -21,20 +21,29 @@ import {
 } from '../lan-sync';
 
 jest.mock('electron', () => ({
+  ClipboardItem: jest
+    .fn()
+    .mockImplementation((items: Record<string, Blob>) => ({
+      items,
+      types: Object.keys(items),
+      getType: async (type: string) => items[type],
+    })),
   clipboard: {
-    writeImage: jest.fn(),
-    writeBuffer: jest.fn(),
-    readImage: jest.fn(() => ({ isEmpty: () => true })),
+    write: jest.fn(async () => undefined),
+    read: jest.fn(async () => []),
   },
   nativeImage: {
     createFromPath: jest.fn(() => ({
       isEmpty: () => false,
+      toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47]),
       resize: () => ({
         isEmpty: () => false,
         toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=',
       }),
     })),
     createFromDataURL: jest.fn(() => ({ isEmpty: () => false })),
+    createFromBuffer: jest.fn(() => ({ isEmpty: () => true })),
+    createEmpty: jest.fn(() => ({ isEmpty: () => true })),
   },
 }));
 

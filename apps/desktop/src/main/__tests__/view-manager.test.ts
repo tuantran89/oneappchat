@@ -168,6 +168,13 @@ jest.mock('electron', () => ({
   Menu: {
     buildFromTemplate: jest.fn(() => ({ popup: jest.fn() })),
   },
+  ClipboardItem: jest
+    .fn()
+    .mockImplementation((items: Record<string, Blob>) => ({
+      items,
+      types: Object.keys(items),
+      getType: async (type: string) => items[type],
+    })),
   clipboard: {
     write: jest.fn(async () => undefined),
     writeText: jest.fn(async () => undefined),
