@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.8] - 2026-12-15
+
+### Highlights
+
+Fixed Linux CI test suite mocks for Electron 45 ClipboardItem so the Electron 45.7.0 release builds and publishes cleanly.
+
+### What's Changed
+
+#### Bug Fixes
+
+- **test**: mock Electron 45 ClipboardItem and async clipboard in remaining main tests (`5ff20ec`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.7...v1.4.8
+
 ## [v1.4.7] - 2026-12-15
 
 ### Highlights
@@ -284,6 +298,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
