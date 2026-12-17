@@ -2,6 +2,21 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.5.0] - 2026-12-17
+
+### Highlights
+
+Bản cập nhật trải nghiệm lớn: hướng dẫn chào mừng, tự dùng tiếng Việt, số tin chưa đọc trên thanh tác vụ, logo thật cho ứng dụng, chia màn hình thông minh hơn, tìm tin nhắn mọi ứng dụng (Ctrl+Shift+F), xử lý mất mạng và lỗi trang rõ ràng, tab Cài đặt → Thông báo, giao diện Android tiếng Việt. Big usability update: welcome guide, automatic Vietnamese, taskbar unread badge, real app logos, smarter split panes, global message search (Ctrl+Shift+F), clearer offline/error handling, Settings > Notifications, Vietnamese Android UI.
+
+### What's Changed
+
+#### Features
+
+- **desktop**: global message search and light-theme polish (`54d1a12`)
+- UX polish for desktop and Android (onboarding, taskbar badge, smarter split panes) (`e199864`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.9...v1.5.0
+
 ## [v1.4.9] - 2026-12-17
 
 ### Highlights
@@ -312,6 +327,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 

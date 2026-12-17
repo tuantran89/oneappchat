@@ -1,6 +1,6 @@
 {
   "name": "@onechat/desktop",
-  "version": "1.4.9",
+  "version": "1.5.0",
   "private": true,
   "description": "OneChatApp Electron desktop shell",
   "author": "OneChatApp",
