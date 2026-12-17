@@ -13,6 +13,7 @@ import {
 import { playNotificationSound } from '../lib/sounds';
 import { resolveLoadProgress } from '../components/PaneChrome';
 import { formatRatio } from '../components/ChatViewport';
+import { formatHitTime, splitHighlight } from '../components/MessageSearchModal';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 
 function setup(mutate?: (config: AppConfig) => void, language: 'en' | 'vi' = 'en'): OneChatApi {
@@ -287,6 +288,79 @@ describe('UX polish flows', () => {
     const service = useAppStore.getState().config.services[0];
     expect(screen.getByTestId(`switcher-item-svc:${service.id}`)).not.toHaveTextContent(
       'Shift+Enter: Split view',
+    );
+  });
+});
+
+describe('global message search', () => {
+  afterEach(() => {
+    delete window.onechat;
+    jest.restoreAllMocks();
+  });
+
+  test('highlights matches ignoring Vietnamese diacritics and formats times', () => {
+    expect(splitHighlight('Tin nhắn mới', 'nhan')).toEqual([
+      { text: 'Tin ', match: false },
+      { text: 'nhắn', match: true },
+      { text: ' mới', match: false },
+    ]);
+    expect(splitHighlight('abc', '')).toEqual([{ text: 'abc', match: false }]);
+    const now = new Date(2026, 11, 17, 15, 0);
+    expect(formatHitTime(new Date(2026, 11, 17, 9, 5).toISOString(), now)).toBe('09:05');
+    expect(formatHitTime(new Date(2026, 10, 3, 9, 5).toISOString(), now)).toBe('03/11 09:05');
+    expect(formatHitTime('not a date', now)).toBe('');
+  });
+
+  test('Ctrl+Shift+F searches every app with type filters and opens the result', async () => {
+    const user = userEvent.setup();
+    const bridge = setup();
+    const service = createDefaultConfig().services[1];
+    const querySpy = jest.spyOn(bridge.search!, 'query').mockResolvedValue([
+      {
+        entityType: 'message',
+        entityId: 'm1',
+        serviceId: service.id,
+        title: 'Anh Minh',
+        preview: 'Gửi báo giá trước 5h nhé',
+        sourceLabel: service.name,
+        timestamp: new Date().toISOString(),
+        score: 1,
+      },
+      {
+        entityType: 'snippet',
+        entityId: 's1',
+        serviceId: null,
+        title: 'Báo giá mẫu',
+        preview: 'Gửi anh báo giá',
+        sourceLabel: 'Snippet',
+        timestamp: new Date().toISOString(),
+        score: 0.5,
+      },
+    ]);
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    fireEvent.keyDown(window, { key: 'F', ctrlKey: true, shiftKey: true });
+    expect(screen.getByTestId('modal-message-search')).toBeInTheDocument();
+    await user.type(screen.getByTestId('input-message-search'), 'bao gia');
+
+    await waitFor(() => expect(querySpy).toHaveBeenCalledWith('bao gia', 100));
+    expect(await screen.findByTestId('message-search-hit-message-m1')).toBeInTheDocument();
+    expect(screen.getByTestId('message-search-hit-snippet-s1')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('message-search-hit-message-m1').querySelector('mark'),
+    ).toHaveTextContent('báo giá');
+
+    await user.click(screen.getByTestId('message-search-type-snippet'));
+    expect(screen.queryByTestId('message-search-hit-message-m1')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('message-search-type-all'));
+
+    await user.click(screen.getByTestId('message-search-hit-message-m1'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('modal-message-search')).not.toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(getActiveWorkspace(useAppStore.getState().config)?.activeServiceId).toBe(service.id),
     );
   });
 });

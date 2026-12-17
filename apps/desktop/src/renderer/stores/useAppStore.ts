@@ -58,6 +58,7 @@ export type ModalType =
   | 'broadcastMedia'
   | 'displayMediaPicker'
   | 'onboarding'
+  | 'messageSearch'
   | null;
 export type SettingsTabType = 'security' | 'general' | 'notifications' | 'backup';
 export type RendererShortcutCommand =
@@ -2640,6 +2641,14 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         const language = command === 'set-language-vi' ? 'vi' : 'en';
         if ((state.config.settings.language ?? 'en') !== language) {
           await state.updateSettings({ language });
+        }
+        return;
+      }
+      if (command === 'search-messages') {
+        if (state.activeModal === 'messageSearch') {
+          state.closeModal();
+        } else {
+          state.openModal('messageSearch');
         }
         return;
       }

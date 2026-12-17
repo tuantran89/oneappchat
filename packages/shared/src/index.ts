@@ -433,6 +433,7 @@ export type ShortcutCommand =
   | 'toggle-shelf'
   | 'toggle-notifications'
   | 'toggle-snippets'
+  | 'search-messages'
   | 'toggle-split-view'
   | 'toggle-dnd'
   | 'toggle-privacy-blur'
@@ -545,6 +546,12 @@ export const DESKTOP_SHORTCUT_TABLE: readonly DesktopShortcutEntry[] = [
     command: 'lock-app',
     descriptionVi: 'Khóa OneChatApp ngay lập tức (khi bật mã PIN)',
     descriptionEn: 'Lock OneChatApp immediately (when PIN is enabled)',
+  },
+  {
+    keys: 'Ctrl+Shift+F',
+    command: 'search-messages',
+    descriptionVi: 'Tìm trong tin nhắn và thông báo của mọi ứng dụng',
+    descriptionEn: 'Search messages and notifications across all apps',
   },
   {
     keys: 'Ctrl+R',

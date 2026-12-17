@@ -16,6 +16,7 @@ import { BroadcastMediaModal } from './components/BroadcastMediaModal';
 import { DisplayMediaPickerModal } from './components/DisplayMediaPickerModal';
 import { AppLockScreen, PrivacyBlurCover } from './components/PrivacyOverlays';
 import { OfflineBanner } from './components/OfflineBanner';
+import { MessageSearchModal } from './components/MessageSearchModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { Presence } from './components/Presence';
 import { useAppStore } from './stores/useAppStore';
@@ -232,6 +233,11 @@ export function App(): React.ReactElement {
         handleShortcutCommand('toggle-notifications');
         return;
       }
+      if (event.shiftKey && key === 'f') {
+        event.preventDefault();
+        handleShortcutCommand('search-messages');
+        return;
+      }
       if (event.shiftKey && key === 'p') {
         event.preventDefault();
         handleShortcutCommand('toggle-snippets');
@@ -315,6 +321,7 @@ export function App(): React.ReactElement {
       <Presence show={activeModal === 'phoneLink'}>{() => <PhoneLinkModal />}</Presence>
       <Presence show={activeModal === 'broadcastMedia'}>{() => <BroadcastMediaModal />}</Presence>
       <Presence show={activeModal === 'onboarding'}>{() => <OnboardingModal />}</Presence>
+      <Presence show={activeModal === 'messageSearch'}>{() => <MessageSearchModal />}</Presence>
       {activeModal === 'displayMediaPicker' && <DisplayMediaPickerModal />}
       {isPrivacyBlurred && !isLocked && <PrivacyBlurCover />}
       {isLocked && <AppLockScreen />}

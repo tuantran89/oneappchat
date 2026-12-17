@@ -7,6 +7,7 @@ import {
   EyeOff,
   FileText,
   LayoutGrid,
+  MessageSquareText,
   Lock,
   Moon,
   Paperclip,
@@ -262,6 +263,16 @@ export function QuickSwitcher(): React.ReactElement {
         },
       },
       {
+        id: 'cmd:message-search',
+        category: 'Command',
+        label: t('Search messages in every app'),
+        subtitle: 'Ctrl+Shift+F',
+        searchExtra: 'tim tin nhan search messages',
+        run: () => {
+          openModal('messageSearch');
+        },
+      },
+      {
         id: 'cmd:shelf',
         category: 'Command',
         label: t('Open Shared Shelf & Android sync'),
@@ -504,6 +515,9 @@ export function QuickSwitcher(): React.ReactElement {
     }
     if (item.id === 'cmd:tile-3-pane') {
       return <Columns3 className="h-3.5 w-3.5 text-violet-500" />;
+    }
+    if (item.id === 'cmd:message-search') {
+      return <MessageSquareText className="h-3.5 w-3.5 text-sky-500" />;
     }
     if (item.id === 'cmd:shelf') return <Paperclip className="h-3.5 w-3.5 text-blue-500" />;
     if (item.id === 'cmd:add') return <Plus className="h-3.5 w-3.5 text-emerald-500" />;

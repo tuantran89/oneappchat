@@ -114,7 +114,7 @@ export function OnboardingModal(): React.ReactElement {
           </div>
         </div>
 
-        <div className="min-h-[300px] px-5 py-4">
+        <div className="min-h-[220px] px-5 py-4">
           {step === 'language' && (
             <div className="animate-fade-in space-y-4" data-testid="onboarding-step-language">
               <p className="text-sm text-slate-600 dark:text-slate-300">
@@ -123,8 +123,8 @@ export function OnboardingModal(): React.ReactElement {
               <div className="grid grid-cols-2 gap-3">
                 {(
                   [
-                    { id: 'vi', label: 'Tiếng Việt', flag: '🇻🇳' },
-                    { id: 'en', label: 'English', flag: '🇬🇧' },
+                    { id: 'vi', label: 'Tiếng Việt', code: 'VI', hint: 'Giao diện tiếng Việt' },
+                    { id: 'en', label: 'English', code: 'EN', hint: 'English interface' },
                   ] as const
                 ).map((option) => (
                   <button
@@ -139,10 +139,22 @@ export function OnboardingModal(): React.ReactElement {
                         : 'border-slate-200 text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:text-slate-200'
                     }`}
                   >
-                    <span className="text-xl" aria-hidden="true">
-                      {option.flag}
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
+                        language === option.id
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {option.code}
                     </span>
-                    {option.label}
+                    <span>
+                      <span className="block">{option.label}</span>
+                      <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                        {option.hint}
+                      </span>
+                    </span>
                   </button>
                 ))}
               </div>

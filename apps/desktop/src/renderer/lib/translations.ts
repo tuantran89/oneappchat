@@ -536,6 +536,21 @@ export const vi = {
     'Kéo để sắp xếp bàn làm việc · Chuột phải: Tùy chọn',
   'New here? Take the quick tour again.': 'Mới dùng? Xem lại hướng dẫn nhanh.',
   'Show welcome guide': 'Xem hướng dẫn chào mừng',
+  Messages: 'Tin nhắn',
+  'Search messages': 'Tìm tin nhắn',
+  'Search messages in every app': 'Tìm tin nhắn trong mọi ứng dụng',
+  'Search messages in every app...': 'Tìm tin nhắn trong mọi ứng dụng...',
+  'Close message search': 'Đóng tìm tin nhắn',
+  'Filter by app': 'Lọc theo ứng dụng',
+  'All apps': 'Tất cả ứng dụng',
+  'Message search is not available in this build.': 'Bản này chưa hỗ trợ tìm tin nhắn.',
+  'Type at least 2 characters to search every app.':
+    'Gõ ít nhất 2 ký tự để tìm trong mọi ứng dụng.',
+  'Searches saved messages, notifications, snippets and shared files on this computer.':
+    'Tìm trong tin nhắn đã lưu, thông báo, câu trả lời nhanh và tệp chia sẻ trên máy này.',
+  'Searching...': 'Đang tìm...',
+  'No messages found.': 'Không tìm thấy tin nhắn nào.',
+  'Open app': 'Mở ứng dụng',
 } as const;
 
 export type TranslationKey = keyof typeof vi;

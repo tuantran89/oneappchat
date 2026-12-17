@@ -66,12 +66,22 @@ Gõ tên ứng dụng, bàn làm việc, câu trả lời nhanh, tệp trên K�
 - `↑` `↓` di chuyển, `Enter` mở, `Shift+Enter` mở cạnh nhau, `Esc` đóng.
 - Chọn mục **Tìm kiếm** để tìm trong nội dung tin nhắn đã lưu.
 
-## 9. Phím tắt hay dùng
+## 9. Tìm tin nhắn trong mọi ứng dụng: `Ctrl+Shift+F`
+
+Mở màn hình **Tìm tin nhắn** bằng `Ctrl+Shift+F`, hoặc chọn **Tiện ích khác → Tìm tin nhắn** ở cuối cột trái.
+
+- Tìm cùng lúc trong tin nhắn đã lưu, thông báo, câu trả lời nhanh và tệp trên Kệ chia sẻ của **mọi ứng dụng**. Dữ liệu tìm kiếm nằm trên máy của bạn.
+- Gõ không dấu vẫn ra kết quả có dấu, ví dụ "bao gia" tìm được "báo giá". Từ khóa được tô vàng.
+- Lọc theo loại (Tin nhắn, Thông báo, Câu trả lời nhanh, Kệ chia sẻ) và theo từng ứng dụng.
+- `Enter` hoặc bấm vào kết quả để mở ngay ứng dụng chứa tin đó.
+
+## 10. Phím tắt hay dùng
 
 | Phím                           | Tác dụng                            |
 | ------------------------------ | ----------------------------------- |
 | `Ctrl+K`                       | Tìm nhanh / bảng lệnh               |
 | `Ctrl+F`                       | Tìm trong trang của khung đang chọn |
+| `Ctrl+Shift+F`                 | Tìm tin nhắn trong mọi ứng dụng     |
 | `Ctrl+1` … `Ctrl+9`            | Chuyển tới ứng dụng thứ 1…9         |
 | `Ctrl+Tab`                     | Ứng dụng tiếp theo                  |
 | `Ctrl+\`                       | Bật/tắt chia màn hình               |
@@ -84,12 +94,12 @@ Gõ tên ứng dụng, bàn làm việc, câu trả lời nhanh, tệp trên K�
 | `Ctrl+,`                       | Cài đặt                             |
 | `F1`                           | Trợ giúp & danh sách phím tắt       |
 
-## 10. Ứng dụng Android
+## 11. Ứng dụng Android
 
 - Giao diện theo ngôn ngữ của điện thoại (Tiếng Việt / English). Có thể đổi trong **Cài đặt** của ứng dụng.
 - Mở Kệ chia sẻ trên máy tính (**Ctrl+Shift+S**) và quét mã QR để chuyển bàn làm việc, câu trả lời nhanh và tệp qua Wi-Fi nội bộ.
 
-## 11. Câu hỏi thường gặp
+## 12. Câu hỏi thường gặp
 
 **Ứng dụng tự nhớ kích thước cửa sổ không?** Có. Kích thước, vị trí và trạng thái phóng to được nhớ cho lần mở sau.
 

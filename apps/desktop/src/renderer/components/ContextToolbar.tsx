@@ -33,8 +33,9 @@ import { PaneProgressBar } from './PaneChrome';
 import { ServiceIcon } from './ServiceIcon';
 
 const menuItemClass =
-  'flex w-full items-center gap-2 px-3 py-1.5 text-left text-slate-700 transition hover:bg-slate-100 ' +
-  'disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-200 dark:hover:bg-slate-800';
+  'flex w-full items-center gap-2 px-3 py-1.5 text-left transition hover:bg-slate-100 ' +
+  'disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-slate-800';
+const menuTextClass = 'text-slate-700 dark:text-slate-200';
 
 /**
  * 36px context toolbar above the chat viewport with active service info,
@@ -384,7 +385,7 @@ export function ContextToolbar(): React.ReactElement {
                   }}
                   title={isPrimarySleeping ? t('Wake app') : t('Sleep to save RAM')}
                   data-testid="btn-service-sleep"
-                  className={menuItemClass}
+                  className={`${menuItemClass} ${menuTextClass}`}
                 >
                   {isPrimarySleeping ? (
                     <Sun className="h-3.5 w-3.5 text-emerald-500" />
@@ -401,7 +402,7 @@ export function ContextToolbar(): React.ReactElement {
                     setToolbarMoreOpen(false);
                   }}
                   data-testid="btn-toolbar-reload"
-                  className={menuItemClass}
+                  className={`${menuItemClass} ${menuTextClass}`}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>{t('Reload')}</span>
@@ -419,7 +420,7 @@ export function ContextToolbar(): React.ReactElement {
                   title={`${t('Narrow pane display mode <700px')}: ${paneModeLabels[currentPaneMode]}`}
                   aria-label={t('Lock narrow pane display mode')}
                   data-testid="btn-pane-compact-mode"
-                  className={menuItemClass}
+                  className={`${menuItemClass} ${menuTextClass}`}
                 >
                   {currentPaneMode === 'compact' ? (
                     <Smartphone className="h-3.5 w-3.5" />
@@ -442,7 +443,7 @@ export function ContextToolbar(): React.ReactElement {
                   title={t('Phone account link (QR / LAN)')}
                   aria-label={t('Link phone')}
                   data-testid="btn-toolbar-link-phone"
-                  className={menuItemClass}
+                  className={`${menuItemClass} ${menuTextClass}`}
                 >
                   <span aria-hidden="true" className="w-3.5 text-center">
                     📱
@@ -459,7 +460,7 @@ export function ContextToolbar(): React.ReactElement {
                   title={t('Edit active app')}
                   aria-label={t('Edit app')}
                   data-testid="btn-toolbar-edit-service"
-                  className={menuItemClass}
+                  className={`${menuItemClass} ${menuTextClass}`}
                 >
                   <Sliders className="h-3.5 w-3.5" />
                   <span>{t('Edit app')}</span>

@@ -94,6 +94,9 @@ export function mapInputToShortcutCommand(input: ShortcutInputLike): ShortcutCom
     if (key === 'p') {
       return 'toggle-snippets';
     }
+    if (key === 'f') {
+      return 'search-messages';
+    }
     return null;
   }
 
