@@ -182,6 +182,17 @@ describe('preload createShellApi bridge', () => {
     await api.proxy?.test(testProxy, 'https://example.com');
     expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.PROXY_TEST, testProxy, 'https://example.com');
 
+    await api.displayMedia?.respond({
+      requestId: 'dm-1',
+      sourceId: 'screen:0:0',
+      shareAudio: true,
+    });
+    expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.DISPLAY_MEDIA_RESPOND, {
+      requestId: 'dm-1',
+      sourceId: 'screen:0:0',
+      shareAudio: true,
+    });
+
     const lanEvents: unknown[] = [];
     const metricsEvents: unknown[] = [];
     const updaterEvents: unknown[] = [];
@@ -189,6 +200,7 @@ describe('preload createShellApi bridge', () => {
     const broadcastEvents: unknown[] = [];
     const connectorStatusEvents: unknown[] = [];
     const connectorMsgEvents: unknown[] = [];
+    const displayMediaEvents: unknown[] = [];
     const unsubs = [
       api.events.onBadgesUpdated(() => {}),
       api.events.onHibernationChanged(() => {}),
@@ -204,6 +216,7 @@ describe('preload createShellApi bridge', () => {
       api.events.onBroadcastMediaPrompt?.((payload) => broadcastEvents.push(payload)),
       api.events.onConnectorStatusChanged?.((payload) => connectorStatusEvents.push(payload)),
       api.events.onConnectorMessageNew?.((payload) => connectorMsgEvents.push(payload)),
+      api.events.onDisplayMediaPickerRequest?.((payload) => displayMediaEvents.push(payload)),
     ];
 
     emitter.emit(IPC_CHANNELS.EVENT_LAN_STATUS_CHANGED, {}, { running: true });
@@ -221,6 +234,7 @@ describe('preload createShellApi bridge', () => {
       { connectorId: 'telegram', state: 'connected' },
     );
     emitter.emit(IPC_CHANNELS.EVENT_CONNECTOR_MESSAGE, {}, { id: 'tg:1:2', text: 'hi' });
+    emitter.emit(IPC_CHANNELS.EVENT_DISPLAY_MEDIA_PICKER, {}, { requestId: 'dm-1' });
     expect(lanEvents).toEqual([{ running: true }]);
     expect(metricsEvents).toEqual([{ 'svc-1': { memoryMb: 120 } }]);
     expect(updaterEvents).toEqual([{ state: 'available' }]);
@@ -230,6 +244,7 @@ describe('preload createShellApi bridge', () => {
     expect(broadcastEvents).toEqual([{ id: 'shelf-99' }]);
     expect(connectorStatusEvents).toEqual([{ connectorId: 'telegram', state: 'connected' }]);
     expect(connectorMsgEvents).toEqual([{ id: 'tg:1:2', text: 'hi' }]);
+    expect(displayMediaEvents).toEqual([{ requestId: 'dm-1' }]);
 
     unsubs.forEach((unsub) => unsub?.());
     expect(emitter.listenerCount(IPC_CHANNELS.EVENT_LAN_STATUS_CHANGED)).toBe(0);
@@ -239,5 +254,6 @@ describe('preload createShellApi bridge', () => {
     expect(emitter.listenerCount(IPC_CHANNELS.EVENT_BROADCAST_MEDIA_PROMPT)).toBe(0);
     expect(emitter.listenerCount(IPC_CHANNELS.EVENT_CONNECTOR_STATUS)).toBe(0);
     expect(emitter.listenerCount(IPC_CHANNELS.EVENT_CONNECTOR_MESSAGE)).toBe(0);
+    expect(emitter.listenerCount(IPC_CHANNELS.EVENT_DISPLAY_MEDIA_PICKER)).toBe(0);
   });
 });

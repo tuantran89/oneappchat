@@ -9,6 +9,7 @@ import {
   type BroadcastShelfResult,
   type ConnectorAuthStepInput,
   type DesktopLoginQrSnapshot,
+  type DisplayMediaPickerRequest,
   type DownloadRecord,
   type ExportBackupResult,
   type ImportBackupResult,
@@ -45,7 +46,14 @@ import { clampZoomFactor, computeDndUntil, createId, stepZoomFactor } from '../l
 
 export type DrawerType = 'shelf' | 'notifications' | 'snippets' | 'nativeInbox' | null;
 export type ModalType =
-  'quickSwitcher' | 'serviceCatalog' | 'settings' | 'help' | 'phoneLink' | 'broadcastMedia' | null;
+  | 'quickSwitcher'
+  | 'serviceCatalog'
+  | 'settings'
+  | 'help'
+  | 'phoneLink'
+  | 'broadcastMedia'
+  | 'displayMediaPicker'
+  | null;
 export type SettingsTabType = 'security' | 'general' | 'backup';
 export type RendererShortcutCommand =
   ShortcutCommand | 'toggle-privacy-blur' | `switch-service:${number}`;
@@ -92,6 +100,7 @@ export interface AppStoreState {
   loginQrLoading: boolean;
   ftsHits: LocalSearchHit[];
   broadcastShelfItem: SharedShelfItem | null;
+  displayMediaRequest: DisplayMediaPickerRequest | null;
   connectorStatuses: NativeConnectorStatus[];
   nativeThreads: NativeChatThread[];
   activeNativeChatId: string | null;
@@ -210,6 +219,9 @@ export interface AppStoreState {
   captureClipboardToShelf: () => Promise<void>;
   openBroadcastModal: (item: SharedShelfItem) => void;
   broadcastMediaToServices: (itemId: string, serviceIds: string[]) => Promise<BroadcastShelfResult>;
+
+  // Screen & Window Sharing Picker
+  respondDisplayMediaPicker: (sourceId: string | null, shareAudio: boolean) => Promise<void>;
 
   // SQLite FTS5 Search & Unified Native Connectors
   runLocalSearch: (query: string) => Promise<void>;
@@ -348,6 +360,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     loginQrLoading: false,
     ftsHits: [],
     broadcastShelfItem: null,
+    displayMediaRequest: null,
     connectorStatuses: [],
     nativeThreads: [],
     activeNativeChatId: null,
@@ -579,6 +592,23 @@ export const useAppStore = create<AppStoreState>((set, get) => {
               .catch(() => {
                 set({ toastMessage: localize("Opened link in OneChatApp.") });
               });
+          }),
+        );
+      }
+
+      if (bridge.events.onDisplayMediaPickerRequest) {
+        unsubs.push(
+          bridge.events.onDisplayMediaPickerRequest((payload) => {
+            set({
+              displayMediaRequest: payload,
+              activeModal: 'displayMediaPicker',
+              contextMenuServiceId: null,
+              workspacePopoverId: null,
+              isAddWorkspaceOpen: false,
+              isLayoutPopoverOpen: false,
+              isSidebarMoreOpen: false,
+            });
+            get().syncOverlayState();
           }),
         );
       }
@@ -1496,13 +1526,40 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     closeModal() {
+      const pendingDisplay = get().displayMediaRequest;
+      if (pendingDisplay) {
+        getBridge()
+          .displayMedia?.respond({
+            requestId: pendingDisplay.requestId,
+            sourceId: null,
+            shareAudio: false,
+          })
+          .catch(() => {});
+      }
       set({
         activeModal: null,
         editingServiceId: null,
         broadcastShelfItem: null,
+        displayMediaRequest: null,
         ftsHits: [],
       });
       get().syncOverlayState();
+    },
+
+    async respondDisplayMediaPicker(sourceId, shareAudio) {
+      const pendingDisplay = get().displayMediaRequest;
+      set({
+        displayMediaRequest: null,
+        activeModal: get().activeModal === 'displayMediaPicker' ? null : get().activeModal,
+      });
+      get().syncOverlayState();
+      if (pendingDisplay) {
+        await getBridge().displayMedia?.respond({
+          requestId: pendingDisplay.requestId,
+          sourceId,
+          shareAudio,
+        });
+      }
     },
 
     setContextMenuServiceId(serviceId) {

@@ -889,6 +889,48 @@ export interface NativeChatMessage {
 export type Unsubscribe = () => void;
 
 /**
+ * Visual option shown inside the Desktop Screen & Window Picker modal for WebRTC screen sharing.
+ */
+export interface DisplayMediaSourceOption {
+  id: string;
+  name: string;
+  kind: 'screen' | 'window';
+  thumbnailDataUrl: string;
+  appIconDataUrl: string | null;
+  displayId: string;
+}
+
+/**
+ * Main-to-renderer payload requesting the user to pick a screen or window to share.
+ */
+export interface DisplayMediaPickerRequest {
+  requestId: string;
+  serviceName: string;
+  origin: string;
+  audioRequested: boolean;
+  supportsSystemAudio: boolean;
+  sources: DisplayMediaSourceOption[];
+}
+
+/**
+ * Renderer-to-main decision submitted when the user confirms or cancels screen sharing.
+ */
+export interface DisplayMediaPickerResponse {
+  requestId: string;
+  sourceId: string | null;
+  shareAudio: boolean;
+}
+
+/**
+ * Zod schema validating renderer responses for the Screen & Window Picker modal.
+ */
+export const DisplayMediaPickerResponseSchema = z.object({
+  requestId: z.string().min(1).max(128),
+  sourceId: z.string().min(1).max(256).nullable(),
+  shareAudio: z.boolean(),
+});
+
+/**
  * Typed preload bridge exposed to the shell renderer at `window.onechat`.
  */
 export interface OneChatApi {
@@ -1005,6 +1047,9 @@ export interface OneChatApi {
   proxy?: {
     test: (proxy: ProxyConfig, targetUrl?: string) => Promise<ProxyTestResult>;
   };
+  displayMedia?: {
+    respond: (response: DisplayMediaPickerResponse) => Promise<boolean>;
+  };
   events: {
     onBadgesUpdated: (listener: (badges: BadgeMap) => void) => Unsubscribe;
     onHibernationChanged: (listener: (hibernated: HibernationMap) => void) => Unsubscribe;
@@ -1025,6 +1070,9 @@ export interface OneChatApi {
     ) => Unsubscribe;
     onServiceFocused?: (
       listener: (payload: { workspaceId: string; serviceId: string }) => void,
+    ) => Unsubscribe;
+    onDisplayMediaPickerRequest?: (
+      listener: (payload: DisplayMediaPickerRequest) => void,
     ) => Unsubscribe;
     onBroadcastMediaPrompt?: (listener: (item: SharedShelfItem) => void) => Unsubscribe;
     onConnectorStatusChanged?: (listener: (status: NativeConnectorStatus) => void) => Unsubscribe;

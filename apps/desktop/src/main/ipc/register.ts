@@ -8,6 +8,7 @@ import {
   ConnectorAuthStepInput,
   ConnectorAuthStepInputSchema,
   DiscordConnectorConfigInputSchema,
+  DisplayMediaPickerResponseSchema,
   DownloadRecord,
   ExportBackupResult,
   GoogleConnectorConfigInputSchema,
@@ -31,6 +32,7 @@ import {
 import { ClipboardBridge } from '../clipboard-bridge';
 import { ConfigStore } from '../config-store';
 import type { ConnectorRegistry } from '../connectors/registry';
+import type { DisplayMediaManager } from '../display-media';
 import type { GlobalCaptureManager } from '../global-capture';
 import type { LanSyncServer } from '../lan-sync';
 import type { ProcessMetricsMonitor } from '../metrics';
@@ -101,6 +103,7 @@ export interface RegisterIpcDeps {
     'getStatus' | 'checkForUpdates' | 'downloadUpdate' | 'quitAndInstall'
   >;
   proxyManager?: Pick<ProxyManager, 'testConnection'>;
+  displayMediaManager?: Pick<DisplayMediaManager, 'resolveRequest'>;
   searchStore?: Pick<SqliteSearchStore, 'search' | 'syncSnippets' | 'clearNotifications'>;
   globalCaptureManager?: Pick<GlobalCaptureManager, 'syncWithSettings'>;
   connectorRegistry?: Pick<
@@ -169,6 +172,7 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     permissionStore,
     updateManager,
     proxyManager,
+    displayMediaManager,
     searchStore,
     globalCaptureManager,
     connectorRegistry,
@@ -747,6 +751,11 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
       return proxyManager.testConnection(proxy, targetUrl);
     },
   );
+
+  handle(IPC_CHANNELS.DISPLAY_MEDIA_RESPOND, (_event, rawResponse): boolean => {
+    const response = DisplayMediaPickerResponseSchema.parse(rawResponse);
+    return displayMediaManager ? displayMediaManager.resolveRequest(response) : false;
+  });
 
   // --- Service preload telemetry (validated against owning WebContents sender) ---
   const onServiceBadge = (event: IpcMainEvent, rawPayload: unknown): void => {

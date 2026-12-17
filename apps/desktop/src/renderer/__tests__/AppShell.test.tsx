@@ -721,4 +721,148 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
     expect(splitAfter.splitServiceId).toBe(wsServices[1].id);
     expect(activateSpy).toHaveBeenLastCalledWith(wsServices[0].id, wsServices[1].id, null);
   });
+
+  test('renders DisplayMediaPickerModal, switches tabs, toggles audio, and submits or cancels cleanly', async () => {
+    const user = userEvent.setup();
+    const { bridge } = setupBridgeWithSpies();
+    const respondSpy = jest.fn(async () => true);
+    bridge.displayMedia = { respond: respondSpy };
+
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+
+    act(() => {
+      useAppStore.setState({
+        activeModal: 'displayMediaPicker',
+        displayMediaRequest: {
+          requestId: 'req-share-1',
+          serviceName: 'Microsoft Teams',
+          origin: 'https://teams.cloud.microsoft',
+          audioRequested: true,
+          supportsSystemAudio: true,
+          sources: [
+            {
+              id: 'screen:1:0',
+              name: 'Monitor 1',
+              kind: 'screen',
+              thumbnailDataUrl: 'data:image/png;base64,AAA',
+              appIconDataUrl: null,
+              displayId: '1',
+            },
+            {
+              id: 'window:7:0',
+              name: 'VS Code',
+              kind: 'window',
+              thumbnailDataUrl: 'data:image/png;base64,BBB',
+              appIconDataUrl: 'data:image/png;base64,CCC',
+              displayId: '',
+            },
+          ],
+        },
+      });
+    });
+
+    expect(screen.getByTestId('modal-display-media-picker')).toBeInTheDocument();
+    expect(screen.getByTestId('display-source-screen:1:0')).toBeInTheDocument();
+    expect(screen.getByTestId('toggle-share-system-audio')).toBeChecked();
+
+    await user.click(screen.getByTestId('tab-share-window'));
+    expect(screen.getByTestId('display-source-window:7:0')).toBeInTheDocument();
+    await user.click(screen.getByTestId('tab-share-screen'));
+    await user.click(screen.getByTestId('tab-share-window'));
+    await user.click(screen.getByTestId('toggle-share-system-audio'));
+    expect(screen.getByTestId('toggle-share-system-audio')).not.toBeChecked();
+    await user.click(screen.getByTestId('toggle-share-system-audio'));
+    await user.click(screen.getByTestId('display-source-window:7:0'));
+    await user.click(screen.getByTestId('btn-display-media-share'));
+
+    expect(respondSpy).toHaveBeenCalledWith({
+      requestId: 'req-share-1',
+      sourceId: 'window:7:0',
+      shareAudio: true,
+    });
+    expect(screen.queryByTestId('modal-display-media-picker')).not.toBeInTheDocument();
+
+    // Double-click source confirms immediately even without thumbnail
+    act(() => {
+      useAppStore.setState({
+        activeModal: 'displayMediaPicker',
+        displayMediaRequest: {
+          requestId: 'req-share-2',
+          serviceName: 'Google Meet',
+          origin: 'https://meet.google.com',
+          audioRequested: false,
+          supportsSystemAudio: false,
+          sources: [
+            {
+              id: 'screen:1:0',
+              name: 'Monitor 1',
+              kind: 'screen',
+              thumbnailDataUrl: '',
+              appIconDataUrl: null,
+              displayId: '1',
+            },
+          ],
+        },
+      });
+    });
+    expect(screen.queryByTestId('toggle-share-system-audio')).not.toBeInTheDocument();
+    await user.dblClick(screen.getByTestId('display-source-screen:1:0'));
+    expect(respondSpy).toHaveBeenLastCalledWith({
+      requestId: 'req-share-2',
+      sourceId: 'screen:1:0',
+      shareAudio: false,
+    });
+
+    // Empty source list + Cancel button and Escape cancel cleanly
+    act(() => {
+      useAppStore.setState({
+        activeModal: 'displayMediaPicker',
+        displayMediaRequest: {
+          requestId: 'req-share-3',
+          serviceName: 'Zalo',
+          origin: 'https://chat.zalo.me',
+          audioRequested: false,
+          supportsSystemAudio: true,
+          sources: [],
+        },
+      });
+    });
+    expect(screen.getByTestId('btn-display-media-share')).toBeDisabled();
+    await user.click(screen.getByTestId('btn-display-media-cancel'));
+    expect(respondSpy).toHaveBeenLastCalledWith({
+      requestId: 'req-share-3',
+      sourceId: null,
+      shareAudio: false,
+    });
+
+    act(() => {
+      useAppStore.setState({
+        activeModal: 'displayMediaPicker',
+        displayMediaRequest: {
+          requestId: 'req-share-4',
+          serviceName: 'Google Meet',
+          origin: 'https://meet.google.com',
+          audioRequested: false,
+          supportsSystemAudio: true,
+          sources: [
+            {
+              id: 'screen:1:0',
+              name: 'Monitor 1',
+              kind: 'screen',
+              thumbnailDataUrl: '',
+              appIconDataUrl: null,
+              displayId: '1',
+            },
+          ],
+        },
+      });
+    });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(respondSpy).toHaveBeenLastCalledWith({
+      requestId: 'req-share-4',
+      sourceId: null,
+      shareAudio: false,
+    });
+  });
 });

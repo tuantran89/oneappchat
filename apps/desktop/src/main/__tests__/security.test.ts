@@ -221,6 +221,9 @@ describe('security module', () => {
     expect(handlers.check?.(fakeWc, 'media', 'https://chat.zalo.me')).toBe(false);
     expect(handlers.check?.(fakeWc, 'usb', 'https://chat.zalo.me')).toBe(false);
     expect(BASELINE_SERVICE_PERMISSIONS.has('notifications')).toBe(true);
+    expect(BASELINE_SERVICE_PERMISSIONS.has('speaker-selection')).toBe(true);
+    expect(BASELINE_SERVICE_PERMISSIONS.has('screen-wake-lock')).toBe(true);
+    expect(BASELINE_SERVICE_PERMISSIONS.has('persistent-storage')).toBe(true);
     expect(BASELINE_SERVICE_PERMISSIONS.has('media')).toBe(false);
 
     // Pre-create report.pdf to exercise filename collision counter
@@ -529,5 +532,184 @@ describe('security module', () => {
     const ssoNavEvent = { preventDefault: jest.fn() };
     wcEmitter.emit('will-navigate', ssoNavEvent, 'https://adfs.corp.example.com/ls/idp');
     expect(ssoNavEvent.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('handles session media allow-once, display-media requests, and landscape call popouts', async () => {
+    const sessEmitter = new EventEmitter();
+    const handlers: {
+      request?: (...args: unknown[]) => void;
+      check?: (...args: unknown[]) => boolean;
+      displayMedia?: (
+        req: {
+          securityOrigin?: string;
+          frame?: { url: string };
+          videoRequested?: boolean;
+          audioRequested?: boolean;
+        },
+        cb: (streams: { video?: unknown; audio?: unknown }) => void,
+      ) => void;
+    } = {};
+
+    const mockSession = Object.assign(sessEmitter, {
+      getUserAgent: () => 'Chrome/136.0',
+      setUserAgent: jest.fn(),
+      setPermissionRequestHandler: jest.fn((fn: (...args: unknown[]) => void) => {
+        handlers.request = fn;
+      }),
+      setPermissionCheckHandler: jest.fn((fn: (...args: unknown[]) => boolean) => {
+        handlers.check = fn;
+      }),
+      setDisplayMediaRequestHandler: jest.fn(
+        (fn: NonNullable<typeof handlers.displayMedia>) => {
+          handlers.displayMedia = fn;
+        },
+      ),
+    }) as unknown as Session;
+
+    const permissionStore = new PermissionStore(tmpDir);
+    const promptPermission = jest.fn(async () => 'allow-once' as const);
+    const fakeVideoSource = { id: 'screen:0:0', name: 'Entire Screen' };
+    const onDisplayMediaRequest = jest.fn(async () => ({
+      video: fakeVideoSource as never,
+      audio: 'loopback' as const,
+    }));
+
+    configureSessionSecurity(mockSession, {
+      serviceId: 'svc-teams',
+      serviceName: 'Teams',
+      stripElectronFromUA: false,
+      getAutoSubfolderDownloads: () => false,
+      permissionStore,
+      promptPermission,
+      onDisplayMediaRequest,
+    });
+
+    const fakeWc = { getURL: () => 'https://teams.cloud.microsoft' };
+
+    // Media allow-once passes in-session permission checks without persisting to disk
+    const cbMedia = jest.fn();
+    handlers.request?.(fakeWc, 'media', cbMedia, {
+      requestingUrl: 'https://teams.cloud.microsoft/call',
+    });
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    expect(cbMedia).toHaveBeenCalledWith(true);
+    expect(permissionStore.getDecision('https://teams.cloud.microsoft', 'media')).toBeNull();
+    expect(handlers.check?.(fakeWc, 'media', 'https://teams.cloud.microsoft')).toBe(true);
+
+    // Display media rejects insecure http:// origin immediately
+    const dmInsecureCb = jest.fn();
+    handlers.displayMedia?.(
+      { securityOrigin: 'http://insecure.example.com', videoRequested: true },
+      dmInsecureCb,
+    );
+    expect(dmInsecureCb).toHaveBeenCalledWith({});
+    expect(onDisplayMediaRequest).not.toHaveBeenCalled();
+
+    // Display media resolves selected video + loopback audio on HTTPS origin
+    const dmAllowCb = jest.fn();
+    handlers.displayMedia?.(
+      {
+        securityOrigin: 'https://teams.cloud.microsoft',
+        videoRequested: true,
+        audioRequested: true,
+      },
+      dmAllowCb,
+    );
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    expect(onDisplayMediaRequest).toHaveBeenCalledWith({
+      origin: 'https://teams.cloud.microsoft',
+      serviceName: 'Teams',
+      videoRequested: true,
+      audioRequested: true,
+    });
+    expect(dmAllowCb).toHaveBeenCalledWith({
+      video: fakeVideoSource,
+      audio: 'loopback',
+    });
+
+    // Display media cancellation (null) and rejection both fail closed with {}
+    onDisplayMediaRequest.mockResolvedValueOnce(null as never);
+    const dmCancelCb = jest.fn();
+    handlers.displayMedia?.(
+      { frame: { url: 'https://teams.cloud.microsoft/meet' }, videoRequested: true },
+      dmCancelCb,
+    );
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    expect(dmCancelCb).toHaveBeenCalledWith({});
+
+    onDisplayMediaRequest.mockRejectedValueOnce(new Error('picker crashed'));
+    const dmErrCb = jest.fn();
+    handlers.displayMedia?.(
+      { securityOrigin: 'https://teams.cloud.microsoft', videoRequested: true },
+      dmErrCb,
+    );
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+    expect(dmErrCb).toHaveBeenCalledWith({});
+
+    // Saved deny for display-capture skips picker completely
+    permissionStore.setDecision('https://teams.cloud.microsoft', 'display-capture', 'deny');
+    onDisplayMediaRequest.mockClear();
+    const dmDeniedCb = jest.fn();
+    handlers.displayMedia?.(
+      { securityOrigin: 'https://teams.cloud.microsoft', videoRequested: true },
+      dmDeniedCb,
+    );
+    expect(dmDeniedCb).toHaveBeenCalledWith({});
+    expect(onDisplayMediaRequest).not.toHaveBeenCalled();
+
+    // Same-host call popouts open in landscape dimensions; OAuth popups stay narrow
+    const wcEmitter = new EventEmitter();
+    let windowOpenHandler:
+      | ((details: { url: string }) => {
+          action: string;
+          overrideBrowserWindowOptions?: {
+            width?: number;
+            height?: number;
+            minWidth?: number;
+            minHeight?: number;
+          };
+        })
+      | undefined;
+    const teamsWc = Object.assign(wcEmitter, {
+      setWindowOpenHandler: jest.fn((fn: typeof windowOpenHandler) => {
+        windowOpenHandler = fn;
+      }),
+    }) as unknown as WebContents;
+
+    attachWebContentsGuards(teamsWc, {
+      serviceUrl: 'https://teams.cloud.microsoft',
+      allowedAuthHosts: ['login.microsoftonline.com'],
+      partition: 'persist:service_svc-teams',
+    });
+
+    const callPopup = windowOpenHandler?.({
+      url: 'https://teams.cloud.microsoft/call/room-1',
+    });
+    expect(callPopup?.action).toBe('allow');
+    expect(callPopup?.overrideBrowserWindowOptions).toMatchObject({
+      width: 1080,
+      height: 720,
+      minWidth: 480,
+      minHeight: 400,
+    });
+
+    const oauthPopup = windowOpenHandler?.({
+      url: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=abc',
+    });
+    expect(oauthPopup?.action).toBe('allow');
+    expect(oauthPopup?.overrideBrowserWindowOptions).toMatchObject({
+      width: 540,
+      height: 720,
+      minWidth: 380,
+      minHeight: 480,
+    });
   });
 });

@@ -803,6 +803,13 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     expect(
       await invoke(IPC_CHANNELS.CONNECTORS_AUTH_STEP, 'telegram', { code: '12345' }),
     ).toMatchObject({ connectorId: 'telegram', state: 'error' });
+    expect(
+      await invoke(IPC_CHANNELS.DISPLAY_MEDIA_RESPOND, {
+        requestId: 'dm-1',
+        sourceId: null,
+        shareAudio: false,
+      }),
+    ).toBe(false);
     cleanupFallback();
 
     // Wired Phase 3A deps
@@ -858,6 +865,10 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       sendMessage: jest.fn(async () => ({ ok: true })),
     };
 
+    const mockDisplayMediaManager = {
+      resolveRequest: jest.fn(() => true),
+    };
+
     const cleanupWired = registerIpcHandlers({
       mainWindow: mockMainWindow,
       configStore,
@@ -869,6 +880,7 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       searchStore: mockSearchStore,
       globalCaptureManager: mockGlobalCapture,
       connectorRegistry: mockConnectorRegistry,
+      displayMediaManager: mockDisplayMediaManager as never,
     });
 
     const sampleFile = path.join(tmpDir, 'shot.png');
@@ -926,6 +938,18 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
     ).toMatchObject({ connectorId: 'telegram', state: 'error' });
     expect(await invoke(IPC_CHANNELS.VIEWS_CAPTURE_PREVIEW)).toEqual({
       'svc-zalo-work': 'data:image/png;base64,AA==',
+    });
+    expect(
+      await invoke(IPC_CHANNELS.DISPLAY_MEDIA_RESPOND, {
+        requestId: 'dm-1',
+        sourceId: 'screen:0:0',
+        shareAudio: true,
+      }),
+    ).toBe(true);
+    expect(mockDisplayMediaManager.resolveRequest).toHaveBeenCalledWith({
+      requestId: 'dm-1',
+      sourceId: 'screen:0:0',
+      shareAudio: true,
     });
 
     cleanupWired();

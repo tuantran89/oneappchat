@@ -5,6 +5,8 @@ import type {
   AppConfig,
   BadgeMap,
   ConnectorAuthStepInput,
+  DisplayMediaPickerRequest,
+  DisplayMediaPickerResponse,
   DownloadRecord,
   FindInPageOptions,
   HibernationMap,
@@ -193,6 +195,10 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
       test: (proxy: ProxyConfig, targetUrl?: string) =>
         ipc.invoke(IPC_CHANNELS.PROXY_TEST, proxy, targetUrl),
     },
+    displayMedia: {
+      respond: (response: DisplayMediaPickerResponse) =>
+        ipc.invoke(IPC_CHANNELS.DISPLAY_MEDIA_RESPOND, response),
+    },
     events: {
       onBadgesUpdated: (listener: (badges: BadgeMap) => void) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_BADGES_UPDATED, listener),
@@ -222,6 +228,8 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_SERVICE_LOADING_CHANGED, listener),
       onServiceFocused: (listener) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_SERVICE_FOCUSED, listener),
+      onDisplayMediaPickerRequest: (listener: (payload: DisplayMediaPickerRequest) => void) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_DISPLAY_MEDIA_PICKER, listener),
       onBroadcastMediaPrompt: (listener: (item: SharedShelfItem) => void) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_BROADCAST_MEDIA_PROMPT, listener),
       onConnectorStatusChanged: (listener: (status: NativeConnectorStatus) => void) =>

@@ -25,6 +25,7 @@ import { ClipboardBridge } from './clipboard-bridge';
 import { ConfigStore } from './config-store';
 import { CredentialVault } from './connectors/credential-vault';
 import { ConnectorRegistry, createDefaultConnectorRegistry } from './connectors/registry';
+import { DisplayMediaManager } from './display-media';
 import { GlobalCaptureManager } from './global-capture';
 import { HibernationManager } from './hibernation';
 import { registerIpcHandlers } from './ipc/register';
@@ -297,6 +298,13 @@ function createMainWindow(): void {
   activeConnectorRegistry = connectorRegistry;
   connectorRegistry.reconnectAllFromVault().catch(() => {});
 
+  const displayMediaManager = new DisplayMediaManager({
+    onPickerRequest: (payload) => {
+      restoreMainWindow();
+      sendToRenderer(IPC_CHANNELS.EVENT_DISPLAY_MEDIA_PICKER, payload);
+    },
+  });
+
   viewManager = new ViewManager({
     mainWindow,
     servicePreloadPath,
@@ -309,6 +317,7 @@ function createMainWindow(): void {
       () => mainWindow,
       () => configStore.get().settings.language ?? 'en',
     ),
+    onDisplayMediaRequest: (request) => displayMediaManager.requestSource(request),
     onHibernationChanged: (hibernated) => {
       sendToRenderer(IPC_CHANNELS.EVENT_HIBERNATION_CHANGED, hibernated);
     },
@@ -478,6 +487,7 @@ function createMainWindow(): void {
     permissionStore,
     updateManager,
     proxyManager,
+    displayMediaManager,
     searchStore,
     globalCaptureManager,
     connectorRegistry,
@@ -531,6 +541,7 @@ function createMainWindow(): void {
     metricsMonitor.stop();
     updateManager.dispose();
     proxyManager.dispose();
+    displayMediaManager.cancelPending();
     globalCaptureManager.dispose();
     connectorRegistry.disposeAll().catch(() => {});
     searchStore.close();

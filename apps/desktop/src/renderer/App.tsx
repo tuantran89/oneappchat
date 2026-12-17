@@ -13,6 +13,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
 import { PhoneLinkModal } from './components/PhoneLinkModal';
 import { BroadcastMediaModal } from './components/BroadcastMediaModal';
+import { DisplayMediaPickerModal } from './components/DisplayMediaPickerModal';
 import { AppLockScreen, PrivacyBlurCover } from './components/PrivacyOverlays';
 import { useAppStore } from './stores/useAppStore';
 
@@ -290,6 +291,7 @@ export function App(): React.ReactElement {
       {activeModal === 'help' && <HelpModal />}
       {activeModal === 'phoneLink' && <PhoneLinkModal />}
       {activeModal === 'broadcastMedia' && <BroadcastMediaModal />}
+      {activeModal === 'displayMediaPicker' && <DisplayMediaPickerModal />}
       {isPrivacyBlurred && !isLocked && <PrivacyBlurCover />}
       {isLocked && <AppLockScreen />}
     </div>

@@ -1,7 +1,15 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { BrowserWindow, DownloadItem, Session, WebContents, dialog, shell } from 'electron';
+import {
+  BrowserWindow,
+  DesktopCapturerSource,
+  DownloadItem,
+  Session,
+  WebContents,
+  dialog,
+  shell,
+} from 'electron';
 import {
   COMMON_SSO_AUTH_HOSTS,
   DownloadRecord,
@@ -23,6 +31,9 @@ export const BASELINE_SERVICE_PERMISSIONS: ReadonlySet<string> = new Set([
   'mediaKeySystem',
   'storage-access',
   'top-level-storage-access',
+  'speaker-selection',
+  'screen-wake-lock',
+  'persistent-storage',
 ]);
 
 /** Full allowlist of Chromium permissions recognized for HTTPS origins (baseline + gated). */
@@ -82,7 +93,7 @@ export function createDefaultPermissionPrompt(
         t('Allow Once', 'Cho phép một lần'),
         t('Deny & Remember', 'Từ chối và ghi nhớ'),
       ],
-      defaultId: 2,
+      defaultId: 0,
       cancelId: 2,
       noLink: true,
     };
@@ -102,6 +113,20 @@ export function createDefaultPermissionPrompt(
   };
 }
 
+/** Resolved WebRTC display media selection returned to Electron's display media handler. */
+export interface DisplayMediaHandlerSelection {
+  video: DesktopCapturerSource;
+  audio?: 'loopback';
+}
+
+/** Injectable async handler selecting a screen/window source for `getDisplayMedia()`. */
+export type DisplayMediaRequestHandler = (request: {
+  origin: string;
+  serviceName: string;
+  videoRequested: boolean;
+  audioRequested: boolean;
+}) => Promise<DisplayMediaHandlerSelection | null>;
+
 /** Options for configuring an isolated service Electron Session. */
 export interface SessionSecurityOptions {
   serviceId: string;
@@ -113,6 +138,7 @@ export interface SessionSecurityOptions {
   onDownloadCompleted?: (record: DownloadRecord, serviceName: string) => void;
   permissionStore?: PermissionStore;
   promptPermission?: PermissionPromptHandler;
+  onDisplayMediaRequest?: DisplayMediaRequestHandler;
 }
 
 /** Options for attaching navigation and popup guards to a service WebContents. */
@@ -386,6 +412,7 @@ export function configureSessionSecurity(sess: Session, options: SessionSecurity
   }
 
   const pendingPrompts = new Map<string, Promise<boolean>>();
+  const sessionMediaAllowedOrigins = new Set<string>();
 
   sess.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const extraDetails = details as
@@ -441,6 +468,9 @@ export function configureSessionSecurity(sess: Session, options: SessionSecurity
             return true;
           }
           if (choice === 'allow-once') {
+            if (permission === 'media') {
+              sessionMediaAllowedOrigins.add(origin);
+            }
             return true;
           }
           options.permissionStore?.setDecision(origin, permission, 'deny');
@@ -473,9 +503,53 @@ export function configureSessionSecurity(sess: Session, options: SessionSecurity
         return true;
       }
       if (isSensitivePermission(permission)) {
-        return options.permissionStore?.getDecision(origin, permission) === 'allow';
+        if (options.permissionStore?.getDecision(origin, permission) === 'allow') {
+          return true;
+        }
+        return permission === 'media' && sessionMediaAllowedOrigins.has(origin);
       }
       return false;
+    });
+  }
+
+  if (
+    typeof sess.setDisplayMediaRequestHandler === 'function' &&
+    options.onDisplayMediaRequest
+  ) {
+    const handleDisplayMedia = options.onDisplayMediaRequest;
+    sess.setDisplayMediaRequestHandler((request, callback) => {
+      const candidateOrigin = request.securityOrigin || request.frame?.url;
+      const origin = normalizePermissionOrigin(candidateOrigin);
+      if (!origin) {
+        callback({});
+        return;
+      }
+
+      const savedDecision = options.permissionStore?.getDecision(origin, 'display-capture');
+      if (savedDecision === 'deny') {
+        callback({});
+        return;
+      }
+
+      handleDisplayMedia({
+        origin,
+        serviceName: options.serviceName,
+        videoRequested: Boolean(request.videoRequested),
+        audioRequested: Boolean(request.audioRequested),
+      })
+        .then((selection) => {
+          if (!selection) {
+            callback({});
+            return;
+          }
+          callback({
+            video: selection.video,
+            audio: selection.audio,
+          });
+        })
+        .catch(() => {
+          callback({});
+        });
     });
   }
 
@@ -540,15 +614,31 @@ export function attachWebContentsGuards(wc: WebContents, options: WebContentsGua
       return { action: 'deny' };
     }
 
-    if (
-      isAllowedInternalNavigation(url, options.serviceUrl, options.allowedAuthHosts) ||
-      isLikelyOAuthPopupUrl(url)
-    ) {
+    const isInternalAllowed = isAllowedInternalNavigation(
+      url,
+      options.serviceUrl,
+      options.allowedAuthHosts,
+    );
+    const isOAuthPopup = isLikelyOAuthPopupUrl(url);
+    if (isInternalAllowed || isOAuthPopup) {
+      let isSameServiceHost = false;
+      try {
+        if (isSafeHttpUrl(options.serviceUrl)) {
+          const serviceHost = new URL(options.serviceUrl).hostname;
+          const targetHost = new URL(url).hostname;
+          isSameServiceHost = hostMatches(targetHost, serviceHost);
+        }
+      } catch {
+        isSameServiceHost = false;
+      }
+      const isCallOrAppPopout = isSameServiceHost && !isOAuthPopup;
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
-          width: 540,
+          width: isCallOrAppPopout ? 1080 : 540,
           height: 720,
+          minWidth: isCallOrAppPopout ? 480 : 380,
+          minHeight: isCallOrAppPopout ? 400 : 480,
           autoHideMenuBar: true,
           webPreferences: {
             partition: options.partition,

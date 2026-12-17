@@ -30,6 +30,7 @@ import { attachContextMenu } from './context-menu';
 import type { PermissionStore } from './permission-store';
 import type { ProxyManager } from './proxy-manager';
 import {
+  DisplayMediaRequestHandler,
   PermissionPromptHandler,
   attachWebContentsGuards,
   configureSessionSecurity,
@@ -77,6 +78,7 @@ export interface ViewManagerOptions {
   onServiceLoadingChanged?: (serviceId: string, loading: boolean) => void;
   permissionStore?: PermissionStore;
   promptPermission?: PermissionPromptHandler;
+  onDisplayMediaRequest?: DisplayMediaRequestHandler;
   proxyManager?: ProxyManager;
 }
 
@@ -647,6 +649,8 @@ export class ViewManager {
 
   private readonly promptPermission?: PermissionPromptHandler;
 
+  private readonly onDisplayMediaRequest?: DisplayMediaRequestHandler;
+
   private readonly proxyManager?: ProxyManager;
 
   private readonly views = new Map<string, ManagedView>();
@@ -712,6 +716,7 @@ export class ViewManager {
     this.onServiceLoadingChanged = options.onServiceLoadingChanged;
     this.permissionStore = options.permissionStore;
     this.promptPermission = options.promptPermission;
+    this.onDisplayMediaRequest = options.onDisplayMediaRequest;
     this.proxyManager = options.proxyManager;
   }
 
@@ -1902,6 +1907,7 @@ export class ViewManager {
       getAutoSubfolderDownloads: () => this.getConfig().settings.autoSubfolderDownloads,
       permissionStore: this.permissionStore,
       promptPermission: this.promptPermission,
+      onDisplayMediaRequest: this.onDisplayMediaRequest,
       onDownloadUpdated: (record) => {
         this.onDownloadUpdated?.(record);
       },
