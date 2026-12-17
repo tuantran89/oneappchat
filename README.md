@@ -23,6 +23,7 @@ OneChatApp is a unified Desktop (Windows Electron) and Mobile/Foldable (Android 
   - **Unread count on the Windows taskbar icon** plus taskbar flashing for new messages while in the background, real **app logos** (site favicons), and a per-account **color ring** and **notification sound** (Settings → Notifications).
   - **Split panes that are easy to steer**: each pane has a mini header (logo, unread, reload / sleep / make main / close), the toolbar follows the pane you clicked, drag an app from the sidebar onto a pane, middle-click opens side by side, and the divider snaps to ⅓ · ½ · ⅔ (double-click resets to 50/50).
   - **Clear errors and offline handling**: an offline banner, automatic reload of failed apps when the internet returns, and an error card that says _why_ a page failed with **Reload**, **Open in browser** and **Clear session & sign in again**.
+  - **Global message search** (`Ctrl+Shift+F`): one place to search saved messages, notifications, snippets and shared files of every app, with type/app filters, diacritic-insensitive highlighting and jump-to-app.
   - Window size/position is remembered, workspaces can be reordered by drag, overlays animate in and out, and the toolbar keeps rare actions in a **⋯** menu.
   - Vietnamese end-user guide: [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md).
 - **Android Vietnamese UI**: the Android app follows the phone language (Vietnamese/English) with a switch in Settings.
@@ -129,27 +130,28 @@ You can also run the **Release** workflow manually via **Actions → Release →
 
 ## Desktop Keyboard Shortcuts
 
-| Shortcut                            | Action                                                         |
-| ----------------------------------- | -------------------------------------------------------------- |
-| `Ctrl+K`                            | Open Quick Switcher (jump to workspace, service, or action)    |
-| `Ctrl+F`                            | Find in active service page                                    |
-| `Ctrl+\`                            | Toggle Split View                                              |
-| `Ctrl+1..9`                         | Switch directly to service 1 through 9 in the active workspace |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab`       | Cycle to the next or previous service                          |
-| `Ctrl++` / `Ctrl+-` / `Ctrl+0`      | Zoom in, zoom out, or reset active service zoom to 100%        |
-| `Ctrl+Shift+S`                      | Toggle Shared Media Shelf & Android LAN QR Sync drawer         |
-| `Ctrl+Shift+N`                      | Toggle Notification Center drawer                              |
-| `Ctrl+Shift+P`                      | Toggle Quick Snippets drawer                                   |
-| `Ctrl+Shift+M`                      | Toggle Global Do Not Disturb (DND)                             |
-| `Ctrl+Shift+B`                      | Toggle Privacy Blur shield                                     |
-| `Ctrl+Shift+L`                      | Lock OneChatApp immediately (when PIN is enabled)              |
-| `Ctrl+R`                            | Reload active service                                          |
-| `Ctrl+,`                            | Open Settings                                                  |
-| `F1` / `Ctrl+/`                     | Open Keyboard Shortcuts & Help modal                           |
-| `Shift+click` / middle-click an app | Open it side by side with the current app                      |
-| Drag an app onto a pane             | Put it into that pane (split view)                             |
-| Double-click a split divider        | Reset the split to 50/50                                       |
-| Drag a workspace tab                | Reorder workspaces                                             |
+| Shortcut                            | Action                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------ |
+| `Ctrl+K`                            | Open Quick Switcher (jump to workspace, service, or action)              |
+| `Ctrl+F`                            | Find in active service page                                              |
+| `Ctrl+Shift+F`                      | Search messages, notifications, snippets and shelf files across all apps |
+| `Ctrl+\`                            | Toggle Split View                                                        |
+| `Ctrl+1..9`                         | Switch directly to service 1 through 9 in the active workspace           |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab`       | Cycle to the next or previous service                                    |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0`      | Zoom in, zoom out, or reset active service zoom to 100%                  |
+| `Ctrl+Shift+S`                      | Toggle Shared Media Shelf & Android LAN QR Sync drawer                   |
+| `Ctrl+Shift+N`                      | Toggle Notification Center drawer                                        |
+| `Ctrl+Shift+P`                      | Toggle Quick Snippets drawer                                             |
+| `Ctrl+Shift+M`                      | Toggle Global Do Not Disturb (DND)                                       |
+| `Ctrl+Shift+B`                      | Toggle Privacy Blur shield                                               |
+| `Ctrl+Shift+L`                      | Lock OneChatApp immediately (when PIN is enabled)                        |
+| `Ctrl+R`                            | Reload active service                                                    |
+| `Ctrl+,`                            | Open Settings                                                            |
+| `F1` / `Ctrl+/`                     | Open Keyboard Shortcuts & Help modal                                     |
+| `Shift+click` / middle-click an app | Open it side by side with the current app                                |
+| Drag an app onto a pane             | Put it into that pane (split view)                                       |
+| Double-click a split divider        | Reset the split to 50/50                                                 |
+| Drag a workspace tab                | Reorder workspaces                                                       |
 
 Toolbar actions (find, zoom, mute, sleep, edit) apply to the **focused pane**, the one you clicked last.
 

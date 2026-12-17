@@ -23,7 +23,7 @@ const ISSUES_URL = 'https://github.com/tuantran89/oneappchat/issues';
  * @returns Configured Electron Menu instance.
  */
 export function buildApplicationMenu(options: AppMenuOptions): Menu {
-  const t = (en: string, vi: string): string => options.language === 'vi' ? vi : en;
+  const t = (en: string, vi: string): string => (options.language === 'vi' ? vi : en);
   const focusMain = (): void => {
     const win = options.getMainWindow();
     if (win && !win.isDestroyed()) {
@@ -199,6 +199,14 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
             options.emitCommand('toggle-snippets');
           },
         },
+        {
+          label: t('Search messages', 'Tìm tin nhắn'),
+          accelerator: 'CmdOrCtrl+Shift+F',
+          click: () => {
+            focusMain();
+            options.emitCommand('search-messages');
+          },
+        },
         { type: 'separator' },
         { role: 'close', label: t('Close window', 'Đóng cửa sổ') },
       ],
@@ -241,7 +249,10 @@ export function buildApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         {
-          label: t('Pair Android device (LAN QR sync)...', 'Ghép nối thiết bị Android (Đồng bộ QR LAN)...'),
+          label: t(
+            'Pair Android device (LAN QR sync)...',
+            'Ghép nối thiết bị Android (Đồng bộ QR LAN)...',
+          ),
           click: () => {
             focusMain();
             options.emitCommand('toggle-shelf');

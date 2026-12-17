@@ -8,6 +8,7 @@ import {
   HelpCircle,
   Inbox,
   Lock,
+  MessageSquareText,
   Moon,
   MoreHorizontal,
   PanelLeftClose,
@@ -520,6 +521,24 @@ export function Sidebar(): React.ReactElement {
                 <span>{t('Snippets')}</span>
               </span>
               <span className="text-[10px] text-slate-400">Ctrl+Shift+P</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="btn-open-message-search"
+              onClick={() => {
+                setSidebarMoreOpen(false);
+                openModal('messageSearch');
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
+                hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <span className="flex items-center gap-2">
+                <MessageSquareText className="h-3.5 w-3.5 text-sky-500" />
+                <span>{t('Search messages')}</span>
+              </span>
+              <span className="text-[10px] text-slate-400">Ctrl+Shift+F</span>
             </button>
 
             <button

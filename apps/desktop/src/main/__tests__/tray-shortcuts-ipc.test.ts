@@ -204,6 +204,8 @@ describe('TrayManager, Shortcuts, and IPC register', () => {
       'toggle-notifications',
     );
     expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'P' })).toBe('toggle-snippets');
+    expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'F' })).toBe('search-messages');
+    expect(mapInputToShortcutCommand({ ...base, key: 'f' })).toBe('find-in-page');
     expect(mapInputToShortcutCommand({ ...base, shift: true, key: 'B' })).toBe(
       'toggle-privacy-blur',
     );
