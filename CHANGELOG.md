@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.4.9] - 2026-12-17
+
+### Highlights
+
+Add interactive Screen & Window Picker with Windows system audio sharing for getDisplayMedia across Teams, Meet, Discord, Slack, and Zalo; enable speaker-selection, screen-wake-lock, and persistent-storage baseline permissions; fix in-session camera/mic device label enumeration on Allow Once; make Allow & Remember the default permission button; and open same-host call popouts in 1080x720 landscape windows.
+
+### What's Changed
+
+#### Features
+
+- **desktop**: add Screen & Window Picker and browser-parity call/media permissions (`7c57a07`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.4.8...v1.4.9
+
 ## [v1.4.8] - 2026-12-15
 
 ### Highlights
@@ -298,6 +312,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
