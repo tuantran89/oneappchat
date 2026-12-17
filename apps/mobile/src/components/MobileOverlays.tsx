@@ -22,6 +22,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { renderRichText, useMobileT, type MobileLanguage } from '../lib/i18n';
 import { computeWorkspaceBadges, formatShortTime } from '../lib/mobileUtils';
 import {
   getActiveMobileWorkspace,
@@ -31,6 +32,11 @@ import {
 
 const WORKSPACE_ICONS = ['💼', '🏠', '🚀', '🎮', '🔒'] as const;
 const PIN_PAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
+const LANGUAGE_OPTIONS: ReadonlyArray<{ value: MobileLanguage; label: string }> = [
+  { value: 'en', label: 'English' },
+  { value: 'vi', label: 'Tiếng Việt' },
+];
+const THEME_LABELS = { system: 'System', light: 'Light', dark: 'Dark' } as const;
 
 /**
  * Bottom sheet for switching, muting, creating, and deleting workspaces.
@@ -44,6 +50,7 @@ export function WorkspaceSheet(): React.ReactElement {
   const deleteWorkspace = useMobileStore((s) => s.deleteWorkspace);
   const toggleWorkspaceMute = useMobileStore((s) => s.toggleWorkspaceMute);
   const deleteService = useMobileStore((s) => s.deleteService);
+  const t = useMobileT();
 
   const [newName, setNewName] = useState('');
   const [newIcon, setNewIcon] = useState<string>('🚀');
@@ -61,13 +68,13 @@ export function WorkspaceSheet(): React.ReactElement {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Workspaces"
+      aria-label={t('Workspaces')}
       data-testid="sheet-workspaces"
       className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
     >
       <button
         type="button"
-        aria-label="Close workspaces sheet"
+        aria-label={t('Close workspaces sheet')}
         onClick={() => closeSheet()}
         className="flex-1 cursor-default bg-transparent"
       />
@@ -80,11 +87,13 @@ export function WorkspaceSheet(): React.ReactElement {
           className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5
             dark:border-slate-800"
         >
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Workspaces</h2>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {t('Workspaces')}
+          </h2>
           <button
             type="button"
             onClick={() => closeSheet()}
-            aria-label="Close workspaces"
+            aria-label={t('Close workspaces')}
             data-testid="btn-close-workspaces"
             className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -123,7 +132,9 @@ export function WorkspaceSheet(): React.ReactElement {
                           {ws.name}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {`${svcCount} service${svcCount === 1 ? '' : 's'}`}
+                          {t(svcCount === 1 ? '{count} service' : '{count} services', {
+                            count: svcCount,
+                          })}
                         </p>
                       </div>
                       {counts.direct > 0 && (
@@ -140,7 +151,9 @@ export function WorkspaceSheet(): React.ReactElement {
                       <button
                         type="button"
                         onClick={() => toggleWorkspaceMute(ws.id)}
-                        aria-label={ws.isMuted ? `Unmute ${ws.name}` : `Mute ${ws.name}`}
+                        aria-label={t(ws.isMuted ? 'Unmute {name}' : 'Mute {name}', {
+                          name: ws.name,
+                        })}
                         data-testid={`btn-mute-workspace-${ws.id}`}
                         className="rounded-xl p-2 text-slate-500 hover:bg-slate-200
                           dark:hover:bg-slate-800"
@@ -156,7 +169,7 @@ export function WorkspaceSheet(): React.ReactElement {
                         <button
                           type="button"
                           onClick={() => deleteWorkspace(ws.id)}
-                          aria-label={`Delete ${ws.name}`}
+                          aria-label={t('Delete {name}', { name: ws.name })}
                           data-testid={`btn-delete-workspace-${ws.id}`}
                           className="rounded-xl p-2 text-rose-500 hover:bg-rose-500/10"
                         >
@@ -181,7 +194,7 @@ export function WorkspaceSheet(): React.ReactElement {
                           <button
                             type="button"
                             onClick={() => deleteService(svc.id)}
-                            aria-label={`Remove ${svc.name}`}
+                            aria-label={t('Remove {name}', { name: svc.name })}
                             data-testid={`ws-remove-service-${svc.id}`}
                             className="rounded p-0.5 text-rose-500 hover:bg-rose-500/15"
                           >
@@ -200,14 +213,14 @@ export function WorkspaceSheet(): React.ReactElement {
             onSubmit={(event) => handleCreate(event)}
             className="space-y-2.5 rounded-2xl border border-slate-200 p-3 dark:border-slate-800"
           >
-            <p className="font-semibold text-slate-800 dark:text-slate-200">New Workspace</p>
+            <p className="font-semibold text-slate-800 dark:text-slate-200">{t('New Workspace')}</p>
             <div className="flex items-center gap-1.5">
               {WORKSPACE_ICONS.map((emoji) => (
                 <button
                   key={emoji}
                   type="button"
                   onClick={() => setNewIcon(emoji)}
-                  aria-label={`Select icon ${emoji}`}
+                  aria-label={t('Select icon {icon}', { icon: emoji })}
                   className={`flex h-8 w-8 items-center justify-center rounded-xl border text-sm ${
                     newIcon === emoji
                       ? 'border-blue-500 bg-blue-500/15'
@@ -221,13 +234,13 @@ export function WorkspaceSheet(): React.ReactElement {
 
             <div className="flex items-center gap-2">
               <label htmlFor="new-workspace-name" className="min-w-0 flex-1">
-                <span className="sr-only">Workspace name</span>
+                <span className="sr-only">{t('Workspace name')}</span>
                 <input
                   id="new-workspace-name"
                   type="text"
                   value={newName}
                   onChange={(event) => setNewName(event.target.value)}
-                  placeholder="Workspace name (e.g., Clients)"
+                  placeholder={t('Workspace name (e.g., Clients)')}
                   data-testid="input-new-workspace"
                   className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs
                     text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700
@@ -241,7 +254,7 @@ export function WorkspaceSheet(): React.ReactElement {
                   font-semibold text-white"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Create</span>
+                <span>{t('Create')}</span>
               </button>
             </div>
           </form>
@@ -260,6 +273,7 @@ export function SnippetsSheet(): React.ReactElement {
   const addSnippet = useMobileStore((s) => s.addSnippet);
   const deleteSnippet = useMobileStore((s) => s.deleteSnippet);
   const insertSnippet = useMobileStore((s) => s.insertSnippet);
+  const t = useMobileT();
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -278,13 +292,13 @@ export function SnippetsSheet(): React.ReactElement {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Quick Snippets"
+      aria-label={t('Quick Snippets')}
       data-testid="sheet-snippets"
       className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
     >
       <button
         type="button"
-        aria-label="Close snippets sheet"
+        aria-label={t('Close snippets sheet')}
         onClick={() => closeSheet()}
         className="flex-1 cursor-default bg-transparent"
       />
@@ -298,12 +312,12 @@ export function SnippetsSheet(): React.ReactElement {
             dark:border-slate-800"
         >
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Quick Reply Snippets
+            {t('Quick Reply Snippets')}
           </h2>
           <button
             type="button"
             onClick={() => closeSheet()}
-            aria-label="Close snippets"
+            aria-label={t('Close snippets')}
             data-testid="btn-close-snippets"
             className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -338,12 +352,12 @@ export function SnippetsSheet(): React.ReactElement {
                         font-semibold text-white active:scale-95"
                     >
                       <Send className="h-3 w-3" />
-                      <span>Insert</span>
+                      <span>{t('Insert')}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => deleteSnippet(snippet.id)}
-                      aria-label={`Delete ${snippet.title}`}
+                      aria-label={t('Delete {name}', { name: snippet.title })}
                       data-testid={`btn-delete-snippet-${snippet.id}`}
                       className="rounded-xl p-1.5 text-rose-500 hover:bg-rose-500/10"
                     >
@@ -359,15 +373,15 @@ export function SnippetsSheet(): React.ReactElement {
             onSubmit={(event) => handleAdd(event)}
             className="space-y-2 rounded-2xl border border-slate-200 p-3 dark:border-slate-800"
           >
-            <p className="font-semibold text-slate-800 dark:text-slate-200">New Snippet</p>
+            <p className="font-semibold text-slate-800 dark:text-slate-200">{t('New Snippet')}</p>
             <label htmlFor="snippet-title-input" className="block">
-              <span className="sr-only">Snippet Title</span>
+              <span className="sr-only">{t('Snippet Title')}</span>
               <input
                 id="snippet-title-input"
                 type="text"
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
-                placeholder="Snippet title"
+                placeholder={t('Snippet title')}
                 data-testid="input-snippet-title"
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs
                   text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700
@@ -375,13 +389,13 @@ export function SnippetsSheet(): React.ReactElement {
               />
             </label>
             <label htmlFor="snippet-content-input" className="block">
-              <span className="sr-only">Snippet Content</span>
+              <span className="sr-only">{t('Snippet Content')}</span>
               <textarea
                 id="snippet-content-input"
                 rows={2}
                 value={content}
                 onChange={(event) => setContent(event.target.value)}
-                placeholder="Message text to insert..."
+                placeholder={t('Message text to insert...')}
                 data-testid="input-snippet-content"
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs
                   text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700
@@ -395,7 +409,7 @@ export function SnippetsSheet(): React.ReactElement {
                 py-2 font-semibold text-white"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Save Snippet</span>
+              <span>{t('Save Snippet')}</span>
             </button>
           </form>
         </div>
@@ -415,18 +429,19 @@ export function NotificationsSheet(): React.ReactElement {
   const clearNotifications = useMobileStore((s) => s.clearNotifications);
   const jumpToNotification = useMobileStore((s) => s.jumpToNotification);
   const toggleGlobalDnd = useMobileStore((s) => s.toggleGlobalDnd);
+  const t = useMobileT();
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Notifications"
+      aria-label={t('Notifications')}
       data-testid="sheet-notifications"
       className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
     >
       <button
         type="button"
-        aria-label="Close notifications sheet"
+        aria-label={t('Close notifications sheet')}
         onClick={() => closeSheet()}
         className="flex-1 cursor-default bg-transparent"
       />
@@ -440,7 +455,7 @@ export function NotificationsSheet(): React.ReactElement {
             dark:border-slate-800"
         >
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Notifications
+            {t('Notifications')}
           </h2>
           <div className="flex items-center gap-1.5">
             <button
@@ -455,12 +470,12 @@ export function NotificationsSheet(): React.ReactElement {
                 }`}
             >
               <BellOff className="h-3.5 w-3.5" />
-              <span>{globalDnd ? 'DND On' : 'DND'}</span>
+              <span>{globalDnd ? t('DND On') : t('DND')}</span>
             </button>
             <button
               type="button"
               onClick={() => markAllNotificationsRead()}
-              aria-label="Mark all read"
+              aria-label={t('Mark all read')}
               data-testid="btn-notif-read-all"
               className="rounded-xl border border-slate-300 p-1.5 text-slate-600
                 dark:border-slate-700 dark:text-slate-300"
@@ -470,7 +485,7 @@ export function NotificationsSheet(): React.ReactElement {
             <button
               type="button"
               onClick={() => clearNotifications()}
-              aria-label="Clear notifications"
+              aria-label={t('Clear notifications')}
               data-testid="btn-notif-clear"
               className="rounded-xl border border-slate-300 p-1.5 text-slate-600
                 dark:border-slate-700 dark:text-slate-300"
@@ -480,7 +495,7 @@ export function NotificationsSheet(): React.ReactElement {
             <button
               type="button"
               onClick={() => closeSheet()}
-              aria-label="Close notifications"
+              aria-label={t('Close notifications')}
               className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <X className="h-4 w-4" />
@@ -491,7 +506,7 @@ export function NotificationsSheet(): React.ReactElement {
         <div className="max-h-[64vh] space-y-2 overflow-y-auto p-4 text-xs">
           {notifications.length === 0 ? (
             <p className="py-8 text-center text-slate-500 dark:text-slate-400">
-              No recent notifications.
+              {t('No recent notifications.')}
             </p>
           ) : (
             notifications.map((item) => (
@@ -545,6 +560,9 @@ export function SettingsSheet(): React.ReactElement {
   const exportBackupJson = useMobileStore((s) => s.exportBackupJson);
   const importBackupJson = useMobileStore((s) => s.importBackupJson);
   const resetServiceSession = useMobileStore((s) => s.resetServiceSession);
+  const language = useMobileStore((s) => s.language);
+  const setLanguage = useMobileStore((s) => s.setLanguage);
+  const t = useMobileT();
 
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
@@ -559,7 +577,7 @@ export function SettingsSheet(): React.ReactElement {
     setPinError(null);
     const res = await setPin(pinInput);
     if (!res.ok) {
-      setPinError(res.error || 'Invalid PIN.');
+      setPinError(res.error || t('Invalid PIN.'));
       return;
     }
     setPinInput('');
@@ -569,7 +587,7 @@ export function SettingsSheet(): React.ReactElement {
     setPinError(null);
     const res = await disablePin(pinInput);
     if (!res.ok) {
-      setPinError(res.error || 'Incorrect current PIN.');
+      setPinError(res.error || t('Incorrect current PIN.'));
       return;
     }
     setPinInput('');
@@ -581,7 +599,7 @@ export function SettingsSheet(): React.ReactElement {
     if (res.ok && res.json) {
       setBackupJson(res.json);
     } else {
-      setBackupError(res.error || 'Failed to export backup.');
+      setBackupError(res.error || t('Failed to export backup.'));
     }
   };
 
@@ -589,7 +607,7 @@ export function SettingsSheet(): React.ReactElement {
     setBackupError(null);
     const res = await importBackupJson(backupJson);
     if (!res.ok) {
-      setBackupError(res.error || 'Failed to import backup.');
+      setBackupError(res.error || t('Failed to import backup.'));
     }
   };
 
@@ -597,13 +615,13 @@ export function SettingsSheet(): React.ReactElement {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Settings and Security"
+      aria-label={t('Settings and Security')}
       data-testid="sheet-settings"
       className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
     >
       <button
         type="button"
-        aria-label="Close settings sheet"
+        aria-label={t('Close settings sheet')}
         onClick={() => closeSheet()}
         className="flex-1 cursor-default bg-transparent"
       />
@@ -618,18 +636,19 @@ export function SettingsSheet(): React.ReactElement {
         >
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Settings & Security
+              {t('Settings & Security')}
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {`Build Flavor: ${runtimeInfo.flavor} • Multi-Profile: ${
-                runtimeInfo.multiProfileSupported ? 'Enabled' : 'Unavailable'
-              }`}
+              {t('Build Flavor: {flavor} • Multi-Profile: {status}', {
+                flavor: runtimeInfo.flavor,
+                status: runtimeInfo.multiProfileSupported ? t('Enabled') : t('Unavailable'),
+              })}
             </p>
           </div>
           <button
             type="button"
             onClick={() => closeSheet()}
-            aria-label="Close settings"
+            aria-label={t('Close settings')}
             data-testid="btn-close-settings"
             className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -638,9 +657,45 @@ export function SettingsSheet(): React.ReactElement {
         </div>
 
         <div className="max-h-[74vh] space-y-4 overflow-y-auto p-4 text-xs">
+          {/* Language */}
+          <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+            <p
+              id="settings-language-label"
+              className="mb-2 font-semibold text-slate-800 dark:text-slate-200"
+            >
+              {t('Language')}
+            </p>
+            <div
+              role="radiogroup"
+              aria-labelledby="settings-language-label"
+              className="grid grid-cols-2 gap-2"
+            >
+              {LANGUAGE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={language === option.value}
+                  lang={option.value}
+                  onClick={() => setLanguage(option.value)}
+                  data-testid={`btn-language-${option.value}`}
+                  className={`rounded-xl border py-2 font-semibold ${
+                    language === option.value
+                      ? 'border-blue-500 bg-blue-600 text-white'
+                      : 'border-slate-300 text-slate-700 dark:border-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Theme */}
           <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
-            <p className="mb-2 font-semibold text-slate-800 dark:text-slate-200">Appearance</p>
+            <p className="mb-2 font-semibold text-slate-800 dark:text-slate-200">
+              {t('Appearance')}
+            </p>
             <div className="grid grid-cols-3 gap-2">
               {(['system', 'light', 'dark'] as const).map((mode) => (
                 <button
@@ -648,13 +703,13 @@ export function SettingsSheet(): React.ReactElement {
                   type="button"
                   onClick={() => updateSettings({ theme: mode })}
                   data-testid={`btn-theme-${mode}`}
-                  className={`rounded-xl border py-2 font-semibold capitalize ${
+                  className={`rounded-xl border py-2 font-semibold ${
                     config.settings.theme === mode
                       ? 'border-blue-500 bg-blue-600 text-white'
                       : 'border-slate-300 text-slate-700 dark:border-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  {mode}
+                  {t(THEME_LABELS[mode])}
                 </button>
               ))}
             </div>
@@ -664,8 +719,12 @@ export function SettingsSheet(): React.ReactElement {
           <div className="space-y-2.5 rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <div className="flex items-center justify-between">
               <div>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">Do Not Disturb</p>
-                <p className="text-[11px] text-slate-500">Silence incoming notification banners</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  {t('Do Not Disturb')}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {t('Silence incoming notification banners')}
+                </p>
               </div>
               <button
                 type="button"
@@ -678,17 +737,17 @@ export function SettingsSheet(): React.ReactElement {
                     : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
-                {config.settings.globalDnd ? 'Enabled' : 'Off'}
+                {config.settings.globalDnd ? t('Enabled') : t('Off')}
               </button>
             </div>
 
             <div className="flex items-center justify-between border-t border-slate-200 pt-2.5 dark:border-slate-800">
               <div>
                 <p className="font-semibold text-slate-800 dark:text-slate-200">
-                  Privacy Shield (FLAG_SECURE)
+                  {t('Privacy Shield (FLAG_SECURE)')}
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Hide chats in Android Recents & block screenshots
+                  {t('Hide chats in Android Recents & block screenshots')}
                 </p>
               </div>
               <button
@@ -703,19 +762,19 @@ export function SettingsSheet(): React.ReactElement {
                 }`}
               >
                 <Shield className="h-3.5 w-3.5" />
-                <span>{privacyShield ? 'Protected' : 'Off'}</span>
+                <span>{privacyShield ? t('Protected') : t('Off')}</span>
               </button>
             </div>
 
             <div className="flex items-center justify-between border-t border-slate-200 pt-2.5 dark:border-slate-800">
               <div>
                 <p className="font-semibold text-slate-800 dark:text-slate-200">
-                  Background Message Sync
+                  {t('Background Message Sync')}
                 </p>
                 <p className="text-[11px] text-slate-500">
                   {runtimeInfo.flavor === 'sideload'
-                    ? 'Foreground service keep-alive for instant web messages'
-                    : 'Disabled on Play Store flavor per background policy'}
+                    ? t('Foreground service keep-alive for instant web messages')
+                    : t('Disabled on Play Store flavor per background policy')}
                 </p>
               </div>
               <button
@@ -730,7 +789,7 @@ export function SettingsSheet(): React.ReactElement {
                     : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
-                {runtimeInfo.backgroundSyncEnabled ? 'Active' : 'Off'}
+                {runtimeInfo.backgroundSyncEnabled ? t('Active') : t('Off')}
               </button>
             </div>
           </div>
@@ -739,20 +798,20 @@ export function SettingsSheet(): React.ReactElement {
           <div className="space-y-2 rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
               <KeyRound className="h-4 w-4 text-blue-500" />
-              <span>App PIN & Biometric Lock</span>
+              <span>{t('App PIN & Biometric Lock')}</span>
             </div>
 
             {!hasPin ? (
               <div className="flex items-center gap-2">
                 <label htmlFor="settings-new-pin" className="min-w-0 flex-1">
-                  <span className="sr-only">Set 4 to 8 digit PIN</span>
+                  <span className="sr-only">{t('Set 4 to 8 digit PIN')}</span>
                   <input
                     id="settings-new-pin"
                     type="password"
                     inputMode="numeric"
                     value={pinInput}
                     onChange={(event) => setPinInput(event.target.value)}
-                    placeholder="Set 4–8 digit PIN"
+                    placeholder={t('Set 4–8 digit PIN')}
                     data-testid="input-set-pin"
                     className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2
                       text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950
@@ -765,21 +824,21 @@ export function SettingsSheet(): React.ReactElement {
                   data-testid="btn-enable-pin"
                   className="rounded-xl bg-blue-600 px-3 py-2 font-semibold text-white"
                 >
-                  Enable PIN
+                  {t('Enable PIN')}
                 </button>
               </div>
             ) : (
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
                   <label htmlFor="settings-disable-pin" className="min-w-0 flex-1">
-                    <span className="sr-only">Current PIN to disable</span>
+                    <span className="sr-only">{t('Current PIN to disable')}</span>
                     <input
                       id="settings-disable-pin"
                       type="password"
                       inputMode="numeric"
                       value={pinInput}
                       onChange={(event) => setPinInput(event.target.value)}
-                      placeholder="Enter current PIN to disable"
+                      placeholder={t('Enter current PIN to disable')}
                       data-testid="input-disable-pin"
                       className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2
                         text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950
@@ -793,7 +852,7 @@ export function SettingsSheet(): React.ReactElement {
                     className="rounded-xl border border-rose-500/40 px-3 py-2 font-semibold
                       text-rose-600 dark:text-rose-400"
                   >
-                    Disable PIN
+                    {t('Disable PIN')}
                   </button>
                 </div>
                 <button
@@ -804,7 +863,7 @@ export function SettingsSheet(): React.ReactElement {
                     bg-slate-800 py-2 font-semibold text-white dark:bg-slate-700"
                 >
                   <Lock className="h-3.5 w-3.5" />
-                  <span>Lock App Immediately</span>
+                  <span>{t('Lock App Immediately')}</span>
                 </button>
               </div>
             )}
@@ -819,7 +878,7 @@ export function SettingsSheet(): React.ReactElement {
           {/* Backup JSON Export / Import */}
           <div className="space-y-2 rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <p className="font-semibold text-slate-800 dark:text-slate-200">
-              Backup Export / Import
+              {t('Backup Export / Import')}
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -830,7 +889,7 @@ export function SettingsSheet(): React.ReactElement {
                   bg-blue-600 py-2 font-semibold text-white"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Export JSON</span>
+                <span>{t('Export JSON')}</span>
               </button>
               <button
                 type="button"
@@ -841,17 +900,19 @@ export function SettingsSheet(): React.ReactElement {
                   dark:text-slate-200"
               >
                 <Upload className="h-3.5 w-3.5" />
-                <span>Import JSON</span>
+                <span>{t('Import JSON')}</span>
               </button>
             </div>
             <label htmlFor="settings-backup-json" className="block">
-              <span className="sr-only">Backup JSON payload</span>
+              <span className="sr-only">{t('Backup JSON payload')}</span>
               <textarea
                 id="settings-backup-json"
                 rows={3}
                 value={backupJson}
                 onChange={(event) => setBackupJson(event.target.value)}
-                placeholder="Exported backup JSON appears here, or paste backup JSON to import..."
+                placeholder={t(
+                  'Exported backup JSON appears here, or paste backup JSON to import...',
+                )}
                 data-testid="textarea-backup-json"
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 font-mono
                   text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-950
@@ -874,10 +935,10 @@ export function SettingsSheet(): React.ReactElement {
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="font-semibold text-slate-900 dark:text-slate-100">
-                    {`Reset ${activeService.name} Session`}
+                    {t('Reset {name} Session', { name: activeService.name })}
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    Clears cookies and storage only for this isolated ProfileStore partition.
+                    {t('Clears cookies and storage only for this isolated ProfileStore partition.')}
                   </p>
                 </div>
                 <button
@@ -888,7 +949,7 @@ export function SettingsSheet(): React.ReactElement {
                     py-2 font-semibold text-white"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset</span>
+                  <span>{t('Reset')}</span>
                 </button>
               </div>
             </div>
@@ -906,6 +967,7 @@ export function MobileLockScreen(): React.ReactElement {
   const biometricAvailable = useMobileStore((s) => s.runtimeInfo.biometricAvailable);
   const unlockWithPin = useMobileStore((s) => s.unlockWithPin);
   const unlockWithBiometrics = useMobileStore((s) => s.unlockWithBiometrics);
+  const t = useMobileT();
 
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -915,7 +977,7 @@ export function MobileLockScreen(): React.ReactElement {
     setError(null);
     const ok = await unlockWithPin(pin);
     if (!ok) {
-      setError('Incorrect PIN. Please try again.');
+      setError(t('Incorrect PIN. Please try again.'));
       setPin('');
     }
   };
@@ -924,7 +986,7 @@ export function MobileLockScreen(): React.ReactElement {
     setError(null);
     const ok = await unlockWithBiometrics();
     if (!ok) {
-      setError('Biometric verification failed. Enter your PIN.');
+      setError(t('Biometric verification failed. Enter your PIN.'));
     }
   };
 
@@ -932,7 +994,7 @@ export function MobileLockScreen(): React.ReactElement {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Unlock OneChatApp"
+      aria-label={t('Unlock OneChatApp')}
       data-testid="mobile-lock-screen"
       className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950 p-6
         text-white"
@@ -940,14 +1002,14 @@ export function MobileLockScreen(): React.ReactElement {
       <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 shadow-lg">
         <Lock className="h-7 w-7" />
       </div>
-      <h1 className="text-base font-bold">OneChatApp Locked</h1>
+      <h1 className="text-base font-bold">{t('OneChatApp Locked')}</h1>
       <p className="mt-1 text-xs text-slate-400">
-        Authenticate with biometrics or your PIN to resume chats.
+        {t('Authenticate with biometrics or your PIN to resume chats.')}
       </p>
 
       <form onSubmit={(event) => handlePinSubmit(event)} className="mt-5 w-full max-w-xs space-y-3">
         <label htmlFor="unlock-pin-input" className="block">
-          <span className="sr-only">Enter PIN</span>
+          <span className="sr-only">{t('Enter PIN')}</span>
           <input
             id="unlock-pin-input"
             type="password"
@@ -957,7 +1019,7 @@ export function MobileLockScreen(): React.ReactElement {
               setPin(event.target.value);
               setError(null);
             }}
-            placeholder="Enter PIN"
+            placeholder={t('Enter PIN')}
             data-testid="input-unlock-pin"
             className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3
               text-center text-base tracking-widest text-white focus:border-blue-500
@@ -986,7 +1048,7 @@ export function MobileLockScreen(): React.ReactElement {
             className="rounded-2xl bg-slate-900 py-3 text-xs font-medium text-slate-400
               hover:bg-slate-800"
           >
-            Clear
+            {t('Clear')}
           </button>
           <button
             type="button"
@@ -1003,7 +1065,7 @@ export function MobileLockScreen(): React.ReactElement {
             className="rounded-2xl bg-blue-600 py-3 text-xs font-semibold text-white
               active:scale-95"
           >
-            Unlock
+            {t('Unlock')}
           </button>
         </div>
 
@@ -1017,7 +1079,7 @@ export function MobileLockScreen(): React.ReactElement {
               hover:bg-slate-800"
           >
             <Fingerprint className="h-4 w-4" />
-            <span>Unlock with Biometrics</span>
+            <span>{t('Unlock with Biometrics')}</span>
           </button>
         )}
 
@@ -1040,6 +1102,7 @@ export function HelpSheet(): React.ReactElement {
   const closeSheet = useMobileStore((s) => s.closeSheet);
   const openSheet = useMobileStore((s) => s.openSheet);
   const reloadActiveService = useMobileStore((s) => s.reloadActiveService);
+  const t = useMobileT();
 
   const activeWs = getActiveMobileWorkspace(config);
   const hasActiveService = Boolean(activeWs?.activeServiceId);
@@ -1048,13 +1111,13 @@ export function HelpSheet(): React.ReactElement {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Help and Quick Guide"
+      aria-label={t('Help and Quick Guide')}
       data-testid="sheet-help"
       className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
     >
       <button
         type="button"
-        aria-label="Close help sheet"
+        aria-label={t('Close help sheet')}
         onClick={() => closeSheet()}
         className="flex-1 cursor-default bg-transparent"
       />
@@ -1070,13 +1133,13 @@ export function HelpSheet(): React.ReactElement {
           <div className="flex items-center gap-2">
             <HelpCircle className="h-4 w-4 text-sky-500" />
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              OneChatApp Mobile Guide (v1.1.2)
+              {t('OneChatApp Mobile Guide (v1.1.2)')}
             </h2>
           </div>
           <button
             type="button"
             onClick={() => closeSheet()}
-            aria-label="Close help"
+            aria-label={t('Close help')}
             data-testid="btn-close-help"
             className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -1088,59 +1151,70 @@ export function HelpSheet(): React.ReactElement {
           <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
               <Link2 className="h-3.5 w-3.5 text-emerald-500" />
-              <span>Link Phone Account (Same-Phone &amp; PC Relay)</span>
+              <span>{t('Link Phone Account (Same-Phone & PC Relay)')}</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400">
-              Tap <strong>Link</strong> in the top bar to sign into Telegram, Discord, Zalo, or
-              WhatsApp directly via the native app installed on this phone—or approve Desktop
-              OneChatApp logins from <strong>PC LAN Sync</strong> without pointing a second camera.
+              {renderRichText(
+                t(
+                  'Tap **Link** in the top bar to sign into Telegram, Discord, Zalo, or WhatsApp directly via the native app installed on this phone—or approve Desktop OneChatApp logins from **PC LAN Sync** without pointing a second camera.',
+                ),
+              )}
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
               <Smartphone className="h-3.5 w-3.5 text-blue-500" />
-              <span>Focus Mode vs Desktop Mode (Zalo / WhatsApp / Messenger)</span>
+              <span>{t('Focus Mode vs Desktop Mode (Zalo / WhatsApp / Messenger)')}</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400">
-              Tap the mode chip in the top bar to switch between <strong>Desktop</strong> (full
-              pan/pinch-zoom canvas—ideal for scanning login QR codes) and <strong>Focus</strong>{' '}
-              (single-column phone layout with the <strong>Chats</strong> list toggle).
+              {renderRichText(
+                t(
+                  'Tap the mode chip in the top bar to switch between **Desktop** (full pan/pinch-zoom canvas—ideal for scanning login QR codes) and **Focus** (single-column phone layout with the **Chats** list toggle).',
+                ),
+              )}
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
               <Trash2 className="h-3.5 w-3.5 text-rose-500" />
-              <span>Edit or Remove Any Chat Service</span>
+              <span>{t('Edit or Remove Any Chat Service')}</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400">
-              Tap the pencil icon on the active service tab in the bottom dock, open the top-right{' '}
-              <strong>⋮</strong> menu → <strong>Remove Service</strong>, or manage services inside
-              the <strong>Workspaces</strong> sheet.
+              {renderRichText(
+                t(
+                  'Tap the pencil icon on the active service tab in the bottom dock, open the top-right **⋮** menu → **Remove Service**, or manage services inside the **Workspaces** sheet.',
+                ),
+              )}
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
               <FolderOpen className="h-3.5 w-3.5 text-emerald-500" />
-              <span>1-Tap Cross-Chat Photo &amp; PDF Forwarding</span>
+              <span>{t('1-Tap Cross-Chat Photo & PDF Forwarding')}</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400">
-              Long-press any photo in a chat (or use Android <strong>Share → OneChatApp</strong>) to
-              arm it on the <strong>Shared Media Shelf</strong>. Then tap the paperclip button in
-              another chat to attach it in 1 tap!
+              {renderRichText(
+                t(
+                  'Long-press any photo in a chat (or use Android **Share → OneChatApp**) to arm it on the **Shared Media Shelf**. Then tap the paperclip button in another chat to attach it in 1 tap!',
+                ),
+              )}
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
             <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
               <Columns2 className="h-3.5 w-3.5 text-violet-500" />
-              <span>Foldable / Tablet Split View &amp; PC LAN QR Sync</span>
+              <span>{t('Foldable / Tablet Split View & PC LAN QR Sync')}</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400">
-              Use <strong>⋮ → Split View</strong> on wide screens to run two chats side-by-side, or
-              tap the <strong>QR</strong> icon to pair with OneChatApp Desktop over encrypted Wi-Fi.
+              {renderRichText(
+                t(
+                  'Use **⋮ → Split View** on wide screens to run two chats side-by-side, or tap the **QR** icon to pair with OneChatApp Desktop over encrypted Wi-Fi.',
+                ),
+              )}
             </p>
           </div>
 
@@ -1157,7 +1231,7 @@ export function HelpSheet(): React.ReactElement {
                 font-semibold text-white disabled:opacity-40"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Hard Reload Active Chat</span>
+              <span>{t('Hard Reload Active Chat')}</span>
             </button>
             <button
               type="button"
@@ -1167,7 +1241,7 @@ export function HelpSheet(): React.ReactElement {
                 py-2 font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
             >
               <QrCode className="h-3.5 w-3.5" />
-              <span>Open PC LAN QR Sync</span>
+              <span>{t('Open PC LAN QR Sync')}</span>
             </button>
           </div>
         </div>

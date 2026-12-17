@@ -277,8 +277,9 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
     });
 
     expect(screen.getByTestId(`service-audio-dot-${primary.id}`)).toBeInTheDocument();
-    expect(screen.getByTestId('partition-label')).toHaveTextContent(
-      `persist:service_${primary.id}`,
+    expect(screen.getByTestId('partition-label')).toHaveAttribute(
+      'title',
+      expect.stringContaining(`persist:service_${primary.id}`),
     );
     expect(screen.getByTestId('latest-download-info')).toHaveTextContent('report.pdf');
 
@@ -303,7 +304,9 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
     expect(screen.getByTestId('input-zoom-percent')).toHaveValue('115%');
 
     // <700px compact lock toggle cycles auto -> compact -> desktop
+    await user.click(screen.getByTestId('btn-toolbar-more'));
     await user.click(screen.getByTestId('btn-pane-compact-mode'));
+    await user.click(screen.getByTestId('btn-toolbar-more'));
     expect(
       useAppStore.getState().config.services.find((s) => s.id === primary.id)?.desktopPaneMode,
     ).toBe('compact');
@@ -312,8 +315,10 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
     expect(screen.getByTestId('btn-service-mute')).toHaveTextContent('Đã tắt tiếng');
 
     // Sleep & wake primary service
+    await user.click(screen.getByTestId('btn-toolbar-more'));
     await user.click(screen.getByTestId('btn-service-sleep'));
     expect(screen.getByTestId(`hibernation-card-${primary.id}`)).toBeInTheDocument();
+    await user.click(screen.getByTestId('btn-toolbar-more'));
     await user.click(screen.getByTestId('btn-service-sleep'));
     expect(screen.queryByTestId(`hibernation-card-${primary.id}`)).not.toBeInTheDocument();
 
@@ -461,11 +466,13 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
     expect(screen.queryByTestId('modal-help')).not.toBeInTheDocument();
 
     // 2) ContextToolbar inline 2-step Remove removes active service cleanly
+    await user.click(screen.getByTestId('btn-toolbar-more'));
     await user.click(screen.getByTestId('btn-toolbar-remove-service'));
     await user.click(screen.getByTestId('btn-toolbar-confirm-remove'));
     expect(screen.queryByTestId('service-icon-svc-zalo-work')).not.toBeInTheDocument();
 
     // 3) Edit remaining service from toolbar and remove via ServiceCatalogModal
+    await user.click(screen.getByTestId('btn-toolbar-more'));
     await user.click(screen.getByTestId('btn-toolbar-edit-service'));
     expect(screen.getByTestId('modal-service-catalog')).toBeInTheDocument();
     await user.click(screen.getByTestId('btn-modal-delete-service'));
@@ -507,6 +514,7 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
       expect.stringContaining('· 142 MB'),
     );
 
+    await user.click(screen.getByTestId('btn-toolbar-more'));
     await user.click(screen.getByTestId('btn-service-sleep'));
     expect(screen.queryByTestId('active-service-ram')).not.toBeInTheDocument();
     expect(screen.getByTestId(`service-icon-${primaryId}`)).toHaveAttribute(
@@ -622,9 +630,10 @@ describe('AppShell, Titlebar, Sidebar, ContextToolbar, ChatViewport & DownloadSt
       fireEvent.mouseDown(secDivider, { clientY: 300 });
       fireEvent.mouseMove(window, { clientY: 240 });
       expect(saveSpy).not.toHaveBeenCalled();
-      expect(
-        getActiveWorkspace(useAppStore.getState().config)?.secondarySplitRatio,
-      ).toBeCloseTo(0.4, 2);
+      expect(getActiveWorkspace(useAppStore.getState().config)?.secondarySplitRatio).toBeCloseTo(
+        0.4,
+        2,
+      );
       fireEvent.mouseUp(window);
       expect(saveSpy).toHaveBeenCalledTimes(1);
     }

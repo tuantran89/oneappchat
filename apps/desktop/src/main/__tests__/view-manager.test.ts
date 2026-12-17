@@ -14,6 +14,7 @@ import {
   buildNotificationShimScript,
   calculatePaneBounds,
   calculateTileBounds,
+  classifyLoadFailure,
 } from '../view-manager';
 import type { ProxyManager } from '../proxy-manager';
 
@@ -168,13 +169,11 @@ jest.mock('electron', () => ({
   Menu: {
     buildFromTemplate: jest.fn(() => ({ popup: jest.fn() })),
   },
-  ClipboardItem: jest
-    .fn()
-    .mockImplementation((items: Record<string, Blob>) => ({
-      items,
-      types: Object.keys(items),
-      getType: async (type: string) => items[type],
-    })),
+  ClipboardItem: jest.fn().mockImplementation((items: Record<string, Blob>) => ({
+    items,
+    types: Object.keys(items),
+    getType: async (type: string) => items[type],
+  })),
   clipboard: {
     write: jest.fn(async () => undefined),
     writeText: jest.fn(async () => undefined),
@@ -324,7 +323,15 @@ describe('view-manager module', () => {
     expect(view.visible).toBe(true);
     wc.emit('did-fail-load', {}, -106, 'ERR_INTERNET_DISCONNECTED', messenger.url, true);
     expect(view.visible).toBe(false);
-    expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith(messenger.id, true);
+    expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith(
+      messenger.id,
+      true,
+      expect.objectContaining({
+        kind: 'offline',
+        code: -106,
+        description: 'ERR_INTERNET_DISCONNECTED',
+      }),
+    );
 
     expect(manager.reload(messenger.id)).toBe(true);
     expect(wc.loadURL).toHaveBeenCalledTimes(2);
@@ -989,9 +996,8 @@ describe('view-manager module', () => {
 
     // Entering compact mode while a Zalo chat is open stays in chat view (no forced blank list)
     vm.runInNewContext(buildCompactPaneAdaptationScript('zalo', false), sandbox);
-    (fakeDocument as Record<string, unknown>).querySelector = (selector: string) => (
-      selector.includes('#richInput') ? {} : null
-    );
+    (fakeDocument as Record<string, unknown>).querySelector = (selector: string) =>
+      selector.includes('#richInput') ? {} : null;
     vm.runInNewContext(buildCompactPaneAdaptationScript('zalo', true), sandbox);
     expect(attrs.get('data-onechat-compact-view')).toBe('chat');
     expect(elementsById.has('__onechat_back_to_list')).toBe(true);
@@ -1153,22 +1159,26 @@ describe('view-manager module', () => {
     const zaloService = config.services.find((s) => s.recipeId === 'zalo')!;
     vmgr.activate(teamsService.id, zaloService.id, 0.5);
     Menu.buildFromTemplate.mockClear();
-    teamsView.webContents.emit('context-menu', {}, {
-      mediaType: 'image',
-      x: 24,
-      y: 36,
-      isEditable: false,
-      selectionText: '',
-      linkURL: '',
-      misspelledWord: '',
-      dictionarySuggestions: [],
-      editFlags: {
-        canCut: false,
-        canCopy: false,
-        canPaste: false,
-        canSelectAll: false,
+    teamsView.webContents.emit(
+      'context-menu',
+      {},
+      {
+        mediaType: 'image',
+        x: 24,
+        y: 36,
+        isEditable: false,
+        selectionText: '',
+        linkURL: '',
+        misspelledWord: '',
+        dictionarySuggestions: [],
+        editFlags: {
+          canCut: false,
+          canCopy: false,
+          canPaste: false,
+          canSelectAll: false,
+        },
       },
-    });
+    );
     const template = Menu.buildFromTemplate.mock.calls[0]?.[0] as Array<{
       label?: string;
       click?: () => void;
@@ -1243,9 +1253,7 @@ describe('view-manager module', () => {
 
       recoveredZalo.setBounds.mockClear();
       jest.advanceTimersByTime(150);
-      expect(recoveredZalo.setBounds).toHaveBeenCalledWith(
-        expect.objectContaining({ width: 499 }),
-      );
+      expect(recoveredZalo.setBounds).toHaveBeenCalledWith(expect.objectContaining({ width: 499 }));
       expect(recoveredZalo.setBounds).toHaveBeenLastCalledWith(
         expect.objectContaining({ width: 500 }),
       );
@@ -1258,7 +1266,11 @@ describe('view-manager module', () => {
       // Third crash within 60s trips the circuit breaker and surfaces load-failure card
       recoveredZalo2.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
       expect(createdViews).toHaveLength(4);
-      expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith('svc-zalo-work', true);
+      expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith(
+        'svc-zalo-work',
+        true,
+        expect.objectContaining({ kind: 'crash' }),
+      );
 
       // Manual reload resets crash budget and recreates a fresh view cleanly
       expect(vmgr.reload('svc-zalo-work')).toBe(true);
@@ -1394,5 +1406,111 @@ describe('view-manager module', () => {
     expect(onServiceLoadingChanged).toHaveBeenLastCalledWith('svc-zalo-work', false);
 
     vmgr.destroyAll();
+  });
+
+  describe('UX polish: failure reasons, focus, favicons and auto-wake', () => {
+    it('classifies Chromium and HTTP failures into user-facing kinds', () => {
+      expect(classifyLoadFailure(-106, 'ERR_INTERNET_DISCONNECTED').kind).toBe('offline');
+      expect(classifyLoadFailure(-105, 'ERR_NAME_NOT_RESOLVED').kind).toBe('dns');
+      expect(classifyLoadFailure(-118, 'ERR_CONNECTION_TIMED_OUT').kind).toBe('timeout');
+      expect(classifyLoadFailure(-20, 'ERR_BLOCKED_BY_CLIENT').kind).toBe('blocked');
+      expect(classifyLoadFailure(-130, 'ERR_PROXY_CONNECTION_FAILED').kind).toBe('proxy');
+      expect(classifyLoadFailure(-202, 'ERR_CERT_AUTHORITY_INVALID').kind).toBe('certificate');
+      expect(classifyLoadFailure(503, 'HTTP 503').kind).toBe('http');
+      expect(classifyLoadFailure(-999).kind).toBe('unknown');
+      expect(classifyLoadFailure(-999).description).toBe('-999');
+    });
+
+    it('reports failures for every recipe, clears them after a clean reload, and emits focus/favicon/phase events', () => {
+      const config = createDefaultConfig();
+      const onServiceLoadFailureChanged = jest.fn();
+      const onServiceLoadPhaseChanged = jest.fn();
+      const onServiceFocused = jest.fn();
+      const onServiceFaviconUpdated = jest.fn();
+      const manager = new ViewManager({
+        mainWindow: {
+          isDestroyed: () => false,
+          contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+        } as unknown as BrowserWindow,
+        servicePreloadPath: '/preload/service.js',
+        getConfig: () => config,
+        clipboardBridge: new ClipboardBridge(tmpDir),
+        onServiceLoadFailureChanged,
+        onServiceLoadPhaseChanged,
+        onServiceFocused,
+        onServiceFaviconUpdated,
+      });
+      manager.setBounds({ x: 0, y: 0, width: 900, height: 700 });
+      manager.activate('svc-zalo-work');
+      const view = createdViews[createdViews.length - 1];
+      const wc = view.webContents;
+
+      wc.emit('did-start-loading');
+      expect(onServiceLoadPhaseChanged).toHaveBeenLastCalledWith('svc-zalo-work', 'start');
+      wc.emit('did-navigate', {}, 'https://chat.zalo.me', 200);
+      expect(onServiceLoadPhaseChanged).toHaveBeenLastCalledWith('svc-zalo-work', 'navigated');
+      wc.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://chat.zalo.me', true);
+      expect(onServiceLoadFailureChanged).not.toHaveBeenCalled();
+      wc.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://chat.zalo.me', true);
+      expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith(
+        'svc-zalo-work',
+        true,
+        expect.objectContaining({ kind: 'dns', code: -105 }),
+      );
+      expect(view.visible).toBe(false);
+      wc.emit('did-stop-loading');
+      expect(onServiceLoadFailureChanged).toHaveBeenCalledTimes(1);
+
+      expect(manager.reloadFailedServices()).toEqual(['svc-zalo-work']);
+      wc.emit('did-start-loading');
+      wc.emit('dom-ready');
+      expect(onServiceLoadPhaseChanged).toHaveBeenLastCalledWith('svc-zalo-work', 'dom-ready');
+      wc.emit('did-stop-loading');
+      expect(onServiceLoadPhaseChanged).toHaveBeenLastCalledWith('svc-zalo-work', 'done');
+      expect(onServiceLoadFailureChanged).toHaveBeenLastCalledWith('svc-zalo-work', false);
+      expect(manager.reloadFailedServices()).toEqual([]);
+
+      wc.emit('focus');
+      expect(onServiceFocused).toHaveBeenCalledWith('svc-zalo-work');
+
+      wc.emit('page-favicon-updated', {}, ['https://chat.zalo.me/favicon.png', 42]);
+      expect(onServiceFaviconUpdated).toHaveBeenCalledWith(
+        'svc-zalo-work',
+        ['https://chat.zalo.me/favicon.png'],
+        expect.stringContaining('persist:'),
+      );
+      manager.destroyAll();
+    });
+
+    it('wakes a sleeping app when it is newly placed into a visible pane but not when re-activated in place', () => {
+      const config = createDefaultConfig();
+      const messenger = config.services.find((svc) => svc.recipeId === 'messenger')!;
+      messenger.workspaceId = 'ws-work';
+      const onHibernationChanged = jest.fn();
+      const manager = new ViewManager({
+        mainWindow: {
+          isDestroyed: () => false,
+          contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+        } as unknown as BrowserWindow,
+        servicePreloadPath: '/preload/service.js',
+        getConfig: () => config,
+        clipboardBridge: new ClipboardBridge(tmpDir),
+        onHibernationChanged,
+      });
+      manager.setBounds({ x: 0, y: 0, width: 1200, height: 700 });
+      manager.activate('svc-zalo-work');
+      manager.activate('svc-messenger-personal');
+      expect(manager.hibernate('svc-zalo-work')).toBe(true);
+      expect(manager.getSleepingIds()).toContain('svc-zalo-work');
+
+      manager.activate('svc-messenger-personal', 'svc-zalo-work');
+      expect(manager.getSleepingIds()).not.toContain('svc-zalo-work');
+      expect(manager.isLoaded('svc-zalo-work')).toBe(true);
+
+      expect(manager.hibernate('svc-zalo-work')).toBe(true);
+      manager.activate('svc-messenger-personal', 'svc-zalo-work');
+      expect(manager.getSleepingIds()).toContain('svc-zalo-work');
+      manager.destroyAll();
+    });
   });
 });

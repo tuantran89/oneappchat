@@ -80,12 +80,17 @@ export function cycleMobileDisplayMode(
 }
 
 /**
+ * English short label for a resolved mobile display mode (also an i18n dictionary key).
+ */
+export type MobileDisplayModeLabel = 'Focus' | 'Desktop' | 'Responsive';
+
+/**
  * Returns a short button label for a resolved mobile display mode.
  *
  * @param mode - Concrete resolved mobile display mode.
  * @returns Concise display label (`'Focus'`, `'Desktop'`, or `'Responsive'`).
  */
-export function getDisplayModeLabel(mode: ResolvedMobileDisplayMode): string {
+export function getDisplayModeLabel(mode: ResolvedMobileDisplayMode): MobileDisplayModeLabel {
   if (mode === 'desktop-focus') {
     return 'Focus';
   }

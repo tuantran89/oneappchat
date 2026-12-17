@@ -193,6 +193,40 @@ export interface InternalUrlRoutedPayload {
   url: string;
 }
 
+/** Coarse page-load stage reported while a service view loads. */
+export type ServiceLoadPhaseId = 'start' | 'navigated' | 'dom-ready' | 'done';
+
+/** Classified reason a service page failed to load, shown on the pane error card. */
+export interface ServiceLoadFailureInfo {
+  kind:
+    | 'offline'
+    | 'dns'
+    | 'timeout'
+    | 'blocked'
+    | 'proxy'
+    | 'certificate'
+    | 'http'
+    | 'crash'
+    | 'unknown';
+  code: number;
+  description: string;
+}
+
+/**
+ * Built-in synthesized notification sounds selectable per service.
+ */
+export type NotificationSoundId = 'default' | 'chime' | 'pop' | 'ding' | 'soft' | 'none';
+
+/** Ordered list of selectable notification sound identifiers. */
+export const NOTIFICATION_SOUND_IDS: readonly NotificationSoundId[] = [
+  'default',
+  'chime',
+  'pop',
+  'ding',
+  'soft',
+  'none',
+];
+
 /**
  * User-configured instance of a messaging service inside a workspace.
  */
@@ -213,6 +247,12 @@ export interface ServiceInstance {
   profileId?: string | null;
   proxy?: ProxyConfig;
   disableInternalRouting?: boolean;
+  /** Optional per-account accent color (#rrggbb) used to tell multiple accounts apart. */
+  accentColor?: string;
+  /** Cached favicon (PNG/ICO data URL) captured from the service page for the sidebar icon. */
+  iconDataUrl?: string;
+  /** Per-app notification sound played by the shell when a new message arrives. */
+  notificationSound?: NotificationSoundId;
   order: number;
   createdAt: string;
 }
@@ -333,6 +373,14 @@ export interface AppSettings {
   globalCaptureHotkey?: string;
   sidebarCollapsed?: boolean;
   splitHintDismissed?: boolean;
+  /** False only on a brand-new install until the first-run welcome flow is finished. */
+  onboardingCompleted?: boolean;
+  /** Show the unread count overlay on the Windows taskbar button (default true). */
+  taskbarBadgeEnabled?: boolean;
+  /** Flash the taskbar button when a new direct message arrives while unfocused (default true). */
+  flashOnNewMessage?: boolean;
+  /** Automatically reload failed services when the network comes back (default true). */
+  autoReloadOnReconnect?: boolean;
 }
 
 /**
@@ -967,6 +1015,10 @@ export interface OneChatApi {
     stopFindInPage: (serviceId: string) => Promise<void>;
     insertText: (serviceId: string, text: string) => Promise<boolean>;
     capturePreviews?: () => Promise<Record<string, string>>;
+    /** Reloads every service whose last page load failed (e.g. after reconnecting). */
+    reloadFailed?: () => Promise<string[]>;
+    /** Opens the service's current page (or its configured URL) in the default browser. */
+    openInBrowser?: (serviceId: string) => Promise<boolean>;
   };
   shelf: {
     list: () => Promise<SharedShelfItem[]>;
@@ -1063,7 +1115,19 @@ export interface OneChatApi {
     onUpdaterStatusChanged?: (listener: (status: UpdaterStatus) => void) => Unsubscribe;
     onInternalUrlRouted?: (listener: (payload: InternalUrlRoutedPayload) => void) => Unsubscribe;
     onServiceLoadFailureChanged?: (
-      listener: (payload: { serviceId: string; failed: boolean }) => void,
+      listener: (payload: {
+        serviceId: string;
+        failed: boolean;
+        reason?: ServiceLoadFailureInfo;
+      }) => void,
+    ) => Unsubscribe;
+    onServiceLoadPhase?: (
+      listener: (payload: { serviceId: string; phase: ServiceLoadPhaseId }) => void,
+    ) => Unsubscribe;
+    onPaneFocused?: (listener: (payload: { serviceId: string }) => void) => Unsubscribe;
+    onPlaySound?: (listener: (payload: { soundId: NotificationSoundId }) => void) => Unsubscribe;
+    onServiceIconUpdated?: (
+      listener: (payload: { serviceId: string; iconDataUrl: string }) => void,
     ) => Unsubscribe;
     onServiceLoadingChanged?: (
       listener: (payload: { serviceId: string; loading: boolean }) => void,
@@ -1962,6 +2026,22 @@ export const ServiceInstanceSchema = z.object({
   profileId: z.string().min(1).max(128).nullable().optional(),
   proxy: ProxyConfigSchema.optional(),
   disableInternalRouting: z.boolean().optional(),
+  accentColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional(),
+  iconDataUrl: z
+    .string()
+    .max(131_072)
+    .refine(
+      (value) =>
+        /^data:image\/(png|x-icon|vnd\.microsoft\.icon|svg\+xml|jpeg|webp|gif);base64,/.test(value),
+      {
+        message: 'Service icon must be an image data URL',
+      },
+    )
+    .optional(),
+  notificationSound: z.enum(['default', 'chime', 'pop', 'ding', 'soft', 'none']).optional(),
   order: z.number().int().min(0),
   createdAt: z.string().min(1),
 });
@@ -2082,6 +2162,10 @@ export const AppSettingsSchema = z.object({
   globalCaptureHotkey: z.string().trim().min(1).max(64).optional(),
   sidebarCollapsed: z.boolean().optional(),
   splitHintDismissed: z.boolean().optional(),
+  onboardingCompleted: z.boolean().optional(),
+  taskbarBadgeEnabled: z.boolean().optional(),
+  flashOnNewMessage: z.boolean().optional(),
+  autoReloadOnReconnect: z.boolean().optional(),
 });
 
 /**
@@ -2355,19 +2439,48 @@ export const NativeChatMessageSchema = z.object({
 });
 
 /**
+ * Resolves the shell UI language from OS / browser preferred locales (e.g. `vi-VN` → `vi`).
+ *
+ * @param locales - Ordered preferred locale tags.
+ * @returns `vi` when the first recognised locale is Vietnamese, otherwise `en`.
+ */
+export function resolveLanguageFromLocales(
+  locales: ReadonlyArray<string | null | undefined>,
+): 'en' | 'vi' {
+  for (const locale of locales) {
+    if (typeof locale !== 'string' || locale.trim() === '') {
+      continue;
+    }
+    return locale.trim().toLowerCase().startsWith('vi') ? 'vi' : 'en';
+  }
+  return 'en';
+}
+
+/** Options for {@link createDefaultConfig}. */
+export interface DefaultConfigOptions {
+  /** UI language for a brand-new install; localizes default workspace names and snippets. */
+  language?: 'en' | 'vi';
+  /** Marks the config as a first-run install so the welcome flow is shown (default false). */
+  firstRun?: boolean;
+}
+
+/**
  * Create a fresh, schema-valid default AppConfig for first-time initialization or recovery.
  *
+ * @param options - Optional language and first-run flags.
  * @returns Newly allocated default AppConfig instance.
  */
-export function createDefaultConfig(): AppConfig {
+export function createDefaultConfig(options: DefaultConfigOptions = {}): AppConfig {
   const now = new Date().toISOString();
+  const language = options.language ?? 'en';
+  const isVi = language === 'vi';
   return {
     version: 1,
     activeWorkspaceId: 'ws-work',
     workspaces: [
       {
         id: 'ws-work',
-        name: 'Work',
+        name: isVi ? 'Công việc' : 'Work',
         icon: '💼',
         isMuted: false,
         order: 0,
@@ -2377,7 +2490,7 @@ export function createDefaultConfig(): AppConfig {
       },
       {
         id: 'ws-personal',
-        name: 'Personal',
+        name: isVi ? 'Cá nhân' : 'Personal',
         icon: '🏠',
         isMuted: false,
         order: 1,
@@ -2447,19 +2560,21 @@ export function createDefaultConfig(): AppConfig {
     snippets: [
       {
         id: 'snip-brb',
-        title: 'Be right back',
-        content: 'On it—will follow up in a few minutes!',
+        title: isVi ? 'Quay lại ngay' : 'Be right back',
+        content: isVi
+          ? 'Mình đang xử lý, vài phút nữa sẽ phản hồi nhé!'
+          : 'On it—will follow up in a few minutes!',
         order: 0,
       },
       {
         id: 'snip-thanks',
-        title: 'Quick thanks',
-        content: 'Thanks for the update, received!',
+        title: isVi ? 'Cảm ơn nhanh' : 'Quick thanks',
+        content: isVi ? 'Cảm ơn bạn, mình đã nhận được!' : 'Thanks for the update, received!',
         order: 1,
       },
     ],
     settings: {
-      language: 'en',
+      language,
       theme: 'system',
       globalDnd: false,
       dndUntil: null,
@@ -2477,10 +2592,14 @@ export function createDefaultConfig(): AppConfig {
         exemptServiceIds: [],
         protectUnreadDirect: false,
       },
-      autoCheckUpdates: false,
+      autoCheckUpdates: true,
       internalUrlRoutingEnabled: true,
       globalCaptureEnabled: false,
       globalCaptureHotkey: 'CommandOrControl+Shift+A',
+      taskbarBadgeEnabled: true,
+      flashOnNewMessage: true,
+      autoReloadOnReconnect: true,
+      ...(options.firstRun ? { onboardingCompleted: false } : {}),
     },
   };
 }

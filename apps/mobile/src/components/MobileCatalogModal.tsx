@@ -7,6 +7,7 @@ import {
   type MobileDisplayMode,
   type RecipeId,
 } from '@onechat/shared';
+import { useMobileT } from '../lib/i18n';
 import {
   getActiveMobileWorkspace,
   getMobileWorkspaceServices,
@@ -28,6 +29,7 @@ export function MobileCatalogModal(): React.ReactElement {
   const addService = useMobileStore((s) => s.addService);
   const updateService = useMobileStore((s) => s.updateService);
   const deleteService = useMobileStore((s) => s.deleteService);
+  const t = useMobileT();
 
   const activeWs = getActiveMobileWorkspace(config);
   const wsServices = activeWs ? getMobileWorkspaceServices(config, activeWs.id) : [];
@@ -72,7 +74,7 @@ export function MobileCatalogModal(): React.ReactElement {
     event.preventDefault();
     const trimmedUrl = url.trim();
     if (!isSafeHttpUrl(trimmedUrl)) {
-      setError('Enter a valid https:// or http:// service URL.');
+      setError(t('Enter a valid https:// or http:// service URL.'));
       return;
     }
 
@@ -124,13 +126,13 @@ export function MobileCatalogModal(): React.ReactElement {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={existingService ? 'Edit Service' : 'Add Workspace Service'}
+      aria-label={existingService ? t('Edit Service') : t('Add Workspace Service')}
       data-testid="sheet-catalog"
       className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
     >
       <button
         type="button"
-        aria-label="Close service catalog"
+        aria-label={t('Close service catalog')}
         onClick={() => closeSheet()}
         className="flex-1 cursor-default bg-transparent"
       />
@@ -144,12 +146,14 @@ export function MobileCatalogModal(): React.ReactElement {
             dark:border-slate-800"
         >
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {existingService ? `Edit ${existingService.name}` : 'Add Service or Multi-Account'}
+            {existingService
+              ? t('Edit {name}', { name: existingService.name })
+              : t('Add Service or Multi-Account')}
           </h2>
           <button
             type="button"
             onClick={() => closeSheet()}
-            aria-label="Close catalog sheet"
+            aria-label={t('Close catalog sheet')}
             data-testid="btn-close-catalog"
             className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -168,7 +172,7 @@ export function MobileCatalogModal(): React.ReactElement {
             >
               <div className="mb-2 flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
                 <Smartphone className="h-3.5 w-3.5" />
-                <span>Installed on This Phone — Tap to Add &amp; Link</span>
+                <span>{t('Installed on This Phone — Tap to Add & Link')}</span>
               </div>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {detectedInstalledApps.map((app) => {
@@ -203,7 +207,7 @@ export function MobileCatalogModal(): React.ReactElement {
           {!existingService && (
             <div>
               <p className="mb-2 font-medium text-slate-700 dark:text-slate-300">
-                Workspace Templates
+                {t('Workspace Templates')}
               </p>
               <div className="grid grid-cols-4 gap-2">
                 {SERVICE_CATALOG.map((recipe) => {
@@ -242,7 +246,7 @@ export function MobileCatalogModal(): React.ReactElement {
             htmlFor="mobile-catalog-name"
             className="block font-medium text-slate-700 dark:text-slate-300"
           >
-            <span className="mb-1 block">Account / Display Name</span>
+            <span className="mb-1 block">{t('Account / Display Name')}</span>
             <input
               id="mobile-catalog-name"
               type="text"
@@ -260,7 +264,7 @@ export function MobileCatalogModal(): React.ReactElement {
             htmlFor="mobile-catalog-url"
             className="block font-medium text-slate-700 dark:text-slate-300"
           >
-            <span className="mb-1 block">Service HTTPS URL</span>
+            <span className="mb-1 block">{t('Service HTTPS URL')}</span>
             <input
               id="mobile-catalog-url"
               type="url"
@@ -282,7 +286,7 @@ export function MobileCatalogModal(): React.ReactElement {
               htmlFor="mobile-catalog-mode"
               className="block font-medium text-slate-700 dark:text-slate-300"
             >
-              <span className="mb-1 block">Mobile Layout Mode</span>
+              <span className="mb-1 block">{t('Mobile Layout Mode')}</span>
               <select
                 id="mobile-catalog-mode"
                 value={displayMode}
@@ -292,10 +296,10 @@ export function MobileCatalogModal(): React.ReactElement {
                   text-xs text-slate-900 focus:border-blue-500 focus:outline-none
                   dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
-                <option value="auto">Auto (Mobile Responsive)</option>
-                <option value="mobile-responsive">Mobile Responsive</option>
-                <option value="desktop-pan">Desktop Pan/Zoom</option>
-                <option value="desktop-focus">Focus Mode</option>
+                <option value="auto">{t('Auto (Mobile Responsive)')}</option>
+                <option value="mobile-responsive">{t('Mobile Responsive')}</option>
+                <option value="desktop-pan">{t('Desktop Pan/Zoom')}</option>
+                <option value="desktop-focus">{t('Focus Mode')}</option>
               </select>
             </label>
 
@@ -303,7 +307,7 @@ export function MobileCatalogModal(): React.ReactElement {
               htmlFor="mobile-catalog-hibernate"
               className="block font-medium text-slate-700 dark:text-slate-300"
             >
-              <span className="mb-1 block">Hibernate (mins, 0=off)</span>
+              <span className="mb-1 block">{t('Hibernate (mins, 0=off)')}</span>
               <input
                 id="mobile-catalog-hibernate"
                 type="number"
@@ -327,8 +331,9 @@ export function MobileCatalogModal(): React.ReactElement {
           >
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" />
             <span>
-              Independent multi-profile workspace browser; third-party web apps belong to their
-              respective owners.
+              {t(
+                'Independent multi-profile workspace browser; third-party web apps belong to their respective owners.',
+              )}
             </span>
           </div>
 
@@ -352,7 +357,7 @@ export function MobileCatalogModal(): React.ReactElement {
                   px-3 py-2 font-semibold text-rose-600 dark:text-rose-400"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Remove</span>
+                <span>{t('Remove')}</span>
               </button>
             ) : (
               <span />
@@ -365,7 +370,7 @@ export function MobileCatalogModal(): React.ReactElement {
                 className="rounded-xl border border-slate-300 px-3.5 py-2 font-medium
                   text-slate-700 dark:border-slate-700 dark:text-slate-200"
               >
-                Cancel
+                {t('Cancel')}
               </button>
               <button
                 type="submit"
@@ -376,12 +381,12 @@ export function MobileCatalogModal(): React.ReactElement {
                 {existingService ? (
                   <>
                     <Save className="h-3.5 w-3.5" />
-                    <span>Save</span>
+                    <span>{t('Save')}</span>
                   </>
                 ) : (
                   <>
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Add Service</span>
+                    <span>{t('Add Service')}</span>
                   </>
                 )}
               </button>

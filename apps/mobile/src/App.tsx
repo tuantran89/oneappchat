@@ -14,6 +14,7 @@ import {
 import { MobileShelfSheet } from './components/MobileShelfSheet';
 import { MobileViewportStage } from './components/MobileViewportStage';
 import { PhoneLinkSheet } from './components/PhoneLinkSheet';
+import { translateMessage } from './lib/i18n';
 import { isNativeMobilePlatform } from './lib/mobileBridge';
 import { useMobileStore } from './stores/useMobileStore';
 
@@ -29,6 +30,7 @@ export function App(): React.ReactElement {
   const isLocked = useMobileStore((s) => s.isLocked);
   const toastMessage = useMobileStore((s) => s.toastMessage);
   const showToast = useMobileStore((s) => s.showToast);
+  const language = useMobileStore((s) => s.language);
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -52,6 +54,10 @@ export function App(): React.ReactElement {
     const root = document.documentElement;
     root.classList.toggle('native-webview-active', isNativeMobilePlatform());
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -118,7 +124,7 @@ export function App(): React.ReactElement {
             rounded-full bg-slate-900/95 px-4 py-1.5 text-xs font-medium text-white shadow-lg
             dark:bg-slate-100 dark:text-slate-900"
         >
-          {toastMessage}
+          {translateMessage(language, toastMessage)}
         </div>
       )}
 

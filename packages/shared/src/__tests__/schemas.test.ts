@@ -1,4 +1,6 @@
 import {
+  resolveLanguageFromLocales,
+  ServiceInstanceSchema as ServiceInstanceSchemaForUx,
   AppConfigSchema,
   BUILT_IN_RECIPES,
   BackupPayloadSchema,
@@ -475,7 +477,8 @@ describe('@onechat/shared contracts and schemas', () => {
         exemptServiceIds: [],
         protectUnreadDirect: false,
       });
-      expect(defaults.settings.autoCheckUpdates).toBe(false);
+      expect(defaults.settings.autoCheckUpdates).toBe(true);
+      expect(defaults.settings.onboardingCompleted).toBeUndefined();
 
       expect(
         SmartHibernationSettingsSchema.safeParse({
@@ -993,6 +996,49 @@ describe('@onechat/shared contracts and schemas', () => {
       const focusTertiary = focusServiceInWorkspace(threePaneWs, 'svc-telegram');
       expect(focusTertiary.workspace).toBe(threePaneWs);
       expect(focusTertiary.tertiaryId).toBe('svc-telegram');
+    });
+  });
+
+  describe('UX defaults and locale resolution', () => {
+    it('resolves Vietnamese from OS locales and falls back to English', () => {
+      expect(resolveLanguageFromLocales(['vi-VN', 'en-US'])).toBe('vi');
+      expect(resolveLanguageFromLocales(['', null, 'VI'])).toBe('vi');
+      expect(resolveLanguageFromLocales(['en-US', 'vi-VN'])).toBe('en');
+      expect(resolveLanguageFromLocales([])).toBe('en');
+    });
+
+    it('localizes first-run defaults in Vietnamese and enables UX helpers', () => {
+      const vi = createDefaultConfig({ language: 'vi', firstRun: true });
+      expect(vi.settings.language).toBe('vi');
+      expect(vi.workspaces.map((ws) => ws.name)).toEqual(['Công việc', 'Cá nhân']);
+      expect(vi.snippets[0].title).toBe('Quay lại ngay');
+      expect(vi.settings.onboardingCompleted).toBe(false);
+      expect(vi.settings.taskbarBadgeEnabled).toBe(true);
+      expect(vi.settings.flashOnNewMessage).toBe(true);
+      expect(vi.settings.autoReloadOnReconnect).toBe(true);
+      expect(AppConfigSchema.safeParse(vi).success).toBe(true);
+    });
+
+    it('validates per-service accent color, icon data URL and notification sound', () => {
+      const base = createDefaultConfig().services[0];
+      expect(
+        ServiceInstanceSchemaForUx.safeParse({
+          ...base,
+          accentColor: '#22c55e',
+          iconDataUrl: 'data:image/png;base64,AAAA',
+          notificationSound: 'chime',
+        }).success,
+      ).toBe(true);
+      expect(ServiceInstanceSchemaForUx.safeParse({ ...base, accentColor: 'red' }).success).toBe(
+        false,
+      );
+      expect(
+        ServiceInstanceSchemaForUx.safeParse({ ...base, iconDataUrl: 'https://evil.test/x.png' })
+          .success,
+      ).toBe(false);
+      expect(
+        ServiceInstanceSchemaForUx.safeParse({ ...base, notificationSound: 'boom' }).success,
+      ).toBe(false);
     });
   });
 });

@@ -27,10 +27,10 @@ import {
 } from 'lucide-react';
 import {
   isWorkspaceInQuietHours,
-  resolveEffectiveRecipe,
   type ServiceInstance,
   type ServiceProfileMode,
 } from '@onechat/shared';
+import { ServiceIcon } from './ServiceIcon';
 import { useTranslation } from '../lib/i18n';
 import { getActiveWorkspace, getWorkspaceServices, useAppStore } from '../stores/useAppStore';
 import { isDndCurrentlyActive } from '../lib/utils';
@@ -73,6 +73,8 @@ export function Sidebar(): React.ReactElement {
   const toggleGlobalDnd = useAppStore((s) => s.toggleGlobalDnd);
   const togglePrivacyBlur = useAppStore((s) => s.togglePrivacyBlur);
   const lockApp = useAppStore((s) => s.lockApp);
+  const setDraggingService = useAppStore((s) => s.setDraggingService);
+  const badgePulseAt = useAppStore((s) => s.badgePulseAt);
 
   const [menuTopPx, setMenuTopPx] = useState<number>(96);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -140,6 +142,7 @@ export function Sidebar(): React.ReactElement {
     const [moved] = nextOrder.splice(fromIdx, 1);
     nextOrder.splice(toIdx, 0, moved);
     setDraggedServiceId(null);
+    setDraggingService(null);
     reorderWorkspaceServices(activeWorkspace.id, nextOrder);
   };
 
@@ -156,7 +159,7 @@ export function Sidebar(): React.ReactElement {
       className={`relative flex shrink-0 flex-col justify-between border-r border-slate-200
         bg-slate-100/80 py-2 transition-[width] duration-150 dark:border-slate-800
         dark:bg-slate-900/95 ${isCollapsed ? 'w-[64px]' : 'w-[200px]'}`}
-      aria-label={t("Chat apps")}
+      aria-label={t('Chat apps')}
       data-testid="app-sidebar"
     >
       {/* Top: Collapse Toggle */}
@@ -166,14 +169,14 @@ export function Sidebar(): React.ReactElement {
       >
         {!isCollapsed && (
           <span className="truncate px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            {activeWorkspace?.name ?? t("Apps")}
+            {activeWorkspace?.name ?? t('Apps')}
           </span>
         )}
         <button
           type="button"
           onClick={() => toggleSidebarCollapsed()}
-          title={isCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
-          aria-label={isCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
+          title={isCollapsed ? t('Expand sidebar') : t('Collapse sidebar')}
+          aria-label={isCollapsed ? t('Expand sidebar') : t('Collapse sidebar')}
           data-testid="btn-toggle-sidebar"
           className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500
             transition hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-800"
@@ -189,10 +192,9 @@ export function Sidebar(): React.ReactElement {
       {/* Middle: Ordered Service Rows for Active Workspace */}
       <nav
         className="flex w-full flex-1 flex-col gap-1 overflow-y-auto px-2 py-2"
-        aria-label={t("App list")}
+        aria-label={t('App list')}
       >
         {services.map((service) => {
-          const recipe = resolveEffectiveRecipe(service);
           const isPrimary = activeWorkspace?.activeServiceId === service.id;
           const isSplit = activeWorkspace?.splitServiceId === service.id;
           const isTertiary = activeWorkspace?.tertiaryServiceId === service.id;
@@ -203,7 +205,7 @@ export function Sidebar(): React.ReactElement {
           const metric = serviceMetrics[service.id];
           let ramTooltipSuffix = '';
           if (isSleeping && metric && metric.lastKnownMemoryMb > 0) {
-                    ramTooltipSuffix = ` · ${t('Freed')} ${Math.round(metric.lastKnownMemoryMb)} MB`;
+            ramTooltipSuffix = ` · ${t('Freed')} ${Math.round(metric.lastKnownMemoryMb)} MB`;
           } else if (!isSleeping && metric && metric.memoryMb > 0) {
             ramTooltipSuffix = ` · ${Math.round(metric.memoryMb)} MB`;
           }
@@ -233,7 +235,14 @@ export function Sidebar(): React.ReactElement {
             <div
               key={service.id}
               draggable
-              onDragStart={() => setDraggedServiceId(service.id)}
+              onDragStart={(event) => {
+                setDraggedServiceId(service.id);
+                if (event.dataTransfer) {
+                  event.dataTransfer.setData('text/plain', service.name);
+                }
+                // Hides the native views so the chat area becomes a drop target (open in pane).
+                setDraggingService(service.id);
+              }}
               onDragOver={(event) => {
                 event.preventDefault();
                 if (draggedServiceId && draggedServiceId !== service.id) {
@@ -249,6 +258,7 @@ export function Sidebar(): React.ReactElement {
               onDragEnd={() => {
                 setDraggedServiceId(null);
                 setDragOverServiceId(null);
+                setDraggingService(null);
               }}
               className={`group relative flex w-full items-center transition-opacity duration-150 ${
                 isDraggingThis ? 'opacity-45' : ''
@@ -272,21 +282,38 @@ export function Sidebar(): React.ReactElement {
               <button
                 type="button"
                 onClick={(event) => handleServiceClick(event, service)}
+                onMouseDown={(event) => {
+                  // Middle-click opens the app side by side, like Shift+click.
+                  if (event.button === 1) {
+                    event.preventDefault();
+                  }
+                }}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                    selectService(service.id, true);
+                  }
+                }}
                 onContextMenu={(event) => handleOpenContextMenu(event, service.id)}
-                title={`${service.name}${ramTooltipSuffix} ${t('(Click: Open, Shift+click: View side by side, Right-click: Options)')}`}
+                title={`${service.name}${isSleeping ? ` · ${t('Sleeping')}` : ''}${ramTooltipSuffix}${
+                  isSleeping ? ` · ${t('Click to wake')}` : ''
+                } ${t('(Click: Open, Shift+click or middle-click: Side by side, Drag: Pick a pane, Right-click: Options)')}`}
                 aria-label={service.name}
                 data-testid={`service-icon-${service.id}`}
                 className={`relative flex w-full items-center rounded-xl transition ${
                   isCollapsed ? 'h-11 justify-center px-1' : 'h-10 gap-2.5 px-2'
                 } ${rowToneClass}`}
               >
-                <span
-                  style={{ backgroundColor: recipe.accentColor }}
-                  className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg
-                    text-[11px] font-bold text-white shadow-sm transition ${stateOpacityClass}`}
+                <ServiceIcon
+                  key={`icon-${service.id}-${badgePulseAt[service.id] ?? 0}`}
+                  service={service}
+                  testId={`service-app-icon-${service.id}`}
+                  className={`h-8 w-8 rounded-lg text-[11px] transition ${stateOpacityClass} ${
+                    badgePulseAt[service.id] && Date.now() - badgePulseAt[service.id] < 3000
+                      ? 'animate-badge-nudge'
+                      : ''
+                  }`}
                 >
-                  <span>{recipe.shortCode}</span>
-
                   {/* Pulsing green dot for active call/audio */}
                   {hasAudio && (
                     <span
@@ -312,7 +339,7 @@ export function Sidebar(): React.ReactElement {
                         ring-2 ring-white dark:ring-slate-900"
                     />
                   )}
-                </span>
+                </ServiceIcon>
 
                 {!isCollapsed && (
                   <>
@@ -323,11 +350,21 @@ export function Sidebar(): React.ReactElement {
                     </span>
 
                     {badge && badge.direct > 0 && (
-                      <span
-                        className="flex h-4 min-w-[18px] shrink-0 items-center justify-center
-                          rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white"
-                      >
-                        {badge.direct > 99 ? '99+' : badge.direct}
+                      <span className="relative flex shrink-0">
+                        {badgePulseAt[service.id] &&
+                          Date.now() - badgePulseAt[service.id] < 3000 && (
+                            <span
+                              key={`ping-${badgePulseAt[service.id]}`}
+                              aria-hidden="true"
+                              className="animate-badge-ping absolute inset-0 rounded-full bg-rose-400"
+                            />
+                          )}
+                        <span
+                          className="relative flex h-4 min-w-[18px] items-center justify-center
+                            rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white"
+                        >
+                          {badge.direct > 99 ? '99+' : badge.direct}
+                        </span>
                       </span>
                     )}
 
@@ -342,7 +379,7 @@ export function Sidebar(): React.ReactElement {
               <button
                 type="button"
                 onClick={(event) => handleOpenContextMenu(event, service.id)}
-                      aria-label={`${t('Options for')} ${service.name}`}
+                aria-label={`${t('Options for')} ${service.name}`}
                 data-testid={`service-menu-trigger-${service.id}`}
                 className="absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center
                   justify-center rounded bg-slate-900/75 text-white opacity-0 transition
@@ -360,22 +397,22 @@ export function Sidebar(): React.ReactElement {
         <button
           type="button"
           onClick={() => openModal('serviceCatalog', null)}
-          title={t("Add app")}
-          aria-label={t("Add app")}
+          title={t('Add app')}
+          aria-label={t('Add app')}
           data-testid="btn-add-service"
           className={`flex h-9 w-full items-center rounded-lg text-xs font-medium text-slate-700
             transition hover:bg-blue-500/10 hover:text-blue-600 dark:text-slate-200
             dark:hover:text-blue-300 ${isCollapsed ? 'justify-center px-1' : 'gap-2.5 px-2.5'}`}
         >
           <Plus className="h-4 w-4 shrink-0 text-blue-500" />
-          {!isCollapsed && <span className="truncate">{t("Add app")}</span>}
+          {!isCollapsed && <span className="truncate">{t('Add app')}</span>}
         </button>
 
         <button
           type="button"
           onClick={() => toggleDrawer('shelf')}
-          title={t("Shared shelf")}
-          aria-label={t("Shared shelf")}
+          title={t('Shared shelf')}
+          aria-label={t('Shared shelf')}
           data-testid="btn-drawer-shelf"
           className={`relative flex h-9 w-full items-center rounded-lg text-xs font-medium
             transition ${isCollapsed ? 'justify-center px-1' : 'justify-between px-2.5'} ${
@@ -386,7 +423,7 @@ export function Sidebar(): React.ReactElement {
         >
           <span className="flex items-center gap-2.5">
             <Paperclip className="h-4 w-4 shrink-0" />
-            {!isCollapsed && <span>{t("Shared shelf")}</span>}
+            {!isCollapsed && <span>{t('Shared shelf')}</span>}
           </span>
           {shelfItems.length > 0 && (
             <span
@@ -435,8 +472,8 @@ export function Sidebar(): React.ReactElement {
             event.stopPropagation();
             setSidebarMoreOpen(!isSidebarMoreOpen);
           }}
-          title={t("More tools")}
-          aria-label={t("More tools")}
+          title={t('More tools')}
+          aria-label={t('More tools')}
           data-testid="btn-sidebar-more"
           className={`flex h-9 w-full items-center rounded-lg text-xs font-medium transition ${
             isCollapsed ? 'justify-center px-1' : 'gap-2.5 px-2.5'
@@ -480,7 +517,7 @@ export function Sidebar(): React.ReactElement {
             >
               <span className="flex items-center gap-2">
                 <Zap className="h-3.5 w-3.5 text-amber-500" />
-                <span>{t("Snippets")}</span>
+                <span>{t('Snippets')}</span>
               </span>
               <span className="text-[10px] text-slate-400">Ctrl+Shift+P</span>
             </button>
@@ -497,7 +534,7 @@ export function Sidebar(): React.ReactElement {
                 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Inbox className="h-3.5 w-3.5 text-sky-500" />
-              <span>{t("API inbox")}</span>
+              <span>{t('API inbox')}</span>
             </button>
 
             <button
@@ -513,7 +550,7 @@ export function Sidebar(): React.ReactElement {
             >
               <span className="flex items-center gap-2">
                 <Moon className={`h-3.5 w-3.5 ${dndActive ? 'text-amber-500' : ''}`} />
-                <span>{t("Do Not Disturb")}</span>
+                <span>{t('Do Not Disturb')}</span>
               </span>
               <span className="text-[10px] text-slate-400">Ctrl+Shift+M</span>
             </button>
@@ -535,7 +572,7 @@ export function Sidebar(): React.ReactElement {
                 ) : (
                   <Eye className="h-3.5 w-3.5" />
                 )}
-                <span>{t("Blur screen")}</span>
+                <span>{t('Blur screen')}</span>
               </span>
               <span className="text-[10px] text-slate-400">Ctrl+Shift+B</span>
             </button>
@@ -553,7 +590,7 @@ export function Sidebar(): React.ReactElement {
             >
               <span className="flex items-center gap-2">
                 <Lock className="h-3.5 w-3.5" />
-                <span>{t("Lock app")}</span>
+                <span>{t('Lock app')}</span>
               </span>
               <span className="text-[10px] text-slate-400">Ctrl+Shift+L</span>
             </button>
@@ -573,7 +610,7 @@ export function Sidebar(): React.ReactElement {
             >
               <span className="flex items-center gap-2">
                 <HelpCircle className="h-3.5 w-3.5 text-blue-500" />
-                <span>{t("Help & shortcuts")}</span>
+                <span>{t('Help & shortcuts')}</span>
               </span>
               <span className="text-[10px] text-slate-400">F1</span>
             </button>
@@ -591,7 +628,7 @@ export function Sidebar(): React.ReactElement {
             >
               <span className="flex items-center gap-2">
                 <Settings className="h-3.5 w-3.5" />
-                <span>{t("Settings")}</span>
+                <span>{t('Settings')}</span>
               </span>
               <span className="text-[10px] text-slate-400">Ctrl+,</span>
             </button>
@@ -630,7 +667,7 @@ export function Sidebar(): React.ReactElement {
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <Sliders className="h-3.5 w-3.5" />
-            <span>{t("Rename / Edit")}</span>
+            <span>{t('Rename / Edit')}</span>
           </button>
 
           <button
@@ -646,12 +683,12 @@ export function Sidebar(): React.ReactElement {
             {menuService.isMuted || menuService.audioMuted ? (
               <>
                 <Volume2 className="h-3.5 w-3.5" />
-                <span>{t("Unmute")}</span>
+                <span>{t('Unmute')}</span>
               </>
             ) : (
               <>
                 <VolumeX className="h-3.5 w-3.5" />
-                <span>{t("Mute")}</span>
+                <span>{t('Mute')}</span>
               </>
             )}
           </button>
@@ -683,12 +720,12 @@ export function Sidebar(): React.ReactElement {
             {sleepingIds.includes(menuService.id) ? (
               <>
                 <Sun className="h-3.5 w-3.5 text-emerald-500" />
-                <span>{t("Wake")}</span>
+                <span>{t('Wake')}</span>
               </>
             ) : (
               <>
                 <BedDouble className="h-3.5 w-3.5 text-sky-500" />
-                  <span>{`${t('Put to sleep')}${menuSleepRamLabel}`}</span>
+                <span>{`${t('Put to sleep')}${menuSleepRamLabel}`}</span>
               </>
             )}
           </button>
@@ -697,14 +734,14 @@ export function Sidebar(): React.ReactElement {
           <div className="my-1 border-t border-slate-200 pt-1 dark:border-slate-800">
             <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold uppercase text-slate-400">
               <UserCheck className="h-3 w-3" />
-              <span>{t("Session")}</span>
+              <span>{t('Session')}</span>
             </div>
             <div className="grid grid-cols-3 gap-1 px-1.5 pb-1">
               {(
                 [
                   { id: 'private', label: t('Private') },
                   { id: 'workspace-shared', label: 'SSO chung' },
-                  { id: 'custom-profile', label: t("Profile") },
+                  { id: 'custom-profile', label: t('Profile') },
                 ] as ReadonlyArray<{ id: ServiceProfileMode; label: string }>
               ).map((mode) => {
                 const isCurrent = (menuService.profileMode ?? 'private') === mode.id;
@@ -746,9 +783,9 @@ export function Sidebar(): React.ReactElement {
             className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            <span>{t("Open links in app")}</span>
+            <span>{t('Open links in app')}</span>
             <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
-              {menuService.disableInternalRouting !== true ? t("On") : t("Off")}
+              {menuService.disableInternalRouting !== true ? t('On') : t('Off')}
             </span>
           </button>
 
@@ -763,7 +800,7 @@ export function Sidebar(): React.ReactElement {
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <Columns2 className="h-3.5 w-3.5 text-violet-500" />
-            <span>{t("View side by side")}</span>
+            <span>{t('View side by side')}</span>
           </button>
 
           <button
@@ -777,7 +814,7 @@ export function Sidebar(): React.ReactElement {
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>{t("Reload")}</span>
+            <span>{t('Reload')}</span>
           </button>
 
           <button
@@ -791,7 +828,7 @@ export function Sidebar(): React.ReactElement {
               hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <RotateCcw className="h-3.5 w-3.5 text-amber-500" />
-            <span>{t("Reset session")}</span>
+            <span>{t('Reset session')}</span>
           </button>
 
           <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
@@ -820,7 +857,7 @@ export function Sidebar(): React.ReactElement {
                   className="rounded border border-slate-300 px-1.5 py-0.5 text-slate-600
                     dark:border-slate-700 dark:text-slate-300"
                 >
-                  {t("Cancel")}
+                  {t('Cancel')}
                 </button>
               </div>
             </div>

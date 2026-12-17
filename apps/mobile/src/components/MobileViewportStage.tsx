@@ -14,6 +14,7 @@ import {
   resolveMobileDisplayMode,
   type ServiceInstance,
 } from '@onechat/shared';
+import { useMobileT } from '../lib/i18n';
 import { isNativeMobilePlatform } from '../lib/mobileBridge';
 import { getDisplayModeLabel } from '../lib/mobileUtils';
 import {
@@ -29,6 +30,7 @@ interface HibernationWakeCardProps {
 
 function HibernationWakeCard({ service, onWake }: HibernationWakeCardProps): React.ReactElement {
   const recipe = resolveEffectiveRecipe(service);
+  const t = useMobileT();
   return (
     <div
       data-testid={`hibernation-card-${service.id}`}
@@ -42,10 +44,10 @@ function HibernationWakeCard({ service, onWake }: HibernationWakeCardProps): Rea
         <BedDouble className="h-7 w-7" />
       </div>
       <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-        {`${service.name} is Hibernating`}
+        {t('{name} is Hibernating', { name: service.name })}
       </h2>
       <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
-        WebView instance suspended to conserve mobile RAM and battery.
+        {t('WebView instance suspended to conserve mobile RAM and battery.')}
       </p>
       <button
         type="button"
@@ -55,7 +57,7 @@ function HibernationWakeCard({ service, onWake }: HibernationWakeCardProps): Rea
           font-semibold text-white shadow active:scale-95"
       >
         <Sparkles className="h-3.5 w-3.5" />
-        <span>Wake Service</span>
+        <span>{t('Wake Service')}</span>
       </button>
     </div>
   );
@@ -74,7 +76,8 @@ function WebPreviewPane({
 }: WebPreviewPaneProps): React.ReactElement {
   const recipe = resolveEffectiveRecipe(service);
   const resolvedMode = resolveMobileDisplayMode(service);
-  const modeLabel = getDisplayModeLabel(resolvedMode);
+  const t = useMobileT();
+  const modeLabel = t(getDisplayModeLabel(resolvedMode));
 
   return (
     <div
@@ -97,14 +100,14 @@ function WebPreviewPane({
           className="rounded-full bg-blue-500/10 px-2.5 py-1 font-semibold text-blue-700
             dark:text-blue-300"
         >
-          {`${modeLabel} Mode`}
+          {t('{mode} Mode', { mode: modeLabel })}
         </span>
         {resolvedMode === 'desktop-focus' && (
           <span
             className="rounded-full bg-indigo-500/10 px-2.5 py-1 font-medium text-indigo-700
               dark:text-indigo-300"
           >
-            {showFocusChatList ? 'Chat Sidebar Visible' : 'Conversation Focused'}
+            {showFocusChatList ? t('Chat Sidebar Visible') : t('Conversation Focused')}
           </span>
         )}
         <span
@@ -151,6 +154,7 @@ export function MobileViewportStage(): React.ReactElement {
   const findNext = useMobileStore((s) => s.findNext);
   const closeFindBar = useMobileStore((s) => s.closeFindBar);
   const toggleArmShelfItem = useMobileStore((s) => s.toggleArmShelfItem);
+  const t = useMobileT();
 
   const activeWorkspace = getActiveMobileWorkspace(config);
   const wsServices = activeWorkspace ? getMobileWorkspaceServices(config, activeWorkspace.id) : [];
@@ -266,7 +270,9 @@ export function MobileViewportStage(): React.ReactElement {
           <div className="flex min-w-0 items-center gap-1.5">
             <Paperclip className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">
-              {`Armed (${armedItem.fileName}): Tap 📎 inside any chat to attach immediately`}
+              {t('Armed ({name}): Tap 📎 inside any chat to attach immediately', {
+                name: armedItem.fileName,
+              })}
             </span>
           </div>
           <button
@@ -276,7 +282,7 @@ export function MobileViewportStage(): React.ReactElement {
             className="shrink-0 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold
               text-white"
           >
-            Disarm
+            {t('Disarm')}
           </button>
         </div>
       )}
@@ -292,8 +298,8 @@ export function MobileViewportStage(): React.ReactElement {
             type="text"
             value={findQuery}
             onChange={(event) => setFindQuery(event.target.value)}
-            placeholder="Find in chat..."
-            aria-label="Find in active chat"
+            placeholder={t('Find in chat...')}
+            aria-label={t('Find in active chat')}
             data-testid="input-find-in-page"
             className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1
               text-xs text-slate-900 focus:border-blue-500 focus:outline-none
@@ -302,7 +308,7 @@ export function MobileViewportStage(): React.ReactElement {
           <button
             type="button"
             onClick={() => findNext(false)}
-            aria-label="Previous match"
+            aria-label={t('Previous match')}
             data-testid="btn-find-prev"
             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300
               dark:hover:bg-slate-800"
@@ -312,7 +318,7 @@ export function MobileViewportStage(): React.ReactElement {
           <button
             type="button"
             onClick={() => findNext(true)}
-            aria-label="Next match"
+            aria-label={t('Next match')}
             data-testid="btn-find-next"
             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300
               dark:hover:bg-slate-800"
@@ -322,7 +328,7 @@ export function MobileViewportStage(): React.ReactElement {
           <button
             type="button"
             onClick={() => closeFindBar()}
-            aria-label="Close find bar"
+            aria-label={t('Close find bar')}
             data-testid="btn-close-find"
             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400
               dark:hover:bg-slate-800"
@@ -345,10 +351,10 @@ export function MobileViewportStage(): React.ReactElement {
             className="flex h-full w-full flex-col items-center justify-center p-8 text-center"
           >
             <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              No services in this workspace yet
+              {t('No services in this workspace yet')}
             </p>
             <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
-              Add Zalo, Telegram, Messenger, WhatsApp, Discord, Slack, or a custom HTTPS URL.
+              {t('Add Zalo, Telegram, Messenger, WhatsApp, Discord, Slack, or a custom HTTPS URL.')}
             </p>
             <button
               type="button"
@@ -358,7 +364,7 @@ export function MobileViewportStage(): React.ReactElement {
                 text-xs font-semibold text-white shadow active:scale-95"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Add First Service</span>
+              <span>{t('Add First Service')}</span>
             </button>
           </div>
         ) : (
@@ -383,7 +389,7 @@ export function MobileViewportStage(): React.ReactElement {
             {splitService && (
               <button
                 type="button"
-                aria-label="Resize split view panes"
+                aria-label={t('Resize split view panes')}
                 data-testid="mobile-split-divider"
                 onPointerDown={handleDividerPointerDown}
                 onKeyDown={(event) => {

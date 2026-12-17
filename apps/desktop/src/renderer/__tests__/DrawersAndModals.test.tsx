@@ -79,7 +79,7 @@ describe('Drawers, Modals & Privacy Overlays', () => {
     expect(screen.getByTestId('btn-drawer-notifications')).toHaveAccessibleName('Notifications');
     expect(screen.getByTestId('btn-drawer-notifications')).toHaveTextContent('Notifications');
     expect(screen.getByTestId('btn-sidebar-more')).toHaveTextContent('More tools');
-    expect(screen.getByTestId('btn-toolbar-remove-service')).toHaveTextContent('Delete');
+    expect(screen.getByTestId('btn-toolbar-more')).toHaveAccessibleName('More actions');
     await user.click(screen.getByTestId('btn-add-workspace'));
     expect(screen.getByTestId('btn-confirm-add-workspace')).toHaveTextContent('Add');
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -96,7 +96,7 @@ describe('Drawers, Modals & Privacy Overlays', () => {
     await user.selectOptions(screen.getByTestId('setting-language'), 'vi');
     expect(screen.getByRole('dialog', { name: 'Cài đặt' })).toBeInTheDocument();
     expect(screen.getByTestId('btn-drawer-notifications')).toHaveAccessibleName('Thông báo');
-    expect(screen.getByTestId('btn-toolbar-remove-service')).toHaveTextContent('Xóa');
+    expect(screen.getByTestId('btn-toolbar-more')).toHaveAccessibleName('Thêm thao tác');
     await waitFor(async () => expect((await bridge.config.get()).settings.language).toBe('vi'));
     await user.selectOptions(screen.getByTestId('setting-language'), 'en');
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
@@ -591,6 +591,7 @@ describe('Drawers, Modals & Privacy Overlays', () => {
     render(<App />);
     await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
 
+    await user.click(screen.getByTestId('btn-toolbar-more'));
     await user.click(screen.getByTestId('btn-toolbar-link-phone'));
     expect(screen.getByTestId('modal-phone-link')).toBeInTheDocument();
     await waitFor(() => {

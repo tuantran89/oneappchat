@@ -174,7 +174,149 @@ body,
   animation: onechat-shimmer 1.4s ease-in-out infinite;
 }
 
+/* Exit animations: <Presence> keeps closing overlays mounted ~120ms with .is-closing */
+@keyframes onechat-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes onechat-modal-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+@keyframes onechat-drawer-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+@keyframes onechat-popover-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.97);
+  }
+}
+
+@keyframes onechat-toast-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+
+.is-closing .animate-backdrop-in {
+  animation: onechat-backdrop-out 120ms ease-in both;
+}
+
+.is-closing .animate-modal-in {
+  animation: onechat-modal-out 120ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.is-closing .animate-drawer-in {
+  animation: onechat-drawer-out 120ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.is-closing .animate-popover-in {
+  animation: onechat-popover-out 100ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.is-closing .animate-toast-in {
+  animation: onechat-toast-out 120ms ease-in both;
+}
+
+.is-closing {
+  pointer-events: none;
+}
+
+/* Soft crossfade for pane placeholders (sleeping, loading, error) */
+@keyframes onechat-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: onechat-fade-in 160ms ease-out both;
+}
+
+/* Real page-load progress: width is driven by the load phase, this adds a gentle sheen */
+.pane-progress-bar {
+  transition:
+    width 380ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 220ms ease-out;
+}
+
+/* Sidebar nudge when a new direct message arrives */
+@keyframes onechat-badge-nudge {
+  0% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.18) rotate(-6deg);
+  }
+  55% {
+    transform: scale(0.96) rotate(4deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}
+
+@keyframes onechat-badge-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+.animate-badge-nudge {
+  animation: onechat-badge-nudge 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.animate-badge-ping {
+  animation: onechat-badge-ping 900ms cubic-bezier(0, 0, 0.2, 1) 2;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .is-closing .animate-backdrop-in,
+  .is-closing .animate-modal-in,
+  .is-closing .animate-drawer-in,
+  .is-closing .animate-popover-in,
+  .is-closing .animate-toast-in,
+  .animate-fade-in,
+  .animate-badge-nudge,
+  .animate-badge-ping,
   .animate-backdrop-in,
   .animate-modal-in,
   .animate-drawer-in,

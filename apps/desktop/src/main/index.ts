@@ -18,6 +18,7 @@ import {
   ShortcutCommand,
   focusServiceInWorkspace,
   isSafeHttpUrl,
+  resolveLanguageFromLocales,
   resolveServicePartition,
 } from '@onechat/shared';
 import { buildApplicationMenu } from './app-menu';
@@ -26,6 +27,7 @@ import { ConfigStore } from './config-store';
 import { CredentialVault } from './connectors/credential-vault';
 import { ConnectorRegistry, createDefaultConnectorRegistry } from './connectors/registry';
 import { DisplayMediaManager } from './display-media';
+import { fetchFaviconDataUrl } from './favicon-cache';
 import { GlobalCaptureManager } from './global-capture';
 import { HibernationManager } from './hibernation';
 import { registerIpcHandlers } from './ipc/register';
@@ -37,7 +39,9 @@ import { ProxyManager } from './proxy-manager';
 import { SqliteSearchStore } from './search/sqlite-store';
 import { createDefaultPermissionPrompt } from './security';
 import { attachShortcutListener } from './shortcuts';
+import { TaskbarBadge } from './taskbar-badge';
 import { TrayManager } from './tray';
+import { WindowStateStore } from './window-state';
 import { UpdateManager } from './updater';
 import { ViewManager } from './view-manager';
 
@@ -110,13 +114,22 @@ function createMainWindow(): void {
   const shellPreloadPath = path.join(__dirname, '../preload/shell.js');
   const servicePreloadPath = path.join(__dirname, '../preload/service.js');
 
-  const configStore = new ConfigStore(userDataDir);
+  const preferredLocales =
+    typeof app.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : [];
+  const configStore = new ConfigStore(userDataDir, {
+    defaultLanguage: resolveLanguageFromLocales([...preferredLocales, app.getLocale?.()]),
+  });
+  const windowState = new WindowStateStore(userDataDir);
+  const savedBounds = windowState.load();
   const initialConfig = configStore.get();
   TrayManager.applyLaunchOnStartup(initialConfig.settings.launchOnStartup);
 
   mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 860,
+    width: savedBounds?.width ?? 1360,
+    height: savedBounds?.height ?? 860,
+    ...(savedBounds && savedBounds.x !== undefined && savedBounds.y !== undefined
+      ? { x: savedBounds.x, y: savedBounds.y }
+      : {}),
     minWidth: 960,
     minHeight: 620,
     title: 'OneChatApp',
@@ -132,7 +145,11 @@ function createMainWindow(): void {
     },
   });
 
+  windowState.track(mainWindow);
   mainWindow.once('ready-to-show', () => {
+    if (savedBounds?.isMaximized) {
+      mainWindow?.maximize();
+    }
     mainWindow?.show();
   });
 
@@ -179,6 +196,17 @@ function createMainWindow(): void {
   globalCaptureManager.syncWithSettings(initialConfig.settings);
 
   let trayManager: TrayManager | null = null;
+  const faviconFetchedIds = new Set<string>();
+  const taskbarBadge = new TaskbarBadge(() => mainWindow, {
+    badgeEnabled: () => configStore.get().settings.taskbarBadgeEnabled !== false,
+    flashEnabled: () => configStore.get().settings.flashOnNewMessage !== false,
+    language: () => configStore.get().settings.language,
+  });
+  const updateUnreadIndicators = (total: number): void => {
+    trayManager?.updateUnreadCount(total);
+    taskbarBadge.update(total);
+  };
+  mainWindow.on('focus', () => mainWindow?.flashFrame(false));
   let viewManager: ViewManager | null = null;
   let isLocked = configStore.isLockEnabled();
 
@@ -198,7 +226,10 @@ function createMainWindow(): void {
     userDataDir,
     onBadgesUpdated: (badges) => {
       sendToRenderer(IPC_CHANNELS.EVENT_BADGES_UPDATED, badges);
-      trayManager?.updateUnreadCount(notificationManager.getTotalDirectUnread(configStore.get()));
+      updateUnreadIndicators(notificationManager.getTotalDirectUnread(configStore.get()));
+    },
+    onPlaySound: (soundId) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_PLAY_SOUND, { soundId });
     },
     onNotificationNew: (record) => {
       searchStore.upsertNotification(record);
@@ -214,8 +245,7 @@ function createMainWindow(): void {
         return;
       }
       const focused = focusServiceInWorkspace(targetWs, serviceId);
-      const changed =
-        current.activeWorkspaceId !== workspaceId || focused.workspace !== targetWs;
+      const changed = current.activeWorkspaceId !== workspaceId || focused.workspace !== targetWs;
       if (changed) {
         const updatedWorkspaces = current.workspaces.map((ws) =>
           ws.id === workspaceId ? focused.workspace : ws,
@@ -335,8 +365,49 @@ function createMainWindow(): void {
       sendToRenderer(IPC_CHANNELS.EVENT_DOWNLOAD_UPDATED, getDownloadsList());
     },
     onShortcutCommand: emitShortcutCommand,
-    onServiceLoadFailureChanged: (serviceId, failed) => {
-      sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_LOAD_FAILURE_CHANGED, { serviceId, failed });
+    onServiceLoadFailureChanged: (serviceId, failed, reason) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_LOAD_FAILURE_CHANGED, {
+        serviceId,
+        failed,
+        reason,
+      });
+    },
+    onServiceLoadPhaseChanged: (serviceId, phase) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_LOAD_PHASE, { serviceId, phase });
+    },
+    onServiceFocused: (serviceId) => {
+      sendToRenderer(IPC_CHANNELS.EVENT_PANE_FOCUSED, { serviceId });
+    },
+    onServiceFaviconUpdated: (serviceId, faviconUrls, partition) => {
+      if (faviconFetchedIds.has(serviceId)) {
+        return;
+      }
+      faviconFetchedIds.add(serviceId);
+      const partitionSession = session.fromPartition(partition);
+      const fetcher = (url: string) =>
+        typeof partitionSession.fetch === 'function' ? partitionSession.fetch(url) : fetch(url);
+      fetchFaviconDataUrl(faviconUrls, fetcher)
+        .then((iconDataUrl) => {
+          if (!iconDataUrl) {
+            faviconFetchedIds.delete(serviceId);
+            return;
+          }
+          const current = configStore.get();
+          const target = current.services.find((svc) => svc.id === serviceId);
+          if (!target || target.iconDataUrl === iconDataUrl) {
+            return;
+          }
+          configStore.save({
+            ...current,
+            services: current.services.map((svc) =>
+              svc.id === serviceId ? { ...svc, iconDataUrl } : svc,
+            ),
+          });
+          sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_ICON_UPDATED, { serviceId, iconDataUrl });
+        })
+        .catch(() => {
+          faviconFetchedIds.delete(serviceId);
+        });
     },
     onServiceLoadingChanged: (serviceId, loading) => {
       sendToRenderer(IPC_CHANNELS.EVENT_SERVICE_LOADING_CHANGED, { serviceId, loading });
@@ -477,7 +548,8 @@ function createMainWindow(): void {
       setLocked,
     },
     getDownloads: getDownloadsList,
-    onUnreadCountChanged: (total) => trayManager?.updateUnreadCount(total),
+    onUnreadCountChanged: (total) => updateUnreadIndicators(total),
+    onSettingsChanged: () => taskbarBadge.refresh(),
     onLanguageChanged: (language) => {
       trayManager?.setLanguage(language);
       refreshApplicationMenu(language);
@@ -511,10 +583,7 @@ function createMainWindow(): void {
   const handleWindowRestored = (): void => {
     viewManager?.handleWindowRestored();
   };
-  const handleChildProcessGone = (
-    _event: Electron.Event,
-    details: Electron.Details,
-  ): void => {
+  const handleChildProcessGone = (_event: Electron.Event, details: Electron.Details): void => {
     if (details.type === 'GPU') {
       viewManager?.handleWindowRestored();
     }

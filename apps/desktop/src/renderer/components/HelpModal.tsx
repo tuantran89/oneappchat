@@ -99,7 +99,9 @@ export function HelpModal(): React.ReactElement {
                 <span>{t('Multiple accounts and split panes')}</span>
               </div>
               <p className="text-slate-600 dark:text-slate-400">
-                {t('Each app has its own login session. Shift-click an app or choose a toolbar layout to see up to three panes.')}
+                {t(
+                  'Each app has its own login session. Shift-click an app or choose a toolbar layout to see up to three panes.',
+                )}
               </p>
             </div>
 
@@ -109,7 +111,9 @@ export function HelpModal(): React.ReactElement {
                 <span>{t('Share attachments between chats')}</span>
               </div>
               <p className="text-slate-600 dark:text-slate-400">
-                {t('Drag a file or photo onto the shelf to copy it or attach it to open conversations.')}
+                {t(
+                  'Drag a file or photo onto the shelf to copy it or attach it to open conversations.',
+                )}
               </p>
             </div>
 
@@ -119,7 +123,9 @@ export function HelpModal(): React.ReactElement {
                 <span>{t('Android LAN sync')}</span>
               </div>
               <p className="text-slate-600 dark:text-slate-400">
-                {t('Open the phone link or the shelf to pair OneChatApp with Android over local Wi-Fi.')}
+                {t(
+                  'Open the phone link or the shelf to pair OneChatApp with Android over local Wi-Fi.',
+                )}
               </p>
             </div>
           </div>
@@ -131,7 +137,9 @@ export function HelpModal(): React.ReactElement {
               <span>{t('Troubleshoot the current app')}</span>
             </div>
             <p className="mb-2.5 text-slate-600 dark:text-slate-400">
-              {t('If the page looks stale or fails to load, try reloading without cache. Reset the session if you need to sign in again.')}
+              {t(
+                'If the page looks stale or fails to load, try reloading without cache. Reset the session if you need to sign in again.',
+              )}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <button

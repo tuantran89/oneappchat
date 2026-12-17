@@ -22,6 +22,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { resolveEffectiveRecipe, resolveMobileDisplayMode } from '@onechat/shared';
+import { useMobileT } from '../lib/i18n';
 import { computeWorkspaceBadges, getDisplayModeLabel } from '../lib/mobileUtils';
 import {
   getActiveMobileWorkspace,
@@ -60,6 +61,7 @@ export function MobileHeader(): React.ReactElement {
   const toggleServiceMute = useMobileStore((s) => s.toggleServiceMute);
   const deleteService = useMobileStore((s) => s.deleteService);
   const lockNow = useMobileStore((s) => s.lockNow);
+  const t = useMobileT();
 
   const [confirmRemove, setConfirmRemove] = useState(false);
 
@@ -71,7 +73,7 @@ export function MobileHeader(): React.ReactElement {
   const resolvedMode = activeService
     ? resolveMobileDisplayMode(activeService)
     : 'mobile-responsive';
-  const modeLabel = getDisplayModeLabel(resolvedMode);
+  const modeLabel = t(getDisplayModeLabel(resolvedMode));
   const effectiveRecipe = activeService ? resolveEffectiveRecipe(activeService) : null;
   const nativeAppInstalled = Boolean(
     effectiveRecipe &&
@@ -87,11 +89,11 @@ export function MobileHeader(): React.ReactElement {
       return count.direct > 0 || count.indirect > 0;
     });
 
-  let profileSubtitle = 'Workspace Ready';
+  let profileSubtitle = t('Workspace Ready');
   if (activeService) {
     profileSubtitle = runtimeInfo.multiProfileSupported
-      ? 'ProfileStore • Isolated'
-      : 'Single WebView Profile';
+      ? t('ProfileStore • Isolated')
+      : t('Single WebView Profile');
   }
 
   return (
@@ -106,14 +108,14 @@ export function MobileHeader(): React.ReactElement {
           <button
             type="button"
             onClick={() => toggleSheet('workspaces')}
-            aria-label="Switch workspace"
+            aria-label={t('Switch workspace')}
             data-testid="btn-workspace-pill"
             className="relative inline-flex shrink-0 items-center gap-1 rounded-full border
               border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-800
               active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           >
             <span>{activeWorkspace?.icon ?? '💬'}</span>
-            <span className="max-w-[72px] truncate">{activeWorkspace?.name ?? 'Chats'}</span>
+            <span className="max-w-[72px] truncate">{activeWorkspace?.name ?? t('Chats')}</span>
             <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
             {otherWorkspacesUnread && (
               <span
@@ -126,7 +128,7 @@ export function MobileHeader(): React.ReactElement {
 
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
-              {activeService ? activeService.name : 'No Active Service'}
+              {activeService ? activeService.name : t('No Active Service')}
             </div>
             <div
               data-testid="profile-isolation-subtitle"
@@ -143,7 +145,7 @@ export function MobileHeader(): React.ReactElement {
             <button
               type="button"
               onClick={() => cycleActiveServiceDisplayMode()}
-              aria-label={`Display mode: ${modeLabel}. Tap to switch mode`}
+              aria-label={t('Display mode: {mode}. Tap to switch mode', { mode: modeLabel })}
               data-testid="btn-display-mode"
               className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30
                 bg-blue-500/10 px-2 py-1.5 text-[11px] font-semibold text-blue-700
@@ -158,14 +160,14 @@ export function MobileHeader(): React.ReactElement {
             <button
               type="button"
               onClick={() => toggleSheet('phonelink')}
-              aria-label="Link installed phone app account"
+              aria-label={t('Link installed phone app account')}
               data-testid="btn-phone-link"
               className="relative inline-flex items-center gap-1 rounded-lg border
                 border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 text-[11px] font-semibold
                 text-emerald-700 active:scale-95 dark:text-emerald-300"
             >
               <Link2 className="h-3.5 w-3.5" />
-              <span>Link</span>
+              <span>{t('Link')}</span>
               {nativeAppInstalled && (
                 <span
                   data-testid="phone-link-installed-dot"
@@ -181,7 +183,7 @@ export function MobileHeader(): React.ReactElement {
               type="button"
               onClick={() => toggleFocusChatList()}
               aria-pressed={showFocusChatList}
-              aria-label="Toggle Focus chat list sidebar"
+              aria-label={t('Toggle Focus chat list sidebar')}
               data-testid="btn-focus-chats"
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5
                 text-[11px] font-semibold active:scale-95 ${
@@ -191,14 +193,14 @@ export function MobileHeader(): React.ReactElement {
                 }`}
             >
               <PanelLeft className="h-3.5 w-3.5" />
-              <span>Chats</span>
+              <span>{t('Chats')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => toggleSheet('shelf')}
-            aria-label="Open Shared Media Shelf"
+            aria-label={t('Open Shared Media Shelf')}
             data-testid="btn-open-shelf"
             className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg
               text-slate-700 hover:bg-slate-100 active:scale-95 dark:text-slate-200
@@ -226,7 +228,7 @@ export function MobileHeader(): React.ReactElement {
           <button
             type="button"
             onClick={() => toggleSheet('lansync')}
-            aria-label="Open PC LAN QR Sync"
+            aria-label={t('Open PC LAN QR Sync')}
             data-testid="btn-open-lansync"
             className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg
               text-slate-700 hover:bg-slate-100 active:scale-95 dark:text-slate-200
@@ -244,7 +246,7 @@ export function MobileHeader(): React.ReactElement {
           <button
             type="button"
             onClick={() => toggleSheet('snippets')}
-            aria-label="Open Quick Snippets"
+            aria-label={t('Open Quick Snippets')}
             data-testid="btn-open-snippets"
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-700
               hover:bg-slate-100 active:scale-95 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -258,7 +260,7 @@ export function MobileHeader(): React.ReactElement {
               setConfirmRemove(false);
               setOverflowMenuOpen(!overflowMenuOpen);
             }}
-            aria-label="More actions"
+            aria-label={t('More actions')}
             aria-expanded={overflowMenuOpen}
             data-testid="btn-overflow-menu"
             className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg
@@ -281,13 +283,13 @@ export function MobileHeader(): React.ReactElement {
         <>
           <button
             type="button"
-            aria-label="Close actions menu"
+            aria-label={t('Close actions menu')}
             onClick={() => setOverflowMenuOpen(false)}
             className="fixed inset-0 z-40 cursor-default bg-slate-950/25"
           />
           <div
             role="menu"
-            aria-label="Service and app actions"
+            aria-label={t('Service and app actions')}
             data-testid="mobile-overflow-menu"
             className="absolute right-2.5 top-full z-50 mt-1 w-56 overflow-hidden rounded-2xl
               border border-slate-200 bg-white p-1.5 text-xs shadow-2xl dark:border-slate-700
@@ -303,7 +305,9 @@ export function MobileHeader(): React.ReactElement {
                 dark:hover:bg-slate-800"
             >
               <Columns2 className="h-4 w-4 text-violet-500" />
-              <span>{activeWorkspace?.splitServiceId ? 'Exit Split View' : 'Split View'}</span>
+              <span>
+                {activeWorkspace?.splitServiceId ? t('Exit Split View') : t('Split View')}
+              </span>
             </button>
 
             {activeService && (
@@ -318,7 +322,7 @@ export function MobileHeader(): React.ReactElement {
                     dark:hover:bg-slate-800"
                 >
                   <Search className="h-4 w-4 text-blue-500" />
-                  <span>Find in Page</span>
+                  <span>{t('Find in Page')}</span>
                 </button>
 
                 <button
@@ -331,7 +335,7 @@ export function MobileHeader(): React.ReactElement {
                     dark:hover:bg-slate-800"
                 >
                   <RefreshCw className="h-4 w-4 text-sky-500" />
-                  <span>Reload Service</span>
+                  <span>{t('Reload Service')}</span>
                 </button>
 
                 <button
@@ -344,7 +348,7 @@ export function MobileHeader(): React.ReactElement {
                     dark:hover:bg-slate-800"
                 >
                   <Moon className="h-4 w-4 text-amber-500" />
-                  <span>{isSleeping ? 'Wake Service' : 'Hibernate Service'}</span>
+                  <span>{isSleeping ? t('Wake Service') : t('Hibernate Service')}</span>
                 </button>
 
                 <button
@@ -361,7 +365,7 @@ export function MobileHeader(): React.ReactElement {
                   ) : (
                     <VolumeX className="h-4 w-4 text-rose-500" />
                   )}
-                  <span>{activeService.isMuted ? 'Unmute Service' : 'Mute Service'}</span>
+                  <span>{activeService.isMuted ? t('Unmute Service') : t('Mute Service')}</span>
                 </button>
 
                 <button
@@ -374,7 +378,7 @@ export function MobileHeader(): React.ReactElement {
                     dark:hover:bg-slate-800"
                 >
                   <Pencil className="h-4 w-4 text-slate-400" />
-                  <span>Edit Service</span>
+                  <span>{t('Edit Service')}</span>
                 </button>
 
                 {confirmRemove ? (
@@ -391,7 +395,7 @@ export function MobileHeader(): React.ReactElement {
                       text-left font-semibold text-white"
                   >
                     <Trash2 className="h-4 w-4" />
-                    <span>{`Confirm Remove ${activeService.name}?`}</span>
+                    <span>{t('Confirm Remove {name}?', { name: activeService.name })}</span>
                   </button>
                 ) : (
                   <button
@@ -403,7 +407,7 @@ export function MobileHeader(): React.ReactElement {
                       font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
                   >
                     <Trash2 className="h-4 w-4" />
-                    <span>Remove Service</span>
+                    <span>{t('Remove Service')}</span>
                   </button>
                 )}
               </>
@@ -422,7 +426,7 @@ export function MobileHeader(): React.ReactElement {
             >
               <span className="flex items-center gap-2.5">
                 <Bell className="h-4 w-4 text-indigo-500" />
-                <span>Notifications</span>
+                <span>{t('Notifications')}</span>
               </span>
               {unreadNotifs > 0 && (
                 <span
@@ -444,7 +448,7 @@ export function MobileHeader(): React.ReactElement {
                 dark:hover:bg-slate-800"
             >
               <HelpCircle className="h-4 w-4 text-sky-500" />
-              <span>Help &amp; Quick Guide</span>
+              <span>{t('Help & Quick Guide')}</span>
             </button>
 
             <button
@@ -457,7 +461,7 @@ export function MobileHeader(): React.ReactElement {
                 dark:hover:bg-slate-800"
             >
               <Settings className="h-4 w-4 text-slate-500" />
-              <span>Settings & Security</span>
+              <span>{t('Settings & Security')}</span>
             </button>
 
             <button
@@ -469,7 +473,7 @@ export function MobileHeader(): React.ReactElement {
                 font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
             >
               <Lock className="h-4 w-4" />
-              <span>Lock Now</span>
+              <span>{t('Lock Now')}</span>
             </button>
           </div>
         </>

@@ -69,7 +69,9 @@ function cloneConfig(config: AppConfig): AppConfig {
   return JSON.parse(JSON.stringify(config)) as AppConfig;
 }
 
-function migrateMessengerUrl(service: AppConfig['services'][number]): AppConfig['services'][number] {
+function migrateMessengerUrl(
+  service: AppConfig['services'][number],
+): AppConfig['services'][number] {
   if (
     service.recipeId === 'messenger' &&
     /^https:\/\/(?:www\.)?messenger\.com\/?$/i.test(service.url)
@@ -130,13 +132,17 @@ export class ConfigStore {
 
   private config: AppConfig;
 
+  private readonly defaultLanguage: 'en' | 'vi';
+
   /**
    * Creates a new ConfigStore rooted inside the Electron userData directory.
    *
    * @param userDataDir - Absolute directory path for persisted app state.
+   * @param options - Optional first-run defaults (e.g. UI language detected from the OS locale).
    */
-  constructor(userDataDir: string) {
+  constructor(userDataDir: string, options: { defaultLanguage?: 'en' | 'vi' } = {}) {
     this.filePath = path.join(userDataDir, 'onechat-config.json');
+    this.defaultLanguage = options.defaultLanguage ?? 'en';
     this.config = this.load();
   }
 
@@ -157,7 +163,7 @@ export class ConfigStore {
    */
   public load(): AppConfig {
     if (!fs.existsSync(this.filePath)) {
-      const defaults = createDefaultConfig();
+      const defaults = createDefaultConfig({ language: this.defaultLanguage, firstRun: true });
       this.config = defaults;
       this.persist(defaults);
       return cloneConfig(defaults);
@@ -197,7 +203,7 @@ export class ConfigStore {
       // Corrupt or unreadable config falls back safely to defaults below.
     }
 
-    const fallback = createDefaultConfig();
+    const fallback = createDefaultConfig({ language: this.defaultLanguage });
     this.config = fallback;
     this.persist(fallback);
     return cloneConfig(fallback);

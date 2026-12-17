@@ -22,11 +22,21 @@ export function DownloadStatusBar(): React.ReactElement {
   const openDownload = useAppStore((s) => s.openDownload);
   const showDownloadInFolder = useAppStore((s) => s.showDownloadInFolder);
 
+  const targetServiceId = useAppStore((s) => s.getTargetServiceId());
+  const metrics = useAppStore((s) => s.serviceMetrics);
   const activeWorkspace = getActiveWorkspace(config);
-  const activeService = activeWorkspace?.activeServiceId
-    ? (config.services.find((svc) => svc.id === activeWorkspace.activeServiceId) ?? null)
+  const activeService = targetServiceId
+    ? (config.services.find((svc) => svc.id === targetServiceId) ?? null)
     : null;
   const partitionLabel = activeService ? resolveServicePartition(activeService) : 'persist:none';
+  let sessionLabel: string = t('Private session');
+  if (activeService?.profileMode === 'workspace-shared') {
+    sessionLabel = `${t('Shared with workspace')}${activeWorkspace ? ` · ${activeWorkspace.name}` : ''}`;
+  } else if (activeService?.profileMode === 'custom-profile' && activeService.profileId) {
+    const profile = config.profiles?.find((item) => item.id === activeService.profileId);
+    sessionLabel = `${t('Shared profile')} · ${profile?.name ?? activeService.profileId}`;
+  }
+  const ramMb = activeService ? (metrics[activeService.id]?.memoryMb ?? 0) : 0;
 
   const latestDownload = downloads[0] ?? null;
   const progressPct =
@@ -43,8 +53,13 @@ export function DownloadStatusBar(): React.ReactElement {
     >
       <div className="flex items-center gap-1.5 truncate">
         <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-500" />
-        <span className="truncate font-mono text-[10px]" data-testid="partition-label">
-          {partitionLabel}
+        <span
+          className="truncate text-[10px]"
+          data-testid="partition-label"
+          title={`${t('Sign-in data is stored separately for this app')} (${partitionLabel})`}
+        >
+          {activeService ? `${activeService.name} · ${sessionLabel}` : t('No app selected')}
+          {ramMb > 0 ? ` · ${Math.round(ramMb)} MB RAM` : ''}
         </span>
       </div>
 
@@ -84,9 +99,7 @@ export function DownloadStatusBar(): React.ReactElement {
           )}
         </div>
       ) : (
-        <span className="text-[10px] text-slate-400 dark:text-slate-500">
-          {t('Isolated session · Ready')}
-        </span>
+        <span className="text-[10px] text-slate-400 dark:text-slate-500">{t('Ready')}</span>
       )}
     </footer>
   );

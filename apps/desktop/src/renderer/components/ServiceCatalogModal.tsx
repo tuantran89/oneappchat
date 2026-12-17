@@ -208,7 +208,7 @@ export function ServiceCatalogModal(): React.ReactElement {
     if (!existingService) {
       const targetUrl = recipeId === 'custom' ? url.trim() : currentRecipe.defaultUrl;
       if (!/^https?:\/\//i.test(targetUrl)) {
-        setError(t("Website address must begin with https:// or http://"));
+        setError(t('Website address must begin with https:// or http://'));
         return;
       }
       await addService({
@@ -224,12 +224,12 @@ export function ServiceCatalogModal(): React.ReactElement {
 
     const trimmedUrl = url.trim();
     if (!/^https?:\/\//i.test(trimmedUrl)) {
-      setError(t("Website address must begin with https:// or http://"));
+      setError(t('Website address must begin with https:// or http://'));
       return;
     }
 
     if (profileMode === 'custom-profile' && !profileId) {
-      setError(t("Please select or create a shared profile."));
+      setError(t('Please select or create a shared profile.'));
       return;
     }
 
@@ -238,7 +238,7 @@ export function ServiceCatalogModal(): React.ReactElement {
       candidateProxy?.mode === 'custom' &&
       (candidateProxy.host.length === 0 || candidateProxy.port < 1 || candidateProxy.port > 65535)
     ) {
-      setError(t("Custom proxy requires a valid host and a port from 1 to 65535."));
+      setError(t('Custom proxy requires a valid host and a port from 1 to 65535.'));
       return;
     }
 
@@ -266,12 +266,12 @@ export function ServiceCatalogModal(): React.ReactElement {
         bg-slate-950/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={existingService ? `${t('Edit')} ${existingService.name}` : t("Add app")}
+      aria-label={existingService ? `${t('Edit')} ${existingService.name}` : t('Add app')}
       data-testid="modal-service-catalog"
     >
       <button
         type="button"
-        aria-label={t("Close app dialog")}
+        aria-label={t('Close app dialog')}
         onClick={closeModal}
         className="fixed inset-0 cursor-default bg-transparent"
       />
@@ -283,12 +283,12 @@ export function ServiceCatalogModal(): React.ReactElement {
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-            {existingService ? `${t('Edit')} ${existingService.name}` : t("Add new app")}
+            {existingService ? `${t('Edit')} ${existingService.name}` : t('Add new app')}
           </h2>
           <button
             type="button"
             onClick={closeModal}
-            aria-label={t("Close")}
+            aria-label={t('Close')}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -308,8 +308,8 @@ export function ServiceCatalogModal(): React.ReactElement {
                   type="text"
                   value={catalogSearch}
                   onChange={(event) => setCatalogSearch(event.target.value)}
-                  placeholder={t("Search by app name...")}
-                  aria-label={t("Search by app name")}
+                  placeholder={t('Search by app name...')}
+                  aria-label={t('Search by app name')}
                   data-testid="input-catalog-search"
                   className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pl-8 pr-3
                     text-xs focus:border-blue-500 focus:bg-white focus:outline-none
@@ -320,7 +320,7 @@ export function ServiceCatalogModal(): React.ReactElement {
               <div className="max-h-60 space-y-3 overflow-y-auto pr-1">
                 {filteredGroups.length === 0 ? (
                   <p className="py-6 text-center text-slate-500 dark:text-slate-400">
-                    {t("No matching apps found.")}
+                    {t('No matching apps found.')}
                   </p>
                 ) : (
                   filteredGroups.map((group) => (
@@ -373,7 +373,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                   htmlFor="service-name-input"
                   className="block font-medium text-slate-600 dark:text-slate-300"
                 >
-                  <span className="mb-1 block">{t("Display name")}</span>
+                  <span className="mb-1 block">{t('Display name')}</span>
                   <input
                     id="service-name-input"
                     type="text"
@@ -410,7 +410,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                     htmlFor="service-url-input"
                     className="block font-medium text-slate-600 dark:text-slate-300"
                   >
-                    <span className="mb-1 block">{t("Website address (URL)")}</span>
+                    <span className="mb-1 block">{t('Website address (URL)')}</span>
                     <input
                       id="service-url-input"
                       type="text"
@@ -438,7 +438,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                   htmlFor="service-name-input"
                   className="block font-medium text-slate-600 dark:text-slate-300"
                 >
-                  <span className="mb-1 block">{t("Display name")}</span>
+                  <span className="mb-1 block">{t('Display name')}</span>
                   <input
                     id="service-name-input"
                     type="text"
@@ -455,7 +455,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                   htmlFor="service-hibernation-input"
                   className="block font-medium text-slate-600 dark:text-slate-300"
                 >
-                  <span className="mb-1 block">{t("Sleep after (minutes, 0 = never)")}</span>
+                  <span className="mb-1 block">{t('Sleep after (minutes, 0 = never)')}</span>
                   <input
                     id="service-hibernation-input"
                     type="number"
@@ -475,7 +475,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                 htmlFor="service-url-input"
                 className="block font-medium text-slate-600 dark:text-slate-300"
               >
-                <span className="mb-1 block">{t("Website address (URL)")}</span>
+                <span className="mb-1 block">{t('Website address (URL)')}</span>
                 <input
                   id="service-url-input"
                   type="text"
@@ -509,7 +509,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                       handleProfileModeChange(event.target.checked ? 'workspace-shared' : 'private')
                     }
                   />
-                  <span>{t("Share sign-in with other Google/Microsoft apps")}</span>
+                  <span>{t('Share sign-in with other Google/Microsoft apps')}</span>
                 </label>
               )}
 
@@ -520,7 +520,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                     htmlFor="service-profile-mode"
                     className="block font-medium text-slate-600 dark:text-slate-300"
                   >
-                    <span className="mb-1 block">{t("Session mode")}</span>
+                    <span className="mb-1 block">{t('Session mode')}</span>
                     <select
                       id="service-profile-mode"
                       value={profileMode}
@@ -533,9 +533,9 @@ export function ServiceCatalogModal(): React.ReactElement {
                         focus:outline-none dark:border-slate-700 dark:bg-slate-950
                         dark:text-slate-100"
                     >
-                      <option value="private">{t("Private session")}</option>
-                      <option value="workspace-shared">{t("Shared by workspace")}</option>
-                      <option value="custom-profile">{t("Named profile")}</option>
+                      <option value="private">{t('Private session')}</option>
+                      <option value="workspace-shared">{t('Shared by workspace')}</option>
+                      <option value="custom-profile">{t('Named profile')}</option>
                     </select>
                   </label>
 
@@ -545,7 +545,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                         htmlFor="service-profile-id"
                         className="block font-medium text-slate-600 dark:text-slate-300"
                       >
-                        <span className="mb-1 block">{t("Shared profile")}</span>
+                        <span className="mb-1 block">{t('Shared profile')}</span>
                         <div className="flex gap-1.5">
                           <select
                             id="service-profile-id"
@@ -558,7 +558,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                               dark:text-slate-100"
                           >
                             {profiles.length === 0 ? (
-                              <option value="">{t("No profiles yet")}</option>
+                              <option value="">{t('No profiles yet')}</option>
                             ) : (
                               profiles.map((profile) => (
                                 <option key={profile.id} value={profile.id}>
@@ -575,7 +575,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                               text-[11px] font-medium text-blue-600 hover:bg-blue-50
                               dark:border-slate-700 dark:text-blue-400"
                           >
-                            {t("+ Create profile")}
+                            {t('+ Create profile')}
                           </button>
                         </div>
                       </label>
@@ -589,8 +589,8 @@ export function ServiceCatalogModal(): React.ReactElement {
                       type="text"
                       value={newProfileName}
                       onChange={(event) => setNewProfileName(event.target.value)}
-                      placeholder={t("New profile name (e.g. Work Google)...")}
-                      aria-label={t("New profile name")}
+                      placeholder={t('New profile name (e.g. Work Google)...')}
+                      aria-label={t('New profile name')}
                       data-testid="input-inline-profile-name"
                       className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
                         text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -602,7 +602,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                       className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold
                         text-white hover:bg-blue-500"
                     >
-                      {t("Create")}
+                      {t('Create')}
                     </button>
                   </div>
                 )}
@@ -636,7 +636,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                         className="flex cursor-pointer items-center justify-between font-medium
                           text-slate-700 dark:text-slate-200"
                       >
-                        <span>{t("Open links in app")}</span>
+                        <span>{t('Open links in app')}</span>
                         <input
                           id="service-internal-routing"
                           type="checkbox"
@@ -646,7 +646,9 @@ export function ServiceCatalogModal(): React.ReactElement {
                         />
                       </label>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {t('When enabled, links to this app from another chat open in its pane instead of the browser.')}
+                        {t(
+                          'When enabled, links to this app from another chat open in its pane instead of the browser.',
+                        )}
                       </p>
                     </div>
 
@@ -655,9 +657,13 @@ export function ServiceCatalogModal(): React.ReactElement {
                       data-testid="service-proxy-section"
                       className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800"
                     >
-                      <p className="font-medium text-slate-700 dark:text-slate-200">{t('Custom proxy')}</p>
+                      <p className="font-medium text-slate-700 dark:text-slate-200">
+                        {t('Custom proxy')}
+                      </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {t('Direct uses the normal network. Custom sends only this app through the specified host and port.')}
+                        {t(
+                          'Direct uses the normal network. Custom sends only this app through the specified host and port.',
+                        )}
                       </p>
 
                       {profileMode === 'custom-profile' ? (
@@ -675,7 +681,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                           <div className="grid grid-cols-2 gap-2.5">
                             <label htmlFor="proxy-mode-select" className="block">
                               <span className="mb-1 block text-[11px] text-slate-500">
-                                {t("Proxy mode")}
+                                {t('Proxy mode')}
                               </span>
                               <select
                                 id="proxy-mode-select"
@@ -688,15 +694,15 @@ export function ServiceCatalogModal(): React.ReactElement {
                                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5
                                   py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                               >
-                                <option value="direct">{t("Direct (default)")}</option>
-                                <option value="custom">{t("Custom")}</option>
+                                <option value="direct">{t('Direct (default)')}</option>
+                                <option value="custom">{t('Custom')}</option>
                               </select>
                             </label>
 
                             {proxyMode === 'custom' && (
                               <label htmlFor="proxy-protocol-select" className="block">
                                 <span className="mb-1 block text-[11px] text-slate-500">
-                                  {t("Protocol")}
+                                  {t('Protocol')}
                                 </span>
                                 <select
                                   id="proxy-protocol-select"
@@ -738,7 +744,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                                 </label>
                                 <label htmlFor="proxy-port-input" className="block">
                                   <span className="mb-1 block text-[11px] text-slate-500">
-                                    {t("Port")}
+                                    {t('Port')}
                                   </span>
                                   <input
                                     id="proxy-port-input"
@@ -760,8 +766,8 @@ export function ServiceCatalogModal(): React.ReactElement {
                                   type="text"
                                   value={proxyUsername}
                                   onChange={(event) => setProxyUsername(event.target.value)}
-                                  placeholder={t("Username (optional)")}
-                                  aria-label={t("Proxy username")}
+                                  placeholder={t('Username (optional)')}
+                                  aria-label={t('Proxy username')}
                                   data-testid="input-proxy-username"
                                   className="rounded-lg border border-slate-300 bg-white px-2.5
                                     py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -770,8 +776,8 @@ export function ServiceCatalogModal(): React.ReactElement {
                                   type="password"
                                   value={proxyPassword}
                                   onChange={(event) => setProxyPassword(event.target.value)}
-                                  placeholder={t("Password (optional)")}
-                                  aria-label={t("Proxy password")}
+                                  placeholder={t('Password (optional)')}
+                                  aria-label={t('Proxy password')}
                                   data-testid="input-proxy-password"
                                   className="rounded-lg border border-slate-300 bg-white px-2.5
                                     py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -782,8 +788,8 @@ export function ServiceCatalogModal(): React.ReactElement {
                                 type="text"
                                 value={proxyBypassList}
                                 onChange={(event) => setProxyBypassList(event.target.value)}
-                                placeholder={t("Bypass: localhost, 127.0.0.1, *.local")}
-                                aria-label={t("Proxy bypass list")}
+                                placeholder={t('Bypass: localhost, 127.0.0.1, *.local')}
+                                aria-label={t('Proxy bypass list')}
                                 data-testid="input-proxy-bypass"
                                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5
                                   py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -801,7 +807,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                                 text-slate-700 hover:bg-slate-100 disabled:opacity-50
                                 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                             >
-                              {proxyTesting ? t("Testing...") : t("Test connection")}
+                              {proxyTesting ? t('Testing...') : t('Test connection')}
                             </button>
 
                             {proxyTestResult && (
@@ -814,8 +820,8 @@ export function ServiceCatalogModal(): React.ReactElement {
                                 }`}
                               >
                                 {proxyTestResult.ok
-                            ? `${t('Connection successful')} (${proxyTestResult.latencyMs ?? 0} ms)`
-                            : `${t('Failed')}: ${proxyTestResult.error ?? t("Connection error")}`}
+                                  ? `${t('Connection successful')} (${proxyTestResult.latencyMs ?? 0} ms)`
+                                  : `${t('Failed')}: ${proxyTestResult.error ?? t('Connection error')}`}
                               </span>
                             )}
                           </div>
@@ -829,16 +835,16 @@ export function ServiceCatalogModal(): React.ReactElement {
                         htmlFor="service-css-input"
                         className="block font-medium text-slate-700 dark:text-slate-200"
                       >
-                        <span className="block">{t("Custom CSS")}</span>
+                        <span className="block">{t('Custom CSS')}</span>
                         <span className="mt-1 block text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                      {t('CSS changes the page appearance. Leave empty to keep it unchanged.')}
+                          {t('CSS changes the page appearance. Leave empty to keep it unchanged.')}
                         </span>
                         <textarea
                           id="service-css-input"
                           rows={3}
                           value={customCss}
                           onChange={(event) => setCustomCss(event.target.value)}
-                          placeholder={t("/* Custom CSS (optional) */")}
+                          placeholder={t('/* Custom CSS (optional) */')}
                           data-testid="input-service-css"
                           className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3
                             py-2 font-mono text-[11px] font-normal text-slate-900
@@ -879,7 +885,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                         font-semibold text-white hover:bg-rose-500"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>{t("Confirm deletion")}</span>
+                      <span>{t('Confirm deletion')}</span>
                     </button>
                     <button
                       type="button"
@@ -888,7 +894,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                         text-slate-600 hover:bg-slate-100 dark:border-slate-700
                         dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      {t("Keep")}
+                      {t('Keep')}
                     </button>
                   </>
                 ) : (
@@ -914,7 +920,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                     dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <RotateCcw className="h-3.5 w-3.5 text-amber-500" />
-                  <span>{t("Reset session")}</span>
+                  <span>{t('Reset session')}</span>
                 </button>
               </div>
             ) : (
@@ -929,7 +935,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                   hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200
                   dark:hover:bg-slate-800"
               >
-                {t("Cancel")}
+                {t('Cancel')}
               </button>
               <button
                 type="submit"
@@ -940,7 +946,7 @@ export function ServiceCatalogModal(): React.ReactElement {
                 {existingService ? (
                   <>
                     <Save className="h-3.5 w-3.5" />
-                    <span>{t("Save changes")}</span>
+                    <span>{t('Save changes')}</span>
                   </>
                 ) : (
                   <>

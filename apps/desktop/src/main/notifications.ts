@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { Notification } from 'electron';
 import {
+  NotificationSoundId,
   AppConfig,
   AppSettings,
   BadgeCount,
@@ -31,6 +32,8 @@ export interface NotificationManagerOptions {
   onBadgesUpdated?: (badges: Record<string, BadgeCount>) => void;
   onNotificationNew?: (record: NotificationRecord) => void;
   onFocusService?: (workspaceId: string, serviceId: string) => void;
+  /** Asks the shell to play a synthesized per-app sound for a shown notification. */
+  onPlaySound?: (soundId: NotificationSoundId) => void;
 }
 
 /** Input payload for recording an incoming service notification. */
@@ -116,6 +119,8 @@ export class NotificationManager {
 
   private readonly onFocusService?: (workspaceId: string, serviceId: string) => void;
 
+  private readonly onPlaySound?: (soundId: NotificationSoundId) => void;
+
   private readonly badges: Record<string, BadgeCount> = {};
 
   private history: NotificationRecord[] = [];
@@ -135,6 +140,7 @@ export class NotificationManager {
     this.onBadgesUpdated = options.onBadgesUpdated;
     this.onNotificationNew = options.onNotificationNew;
     this.onFocusService = options.onFocusService;
+    this.onPlaySound = options.onPlaySound;
 
     if (this.historyFilePath) {
       this.loadFromDisk();
@@ -270,10 +276,16 @@ export class NotificationManager {
 
     const suppressed = isNotificationSuppressed(service, workspace, config.settings, nowMs);
     if (!suppressed && Notification.isSupported()) {
+      const soundId = service.notificationSound ?? 'default';
       const toast = new Notification({
         title: `${service.name} — ${title}`,
         body,
+        // A custom per-app sound replaces the Windows toast chime; "none" mutes it entirely.
+        silent: soundId !== 'default',
       });
+      if (soundId !== 'default' && soundId !== 'none') {
+        this.onPlaySound?.(soundId);
+      }
       toast.on('click', () => {
         this.onFocusService?.(service.workspaceId, service.id);
       });

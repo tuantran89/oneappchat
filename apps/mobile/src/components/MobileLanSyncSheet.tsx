@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { resolveEffectiveRecipe } from '@onechat/shared';
+import { renderRichText, useMobileT } from '../lib/i18n';
 import { formatBytes } from '../lib/mobileUtils';
 import { useMobileStore } from '../stores/useMobileStore';
 
@@ -37,6 +38,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
   const syncConfigFromPc = useMobileStore((s) => s.syncConfigFromPc);
   const pullShelfItemFromPc = useMobileStore((s) => s.pullShelfItemFromPc);
   const pushShelfItemToPc = useMobileStore((s) => s.pushShelfItemToPc);
+  const t = useMobileT();
 
   const [pairingInput, setPairingInput] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
@@ -72,7 +74,9 @@ export function MobileLanSyncSheet(): React.ReactElement {
       typeof navigator.mediaDevices.getUserMedia !== 'function'
     ) {
       setCameraError(
-        'Camera scanning is unavailable in this environment. Paste the Desktop pairing JSON below.',
+        t(
+          'Camera scanning is unavailable in this environment. Paste the Desktop pairing JSON below.',
+        ),
       );
       return;
     }
@@ -113,7 +117,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
     } catch {
       stopCamera();
       setCameraError(
-        'Camera permission was denied or no camera was found. Paste the pairing JSON below.',
+        t('Camera permission was denied or no camera was found. Paste the pairing JSON below.'),
       );
     }
   };
@@ -135,13 +139,13 @@ export function MobileLanSyncSheet(): React.ReactElement {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="PC LAN Sync"
+      aria-label={t('PC LAN Sync')}
       data-testid="sheet-lansync"
       className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
     >
       <button
         type="button"
-        aria-label="Close PC LAN Sync"
+        aria-label={t('Close PC LAN Sync')}
         onClick={() => {
           stopCamera();
           closeSheet();
@@ -162,10 +166,10 @@ export function MobileLanSyncSheet(): React.ReactElement {
             <Wifi className="h-4 w-4 text-blue-500" />
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                PC ↔ Android Local Wi-Fi Sync
+                {t('PC ↔ Android Local Wi-Fi Sync')}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Zero-cloud pinned TLS transfer for workspaces, snippets, and shelf files.
+                {t('Zero-cloud pinned TLS transfer for workspaces, snippets, and shelf files.')}
               </p>
             </div>
           </div>
@@ -175,7 +179,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
               stopCamera();
               closeSheet();
             }}
-            aria-label="Close LAN Sync sheet"
+            aria-label={t('Close LAN Sync sheet')}
             data-testid="btn-close-lansync"
             className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -189,7 +193,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-slate-800 dark:text-slate-100">
-                  Pair with Desktop OneChatApp
+                  {t('Pair with Desktop OneChatApp')}
                 </span>
                 <button
                   type="button"
@@ -201,12 +205,12 @@ export function MobileLanSyncSheet(): React.ReactElement {
                   {cameraActive ? (
                     <>
                       <CameraOff className="h-3.5 w-3.5" />
-                      <span>Stop Scanner</span>
+                      <span>{t('Stop Scanner')}</span>
                     </>
                   ) : (
                     <>
                       <Camera className="h-3.5 w-3.5" />
-                      <span>Scan QR Camera</span>
+                      <span>{t('Scan QR Camera')}</span>
                     </>
                   )}
                 </button>
@@ -224,7 +228,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                     className="pointer-events-none absolute inset-x-0 bottom-2 text-center
                       text-[11px] font-medium text-white/90"
                   >
-                    Point camera at Desktop LAN Sync QR code
+                    {t('Point camera at Desktop LAN Sync QR code')}
                   </div>
                 </div>
               )}
@@ -244,7 +248,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                   htmlFor="lan-pairing-json-input"
                   className="block font-medium text-slate-700 dark:text-slate-300"
                 >
-                  <span className="mb-1 block">Or paste Desktop Pairing JSON</span>
+                  <span className="mb-1 block">{t('Or paste Desktop Pairing JSON')}</span>
                   <textarea
                     id="lan-pairing-json-input"
                     rows={3}
@@ -265,7 +269,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                   className="w-full rounded-xl bg-blue-600 py-2.5 font-semibold text-white
                     disabled:opacity-50"
                 >
-                  {lanSession.busy ? 'Connecting...' : 'Connect to PC'}
+                  {lanSession.busy ? t('Connecting...') : t('Connect to PC')}
                 </button>
               </form>
             </div>
@@ -284,7 +288,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                       {lanSession.deviceName}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {`Pinned TLS • ${lanSession.activeHost ?? ''}`}
+                      {t('Pinned TLS • {host}', { host: lanSession.activeHost ?? '' })}
                     </p>
                   </div>
                 </div>
@@ -292,7 +296,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                   <button
                     type="button"
                     onClick={() => refreshLanRemoteShelf()}
-                    aria-label="Refresh PC shelf"
+                    aria-label={t('Refresh PC shelf')}
                     data-testid="btn-lan-refresh"
                     className="rounded-xl border border-slate-300 p-1.5 text-slate-700
                       dark:border-slate-700 dark:text-slate-200"
@@ -302,13 +306,13 @@ export function MobileLanSyncSheet(): React.ReactElement {
                   <button
                     type="button"
                     onClick={() => disconnectLan()}
-                    aria-label="Disconnect from PC"
+                    aria-label={t('Disconnect from PC')}
                     data-testid="btn-lan-disconnect"
                     className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30
                       px-2.5 py-1.5 font-medium text-rose-600 dark:text-rose-400"
                   >
                     <Unplug className="h-3.5 w-3.5" />
-                    <span>Disconnect</span>
+                    <span>{t('Disconnect')}</span>
                   </button>
                 </div>
               </div>
@@ -323,7 +327,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                   px-4 py-3 font-semibold text-white shadow active:scale-95 disabled:opacity-50"
               >
                 <RefreshCw className="h-4 w-4" />
-                <span>Sync Workspaces & Snippets from PC</span>
+                <span>{t('Sync Workspaces & Snippets from PC')}</span>
               </button>
 
               {/* Approve Desktop Login from This Phone */}
@@ -334,7 +338,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
                     <MonitorSmartphone className="h-4 w-4 text-indigo-500" />
-                    <span>Approve Desktop Login from This Phone</span>
+                    <span>{t('Approve Desktop Login from This Phone')}</span>
                   </div>
                   <button
                     type="button"
@@ -347,14 +351,19 @@ export function MobileLanSyncSheet(): React.ReactElement {
                       dark:text-indigo-300"
                   >
                     <RefreshCw className="h-3 w-3" />
-                    <span>{lanRemoteServices.length > 0 ? 'Refresh' : 'Load PC Services'}</span>
+                    <span>
+                      {lanRemoteServices.length > 0 ? t('Refresh') : t('Load PC Services')}
+                    </span>
                   </button>
                 </div>
 
                 {lanRemoteServices.length === 0 ? (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Tap <strong>Load PC Services</strong> to fetch Desktop chats and approve PC
-                    logins using the apps installed on this phone.
+                    {renderRichText(
+                      t(
+                        'Tap **Load PC Services** to fetch Desktop chats and approve PC logins using the apps installed on this phone.',
+                      ),
+                    )}
                   </p>
                 ) : (
                   <div className="space-y-1.5">
@@ -389,7 +398,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                               active:scale-95 disabled:opacity-50"
                           >
                             <Link2 className="h-3 w-3" />
-                            <span>Link via Phone App</span>
+                            <span>{t('Link via Phone App')}</span>
                           </button>
                         </div>
                       );
@@ -401,11 +410,11 @@ export function MobileLanSyncSheet(): React.ReactElement {
               {/* PC Remote Shared Shelf */}
               <div>
                 <h3 className="mb-2 font-semibold text-slate-800 dark:text-slate-200">
-                  {`PC Shared Shelf (${lanSession.remoteShelfItems.length})`}
+                  {t('PC Shared Shelf ({count})', { count: lanSession.remoteShelfItems.length })}
                 </h3>
                 {lanSession.remoteShelfItems.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-slate-300 p-3 text-center text-[11px] text-slate-500 dark:border-slate-700">
-                    No files currently staged on your PC Shared Shelf.
+                    {t('No files currently staged on your PC Shared Shelf.')}
                   </p>
                 ) : (
                   <div data-testid="lan-remote-shelf-list" className="space-y-2">
@@ -433,7 +442,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                             bg-emerald-600 px-2.5 py-1.5 font-semibold text-white active:scale-95"
                         >
                           <ArrowDownToLine className="h-3.5 w-3.5" />
-                          <span>Pull to Phone</span>
+                          <span>{t('Pull to Phone')}</span>
                         </button>
                       </div>
                     ))}
@@ -444,11 +453,11 @@ export function MobileLanSyncSheet(): React.ReactElement {
               {/* Local Phone Shared Shelf -> Push to PC */}
               <div>
                 <h3 className="mb-2 font-semibold text-slate-800 dark:text-slate-200">
-                  {`Phone Shared Shelf (${shelfItems.length})`}
+                  {t('Phone Shared Shelf ({count})', { count: shelfItems.length })}
                 </h3>
                 {shelfItems.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-slate-300 p-3 text-center text-[11px] text-slate-500 dark:border-slate-700">
-                    Stage photos or files in your Phone Shelf to send them to your PC.
+                    {t('Stage photos or files in your Phone Shelf to send them to your PC.')}
                   </p>
                 ) : (
                   <div data-testid="lan-local-shelf-list" className="space-y-2">
@@ -476,7 +485,7 @@ export function MobileLanSyncSheet(): React.ReactElement {
                             bg-indigo-600 px-2.5 py-1.5 font-semibold text-white active:scale-95"
                         >
                           <ArrowUpFromLine className="h-3.5 w-3.5" />
-                          <span>Send to PC</span>
+                          <span>{t('Send to PC')}</span>
                         </button>
                       </div>
                     ))}

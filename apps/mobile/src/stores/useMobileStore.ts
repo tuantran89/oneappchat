@@ -38,6 +38,7 @@ import {
   hasQrDecoderOverride,
   parseLanPairingInput,
 } from '../lib/mobileUtils';
+import { detectMobileLanguage, translate, type MobileLanguage } from '../lib/i18nCore';
 
 /**
  * Active bottom sheet or modal overlay identifier in the mobile shell.
@@ -125,9 +126,11 @@ export interface MobileStoreState {
   lastPhoneLinkOutcome: PhoneLinkActionOutcome | null;
   lanRemoteServices: ServiceInstance[];
   toastMessage: string | null;
+  language: MobileLanguage;
 
   init: () => Promise<Unsubscribe>;
   showToast: (message: string | null) => void;
+  setLanguage: (language: MobileLanguage) => void;
 
   // Sheets & overlays
   openSheet: (
@@ -287,6 +290,30 @@ export function isMobileOverlayOpen(
  * `MobileDisplayMode` adaptation, Shared Media Shelf arming, PC LAN Sync,
  * biometric/PIN lock, and native `OneChatEngine` WebView pooling.
  */
+const MOBILE_LANGUAGE_STORAGE_KEY = 'onechat.mobile.language';
+
+function readPersistedMobileLanguage(): MobileLanguage | null {
+  try {
+    const stored =
+      typeof window !== 'undefined'
+        ? window.localStorage?.getItem(MOBILE_LANGUAGE_STORAGE_KEY)
+        : null;
+    return stored === 'en' || stored === 'vi' ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistMobileLanguage(language: MobileLanguage): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(MOBILE_LANGUAGE_STORAGE_KEY, language);
+    }
+  } catch {
+    // Storage may be unavailable (private mode / quota); keep the in-memory choice.
+  }
+}
+
 export const useMobileStore = create<MobileStoreState>((set, get) => {
   const syncNativeViews = async (nextConfig: AppConfig): Promise<void> => {
     const engine = getMobileEngine();
@@ -342,9 +369,15 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     lastPhoneLinkOutcome: null,
     lanRemoteServices: [],
     toastMessage: null,
+    language: readPersistedMobileLanguage() ?? detectMobileLanguage(),
 
     showToast(message) {
       set({ toastMessage: message });
+    },
+
+    setLanguage(language) {
+      persistMobileLanguage(language);
+      set({ language });
     },
 
     async init() {
@@ -564,7 +597,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       };
       set({ showFocusChatList: false });
       await persistConfig(nextConfig, true);
-      set({ toastMessage: `Created workspace "${newWs.name}"` });
+      set({
+        toastMessage: translate(get().language, 'Created workspace "{name}"', { name: newWs.name }),
+      });
     },
 
     async deleteWorkspace(workspaceId) {
@@ -659,7 +694,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       };
       set({ showFocusChatList: false });
       await persistConfig(nextConfig, true);
-      set({ toastMessage: `Added ${newService.name}` });
+      set({ toastMessage: translate(get().language, 'Added {name}', { name: newService.name }) });
     },
 
     async updateService(serviceId, patch) {
@@ -706,7 +741,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         },
         true,
       );
-      set({ toastMessage: `Removed ${target.name}` });
+      set({ toastMessage: translate(get().language, 'Removed {name}', { name: target.name }) });
     },
 
     async cycleActiveServiceDisplayMode() {
@@ -736,7 +771,12 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         mode,
         showFocusChatList: false,
       });
-      set({ toastMessage: `Mode: ${getDisplayModeLabel(mode)}` });
+      const { language } = get();
+      set({
+        toastMessage: translate(language, 'Mode: {mode}', {
+          mode: translate(language, getDisplayModeLabel(mode)),
+        }),
+      });
     },
 
     async toggleFocusChatList() {
@@ -864,7 +904,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       await persistConfig(nextConfig, false);
       set({
         overflowMenuOpen: false,
-        toastMessage: nextMuted ? `Muted ${target.name}` : `Unmuted ${target.name}`,
+        toastMessage: translate(get().language, nextMuted ? 'Muted {name}' : 'Unmuted {name}', {
+          name: target.name,
+        }),
       });
       await pushOverlayFlag();
     },
@@ -1028,7 +1070,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           error: null,
         },
         lanRemoteServices: remoteServices,
-        toastMessage: `Connected to ${pingRes.deviceName ?? pairing.deviceName}`,
+        toastMessage: translate(get().language, 'Connected to {name}', {
+          name: pingRes.deviceName ?? pairing.deviceName,
+        }),
       });
       return true;
     },
@@ -1151,7 +1195,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         shelfItems: localShelf.items,
         armedShelfItemId: localShelf.armedItemId,
         lanSession: { ...prev.lanSession, busy: false, error: null },
-        toastMessage: `Pulled ${res.item?.fileName ?? 'file'} to Phone Shelf`,
+        toastMessage: translate(get().language, 'Pulled {name} to Phone Shelf', {
+          name: res.item?.fileName ?? 'file',
+        }),
       }));
       return true;
     },
@@ -1891,11 +1937,13 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
     async setBackgroundSync(enabled) {
       const res = await getMobileEngine().setBackgroundSync({ enabled });
+      let toastMessage = 'Background sync is only available on the Sideload APK flavor.';
+      if (res.ok) {
+        toastMessage = res.enabled ? 'Background sync enabled' : 'Background sync disabled';
+      }
       set((prev) => ({
         runtimeInfo: { ...prev.runtimeInfo, backgroundSyncEnabled: res.enabled },
-        toastMessage: res.ok
-          ? `Background sync ${res.enabled ? 'enabled' : 'disabled'}`
-          : 'Background sync is only available on the Sideload APK flavor.',
+        toastMessage,
       }));
     },
 
