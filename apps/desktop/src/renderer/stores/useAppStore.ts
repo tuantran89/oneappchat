@@ -39,8 +39,12 @@ import {
   type Workspace,
   type WorkspaceFocusOverride,
   type WorkspaceSchedule,
+  type ServiceLoadFailureInfo,
+  type ServiceLoadPhaseId,
 } from '@onechat/shared';
 import { getBridge } from '../lib/bridge';
+import { assignServiceToPane, resolveTargetServiceId, type PaneSlot } from '../lib/panes';
+import { playNotificationSound } from '../lib/sounds';
 import { translate, type TranslationKey } from '../lib/translations';
 import { clampZoomFactor, computeDndUntil, createId, stepZoomFactor } from '../lib/utils';
 
@@ -53,8 +57,9 @@ export type ModalType =
   | 'phoneLink'
   | 'broadcastMedia'
   | 'displayMediaPicker'
+  | 'onboarding'
   | null;
-export type SettingsTabType = 'security' | 'general' | 'backup';
+export type SettingsTabType = 'security' | 'general' | 'notifications' | 'backup';
 export type RendererShortcutCommand =
   ShortcutCommand | 'toggle-privacy-blur' | `switch-service:${number}`;
 
@@ -92,7 +97,19 @@ export interface AppStoreState {
   downloads: DownloadRecord[];
   serviceMetrics: ServiceMetricsMap;
   serviceLoadErrors: Record<string, boolean>;
+  /** Classified reason for each failed service load (shown on the pane error card). */
+  serviceLoadErrorReasons: Record<string, ServiceLoadFailureInfo>;
   loadingServiceIds: Record<string, boolean>;
+  /** Latest coarse page-load phase per service, driving the pane progress bar. */
+  serviceLoadPhases: Record<string, ServiceLoadPhaseId>;
+  /** Service id of the pane the user last clicked; toolbar actions target it while visible. */
+  focusedServiceId: string | null;
+  /** True while the shell reports no network connection. */
+  isOffline: boolean;
+  /** Service being dragged from the sidebar onto a pane drop zone. */
+  draggingServiceId: string | null;
+  /** Per-service time of the last direct unread increase (drives the sidebar nudge). */
+  badgePulseAt: Record<string, number>;
   originPermissions: OriginPermissionRecord[];
   updaterStatus: UpdaterStatus | null;
   lanStatus: LanSyncStatus;
@@ -117,6 +134,7 @@ export interface AppStoreState {
   isAddWorkspaceOpen: boolean;
   isLayoutPopoverOpen: boolean;
   isSidebarMoreOpen: boolean;
+  isToolbarMoreOpen: boolean;
   editingServiceId: string | null;
   findBarOpen: boolean;
   findQuery: string;
@@ -124,6 +142,16 @@ export interface AppStoreState {
 
   init: () => Promise<() => void>;
   showToast: (message: string | null) => void;
+
+  // Pane focus, connectivity and layout helpers
+  setFocusedPane: (serviceId: string | null) => void;
+  setDraggingService: (serviceId: string | null) => void;
+  getTargetServiceId: () => string | null;
+  setOffline: (offline: boolean) => Promise<void>;
+  assignServiceToPane: (serviceId: string, pane: PaneSlot) => Promise<void>;
+  resetSplitRatio: (target: 'primary' | 'secondary') => Promise<void>;
+  reorderWorkspaces: (orderedIds: string[]) => Promise<void>;
+  completeOnboarding: (input: { language: 'en' | 'vi'; recipeIds: RecipeId[] }) => Promise<void>;
 
   // Workspace actions
   switchWorkspace: (workspaceId: string) => Promise<void>;
@@ -186,6 +214,7 @@ export interface AppStoreState {
   setAddWorkspaceOpen: (open: boolean) => void;
   setLayoutPopoverOpen: (open: boolean) => void;
   setSidebarMoreOpen: (open: boolean) => void;
+  setToolbarMoreOpen: (open: boolean) => void;
   closeAllPopovers: () => void;
 
   // DND, Settings & Backup
@@ -352,7 +381,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     downloads: [],
     serviceMetrics: {},
     serviceLoadErrors: {},
+    serviceLoadErrorReasons: {},
     loadingServiceIds: {},
+    serviceLoadPhases: {},
+    focusedServiceId: null,
+    draggingServiceId: null,
+    isOffline: typeof navigator !== 'undefined' && navigator.onLine === false,
+    badgePulseAt: {},
     originPermissions: [],
     updaterStatus: null,
     lanStatus: DEFAULT_LAN_STATUS,
@@ -377,6 +412,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     isAddWorkspaceOpen: false,
     isLayoutPopoverOpen: false,
     isSidebarMoreOpen: false,
+    isToolbarMoreOpen: false,
     editingServiceId: null,
     findBarOpen: false,
     findQuery: '',
@@ -438,7 +474,18 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       });
 
       const unsubs = [
-        bridge.events.onBadgesUpdated((badges) => set({ badges })),
+        bridge.events.onBadgesUpdated((badges) =>
+          set((state) => {
+            const now = Date.now();
+            let { badgePulseAt } = state;
+            Object.entries(badges).forEach(([serviceId, count]) => {
+              if (count.direct > (state.badges[serviceId]?.direct ?? 0)) {
+                badgePulseAt = { ...badgePulseAt, [serviceId]: now };
+              }
+            });
+            return { badges, badgePulseAt };
+          }),
+        ),
         bridge.events.onHibernationChanged((hibernatedMap) => {
           const ids = Object.entries(hibernatedMap)
             .filter(([, asleep]) => asleep)
@@ -465,15 +512,20 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
       if (bridge.events.onServiceLoadFailureChanged) {
         unsubs.push(
-          bridge.events.onServiceLoadFailureChanged(({ serviceId, failed }) => {
+          bridge.events.onServiceLoadFailureChanged(({ serviceId, failed, reason }) => {
             set((state) => {
               const serviceLoadErrors = { ...state.serviceLoadErrors };
+              const serviceLoadErrorReasons = { ...state.serviceLoadErrorReasons };
               if (failed) {
                 serviceLoadErrors[serviceId] = true;
+                if (reason) {
+                  serviceLoadErrorReasons[serviceId] = reason;
+                }
               } else {
                 delete serviceLoadErrors[serviceId];
+                delete serviceLoadErrorReasons[serviceId];
               }
-              return { serviceLoadErrors };
+              return { serviceLoadErrors, serviceLoadErrorReasons };
             });
           }),
         );
@@ -535,6 +587,64 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         );
       }
 
+      if (bridge.events.onServiceLoadPhase) {
+        unsubs.push(
+          bridge.events.onServiceLoadPhase(({ serviceId, phase }) => {
+            set((state) =>
+              state.serviceLoadPhases[serviceId] === phase
+                ? state
+                : { serviceLoadPhases: { ...state.serviceLoadPhases, [serviceId]: phase } },
+            );
+          }),
+        );
+      }
+
+      if (bridge.events.onPaneFocused) {
+        unsubs.push(
+          bridge.events.onPaneFocused(({ serviceId }) => {
+            get().setFocusedPane(serviceId);
+          }),
+        );
+      }
+
+      if (bridge.events.onServiceIconUpdated) {
+        unsubs.push(
+          bridge.events.onServiceIconUpdated(({ serviceId, iconDataUrl }) => {
+            set((state) => ({
+              config: {
+                ...state.config,
+                services: state.config.services.map((svc) =>
+                  svc.id === serviceId ? { ...svc, iconDataUrl } : svc,
+                ),
+              },
+            }));
+          }),
+        );
+      }
+
+      if (bridge.events.onPlaySound) {
+        unsubs.push(
+          bridge.events.onPlaySound(({ soundId }) => {
+            playNotificationSound(soundId);
+          }),
+        );
+      }
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        const handleOnline = (): void => {
+          get().setOffline(false);
+        };
+        const handleOffline = (): void => {
+          get().setOffline(true);
+        };
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
+        unsubs.push(() => {
+          window.removeEventListener('online', handleOnline);
+          window.removeEventListener('offline', handleOffline);
+        });
+      }
+
       if (bridge.events.onServiceFocused) {
         unsubs.push(
           bridge.events.onServiceFocused(({ workspaceId, serviceId }) => {
@@ -586,11 +696,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
                   : refreshed;
                 set({
                   config: nextConfig,
-                  toastMessage: localize("Opened link in OneChatApp."),
+                  toastMessage: localize('Opened link in OneChatApp.'),
                 });
               })
               .catch(() => {
-                set({ toastMessage: localize("Opened link in OneChatApp.") });
+                set({ toastMessage: localize('Opened link in OneChatApp.') });
               });
           }),
         );
@@ -607,6 +717,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
               isAddWorkspaceOpen: false,
               isLayoutPopoverOpen: false,
               isSidebarMoreOpen: false,
+              isToolbarMoreOpen: false,
             });
             get().syncOverlayState();
           }),
@@ -694,7 +805,144 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         ...config,
         activeWorkspaceId: workspaceId,
       };
+      set({ focusedServiceId: null });
       await persistConfig(nextConfig, true);
+    },
+
+    setFocusedPane(serviceId) {
+      if (get().focusedServiceId !== serviceId) {
+        set({ focusedServiceId: serviceId });
+      }
+    },
+
+    setDraggingService(serviceId) {
+      if (get().draggingServiceId !== serviceId) {
+        set({ draggingServiceId: serviceId });
+      }
+    },
+
+    getTargetServiceId() {
+      const { config, focusedServiceId } = get();
+      return resolveTargetServiceId(config, focusedServiceId);
+    },
+
+    async setOffline(offline) {
+      const wasOffline = get().isOffline;
+      if (wasOffline === offline) {
+        return;
+      }
+      set({ isOffline: offline });
+      if (!offline && get().config.settings.autoReloadOnReconnect !== false) {
+        const reloaded = (await getBridge().views.reloadFailed?.()) ?? [];
+        if (reloaded.length > 0) {
+          set({ toastMessage: localize('Back online. Reloading apps that failed to load.') });
+        }
+      }
+    },
+
+    async assignServiceToPane(serviceId, pane) {
+      const { config } = get();
+      const activeWs = getActiveWorkspace(config);
+      const service = config.services.find((svc) => svc.id === serviceId);
+      if (!activeWs || !service || service.workspaceId !== activeWs.id) {
+        return;
+      }
+      const updated = assignServiceToPane(activeWs, serviceId, pane);
+      if (updated === activeWs) {
+        return;
+      }
+      set({ focusedServiceId: serviceId });
+      await persistConfig(
+        {
+          ...config,
+          settings: config.settings.splitHintDismissed
+            ? config.settings
+            : { ...config.settings, splitHintDismissed: true },
+          workspaces: config.workspaces.map((ws) => (ws.id === activeWs.id ? updated : ws)),
+        },
+        true,
+      );
+    },
+
+    async resetSplitRatio(target) {
+      if (target === 'primary') {
+        await get().setSplitRatio(0.5);
+      } else {
+        await get().setSecondarySplitRatio(0.5);
+      }
+    },
+
+    async reorderWorkspaces(orderedIds) {
+      const { config } = get();
+      const rank = new Map<string, number>();
+      orderedIds.forEach((id, idx) => rank.set(id, idx));
+      const sorted = [...config.workspaces].sort((a, b) => {
+        const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+        const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+        return ra !== rb ? ra - rb : a.order - b.order;
+      });
+      const changed = sorted.some((ws, idx) => ws.order !== idx);
+      if (!changed) {
+        return;
+      }
+      const orderMap = new Map(sorted.map((ws, idx) => [ws.id, idx]));
+      await persistConfig({
+        ...config,
+        workspaces: config.workspaces.map((ws) => ({
+          ...ws,
+          order: orderMap.get(ws.id) ?? ws.order,
+        })),
+      });
+    },
+
+    async completeOnboarding({ language, recipeIds }) {
+      const { config } = get();
+      const activeWs = getActiveWorkspace(config) ?? config.workspaces[0];
+      const now = new Date().toISOString();
+      const existingRecipeIds = new Set(
+        config.services
+          .filter((svc) => svc.workspaceId === activeWs?.id)
+          .map((svc) => svc.recipeId),
+      );
+      const wsServiceCount = config.services.filter(
+        (svc) => svc.workspaceId === activeWs?.id,
+      ).length;
+      const added: ServiceInstance[] = activeWs
+        ? recipeIds
+            .filter((recipeId) => !existingRecipeIds.has(recipeId))
+            .map((recipeId, index) => {
+              const recipe = getRecipe(recipeId);
+              return {
+                id: createId('svc'),
+                workspaceId: activeWs.id,
+                recipeId,
+                name: recipe.name,
+                url: recipe.defaultUrl,
+                customCss: '',
+                isMuted: false,
+                audioMuted: false,
+                zoomFactor: 1,
+                hibernationMinutes: recipe.defaultHibernationMinutes,
+                order: wsServiceCount + index,
+                createdAt: now,
+              };
+            })
+        : [];
+      const services = [...config.services, ...added];
+      const workspaces = config.workspaces.map((ws) =>
+        ws.id === activeWs?.id && !ws.activeServiceId && added[0]
+          ? { ...ws, activeServiceId: added[0].id }
+          : ws,
+      );
+      await persistConfig(
+        {
+          ...config,
+          services,
+          workspaces,
+          settings: { ...config.settings, language, onboardingCompleted: true },
+        },
+        true,
+      );
     },
 
     async addWorkspace(name, icon) {
@@ -1070,7 +1318,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const wsServices = getWorkspaceServices(config, activeWs.id);
       const candidate = wsServices.find((svc) => svc.id !== activeWs.activeServiceId);
       if (!candidate) {
-        set({ toastMessage: localize("Add at least two apps to this workspace to use split view.") });
+        set({
+          toastMessage: localize('Add at least two apps to this workspace to use split view.'),
+        });
         return;
       }
       await get().setSplitService(candidate.id);
@@ -1231,7 +1481,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         existingSecondary ?? wsServices.find((svc) => svc.id !== primaryId)?.id ?? null;
 
       if (!primaryId || !nextSecondary) {
-        set({ toastMessage: localize("Add at least two apps to this workspace for a two-pane layout.") });
+        set({
+          toastMessage: localize('Add at least two apps to this workspace for a two-pane layout.'),
+        });
         return;
       }
 
@@ -1270,7 +1522,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         null;
 
       if (!nextTertiary) {
-        set({ toastMessage: localize("Add at least three apps to this workspace for a three-pane layout.") });
+        set({
+          toastMessage: localize(
+            'Add at least three apps to this workspace for a three-pane layout.',
+          ),
+        });
         return;
       }
 
@@ -1364,7 +1620,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     async resetServiceSession(serviceId) {
       await getBridge().views.resetSession(serviceId);
-      set({ toastMessage: localize("Session cleared. Please sign in again.") });
+      set({ toastMessage: localize('Session cleared. Please sign in again.') });
     },
 
     async hibernateService(serviceId) {
@@ -1430,37 +1686,37 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     setFindQuery(query) {
       set({ findQuery: query });
-      const activeWs = getActiveWorkspace(get().config);
-      if (!activeWs?.activeServiceId) {
+      const targetId = get().getTargetServiceId();
+      if (!targetId) {
         return;
       }
       if (query.trim()) {
-        getBridge().views.findInPage(activeWs.activeServiceId, query, {
+        getBridge().views.findInPage(targetId, query, {
           forward: true,
           findNext: false,
         });
       } else {
-        getBridge().views.stopFindInPage(activeWs.activeServiceId);
+        getBridge().views.stopFindInPage(targetId);
       }
     },
 
     async findNext(forward = true) {
-      const { config, findQuery } = get();
-      const activeWs = getActiveWorkspace(config);
-      if (!activeWs?.activeServiceId || !findQuery.trim()) {
+      const { findQuery } = get();
+      const targetId = get().getTargetServiceId();
+      if (!targetId || !findQuery.trim()) {
         return;
       }
-      await getBridge().views.findInPage(activeWs.activeServiceId, findQuery, {
+      await getBridge().views.findInPage(targetId, findQuery, {
         forward,
         findNext: true,
       });
     },
 
     async stopFind() {
-      const activeWs = getActiveWorkspace(get().config);
+      const targetId = get().getTargetServiceId();
       set({ findQuery: '' });
-      if (activeWs?.activeServiceId) {
-        await getBridge().views.stopFindInPage(activeWs.activeServiceId);
+      if (targetId) {
+        await getBridge().views.stopFindInPage(targetId);
       }
     },
 
@@ -1472,6 +1728,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isAddWorkspaceOpen: false,
         isLayoutPopoverOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
       }));
       get().syncOverlayState();
     },
@@ -1484,6 +1741,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isAddWorkspaceOpen: false,
         isLayoutPopoverOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
       });
       get().syncOverlayState();
     },
@@ -1503,6 +1761,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isAddWorkspaceOpen: false,
         isLayoutPopoverOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
       }));
       get().syncOverlayState();
     },
@@ -1517,6 +1776,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isAddWorkspaceOpen: false,
         isLayoutPopoverOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
       });
       get().syncOverlayState();
     },
@@ -1569,6 +1829,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isAddWorkspaceOpen: false,
         isLayoutPopoverOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
       });
       get().syncOverlayState();
     },
@@ -1579,6 +1840,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isAddWorkspaceOpen: false,
         isLayoutPopoverOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
         contextMenuServiceId: null,
       });
       get().syncOverlayState();
@@ -1590,6 +1852,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         workspacePopoverId: null,
         isLayoutPopoverOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
         contextMenuServiceId: null,
       });
       get().syncOverlayState();
@@ -1601,6 +1864,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         workspacePopoverId: null,
         isAddWorkspaceOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
         contextMenuServiceId: null,
       });
       get().syncOverlayState();
@@ -1609,6 +1873,19 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     setSidebarMoreOpen(open) {
       set({
         isSidebarMoreOpen: open,
+        workspacePopoverId: null,
+        isAddWorkspaceOpen: false,
+        isLayoutPopoverOpen: false,
+        contextMenuServiceId: null,
+        isToolbarMoreOpen: false,
+      });
+      get().syncOverlayState();
+    },
+
+    setToolbarMoreOpen(open) {
+      set({
+        isToolbarMoreOpen: open,
+        isSidebarMoreOpen: false,
         workspacePopoverId: null,
         isAddWorkspaceOpen: false,
         isLayoutPopoverOpen: false,
@@ -1624,6 +1901,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isAddWorkspaceOpen: false,
         isLayoutPopoverOpen: false,
         isSidebarMoreOpen: false,
+        isToolbarMoreOpen: false,
       });
       get().syncOverlayState();
     },
@@ -1663,7 +1941,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     async exportBackup() {
       const result = await getBridge().config.exportBackup();
       if (result.ok) {
-        set({ toastMessage: localize("Backup exported securely. The PIN was excluded.") });
+        set({ toastMessage: localize('Backup exported securely. The PIN was excluded.') });
       }
       return result;
     },
@@ -1689,7 +1967,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const result = await getBridge().security.setPin(pin);
       if (result.ok) {
         const refreshed = await getBridge().config.get();
-        set({ config: refreshed, toastMessage: localize("App lock PIN enabled.") });
+        set({ config: refreshed, toastMessage: localize('App lock PIN enabled.') });
       }
       return result.ok;
     },
@@ -1698,7 +1976,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const result = await getBridge().security.disablePin(currentPin);
       if (result.ok) {
         const refreshed = await getBridge().config.get();
-        set({ config: refreshed, isLocked: false, toastMessage: localize("App lock PIN disabled.") });
+        set({
+          config: refreshed,
+          isLocked: false,
+          toastMessage: localize('App lock PIN disabled.'),
+        });
         await get().syncOverlayState();
       }
       return result.ok;
@@ -1717,7 +1999,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const { config } = get();
       if (!config.settings.appLockEnabled) {
         get().openModal('settings');
-        set({ toastMessage: localize("Set an app lock PIN in Settings first.") });
+        set({ toastMessage: localize('Set an app lock PIN in Settings first.') });
         return;
       }
       await getBridge().security.lockNow();
@@ -1747,7 +2029,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       await bridge.permissions.clear();
       set({
         originPermissions: [],
-        toastMessage: localize("Cleared all saved site permissions."),
+        toastMessage: localize('Cleared all saved site permissions.'),
       });
     },
 
@@ -1785,7 +2067,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       if (addedCount === 1) {
         toastMessage = localize('Added a file to the shelf.');
       } else if (addedCount > 1) {
-        toastMessage = localize('Added {count} files to the shelf.').replace('{count}', String(addedCount));
+        toastMessage = localize('Added {count} files to the shelf.').replace(
+          '{count}',
+          String(addedCount),
+        );
       }
       set({ shelfItems: items, toastMessage });
     },
@@ -1793,7 +2078,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     async copyShelfItem(itemId) {
       const result = await getBridge().shelf.copyToClipboard(itemId);
       if (result.ok) {
-        set({ toastMessage: localize("Copied to the clipboard. Press Ctrl+V to paste.") });
+        set({ toastMessage: localize('Copied to the clipboard. Press Ctrl+V to paste.') });
       }
       return result.ok;
     },
@@ -1834,7 +2119,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const bridge = getBridge();
       const captured = await bridge.shelf.captureClipboard?.();
       if (!captured) {
-        set({ toastMessage: localize("No image found on the clipboard.") });
+        set({ toastMessage: localize('No image found on the clipboard.') });
         return;
       }
       set((state) => ({
@@ -1864,9 +2149,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           ok: false,
           deliveredServiceIds: [],
           failedServiceIds: [...serviceIds],
-          error: localize("Adding a file to multiple drafts is unavailable."),
+          error: localize('Adding a file to multiple drafts is unavailable.'),
         };
-        set({ toastMessage: fallback.error ?? localize("Could not add the file to multiple drafts.") });
+        set({
+          toastMessage: fallback.error ?? localize('Could not add the file to multiple drafts.'),
+        });
         return fallback;
       }
       set({ activeDrawer: null, activeModal: null, broadcastShelfItem: null });
@@ -1924,7 +2211,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           username: null,
           linkedServiceId: null,
           lastSyncAt: null,
-          error: localize("API connectors are unavailable."),
+          error: localize('API connectors are unavailable.'),
           authStep: 'none',
         };
         return unavailable;
@@ -1954,8 +2241,11 @@ export const useAppStore = create<AppStoreState>((set, get) => {
               ? localize('Connected to {connector}.').replace('{connector}', connectorId)
               : (status.error ??
                 (status.authStep && status.authStep !== 'none'
-                  ? localize("Complete the authentication step.")
-                  : localize('Could not connect to {connector}.').replace('{connector}', connectorId))),
+                  ? localize('Complete the authentication step.')
+                  : localize('Could not connect to {connector}.').replace(
+                      '{connector}',
+                      connectorId,
+                    ))),
         };
       });
       if (status.state === 'connected' && threads.length > 0 && !get().activeNativeChatId) {
@@ -1974,7 +2264,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           username: null,
           linkedServiceId: null,
           lastSyncAt: null,
-          error: localize("Multi-step authentication is unavailable."),
+          error: localize('Multi-step authentication is unavailable.'),
           authStep: 'none',
         };
       }
@@ -2027,7 +2317,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           activeNativeChatId: clearingActive ? null : state.activeNativeChatId,
           activeNativeConnectorId: clearingActive ? null : state.activeNativeConnectorId,
           nativeMessages: clearingActive ? [] : state.nativeMessages,
-          toastMessage: localize('Disconnected from {connector}.').replace('{connector}', connectorId),
+          toastMessage: localize('Disconnected from {connector}.').replace(
+            '{connector}',
+            connectorId,
+          ),
         };
       });
     },
@@ -2075,7 +2368,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           nativeMessages: messages,
         });
       } else {
-        set({ toastMessage: result.error ?? localize("Could not send the message.") });
+        set({ toastMessage: result.error ?? localize('Could not send the message.') });
       }
       return result.ok;
     },
@@ -2206,9 +2499,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     },
 
     async insertSnippet(content) {
-      const activeWs = getActiveWorkspace(get().config);
-      if (!activeWs?.activeServiceId) return;
-      const serviceId = activeWs.activeServiceId;
+      const serviceId = get().getTargetServiceId();
+      if (!serviceId) return;
       set({ activeDrawer: null, activeModal: null });
       await get().syncOverlayState();
       const ok = await getBridge().views.insertText(serviceId, content);
@@ -2242,16 +2534,20 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         isAddWorkspaceOpen,
         isLayoutPopoverOpen,
         isSidebarMoreOpen,
+        isToolbarMoreOpen,
         isLocked,
         isPrivacyBlurred,
+        draggingServiceId,
       } = get();
       const overlayActive =
+        draggingServiceId !== null ||
         activeModal !== null ||
         contextMenuServiceId !== null ||
         workspacePopoverId !== null ||
         isAddWorkspaceOpen ||
         isLayoutPopoverOpen ||
         isSidebarMoreOpen ||
+        isToolbarMoreOpen ||
         isLocked ||
         isPrivacyBlurred;
 
@@ -2360,9 +2656,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         return;
       }
       if (command === 'zoom-in' || command === 'zoom-out' || command === 'zoom-reset') {
-        const activeWs = getActiveWorkspace(state.config);
-        const activeService = activeWs?.activeServiceId
-          ? state.config.services.find((svc) => svc.id === activeWs.activeServiceId)
+        const targetId = state.getTargetServiceId();
+        const activeService = targetId
+          ? state.config.services.find((svc) => svc.id === targetId)
           : null;
         if (!activeService) {
           return;
@@ -2386,9 +2682,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         return;
       }
       if (command === 'reload-service') {
-        const activeWs = getActiveWorkspace(state.config);
-        if (activeWs?.activeServiceId) {
-          await state.reloadService(activeWs.activeServiceId, false);
+        const targetId = state.getTargetServiceId();
+        if (targetId) {
+          await state.reloadService(targetId, false);
         }
         return;
       }

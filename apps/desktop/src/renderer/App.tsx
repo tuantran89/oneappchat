@@ -15,6 +15,9 @@ import { PhoneLinkModal } from './components/PhoneLinkModal';
 import { BroadcastMediaModal } from './components/BroadcastMediaModal';
 import { DisplayMediaPickerModal } from './components/DisplayMediaPickerModal';
 import { AppLockScreen, PrivacyBlurCover } from './components/PrivacyOverlays';
+import { OfflineBanner } from './components/OfflineBanner';
+import { OnboardingModal } from './components/OnboardingModal';
+import { Presence } from './components/Presence';
 import { useAppStore } from './stores/useAppStore';
 
 /**
@@ -33,6 +36,7 @@ export function App(): React.ReactElement {
   const isAddWorkspaceOpen = useAppStore((s) => s.isAddWorkspaceOpen);
   const isLayoutPopoverOpen = useAppStore((s) => s.isLayoutPopoverOpen);
   const isSidebarMoreOpen = useAppStore((s) => s.isSidebarMoreOpen);
+  const isToolbarMoreOpen = useAppStore((s) => s.isToolbarMoreOpen);
   const isLocked = useAppStore((s) => s.isLocked);
   const isPrivacyBlurred = useAppStore((s) => s.isPrivacyBlurred);
   const toastMessage = useAppStore((s) => s.toastMessage);
@@ -40,6 +44,18 @@ export function App(): React.ReactElement {
   const closeDrawer = useAppStore((s) => s.closeDrawer);
   const closeAllPopovers = useAppStore((s) => s.closeAllPopovers);
   const syncOverlayState = useAppStore((s) => s.syncOverlayState);
+  const draggingServiceId = useAppStore((s) => s.draggingServiceId);
+  const initialized = useAppStore((s) => s.initialized);
+  const onboardingPending = useAppStore((s) => s.config.settings.onboardingCompleted === false);
+  const openModal = useAppStore((s) => s.openModal);
+
+  // First run: greet new users with the welcome flow once the config has loaded.
+  useEffect(() => {
+    if (initialized && onboardingPending && !isLocked && activeModal === null) {
+      openModal('onboarding');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, onboardingPending, isLocked]);
   const handleShortcutCommand = useAppStore((s) => s.handleShortcutCommand);
 
   // Initialize IPC listeners & load persisted state
@@ -103,8 +119,10 @@ export function App(): React.ReactElement {
     isAddWorkspaceOpen,
     isLayoutPopoverOpen,
     isSidebarMoreOpen,
+    isToolbarMoreOpen,
     isLocked,
     isPrivacyBlurred,
+    draggingServiceId,
     syncOverlayState,
   ]);
 
@@ -126,6 +144,7 @@ export function App(): React.ReactElement {
           isAddWorkspaceOpen ||
           isLayoutPopoverOpen ||
           isSidebarMoreOpen ||
+          isToolbarMoreOpen ||
           contextMenuServiceId
         ) {
           closeAllPopovers();
@@ -240,6 +259,7 @@ export function App(): React.ReactElement {
     isAddWorkspaceOpen,
     isLayoutPopoverOpen,
     isSidebarMoreOpen,
+    isToolbarMoreOpen,
     workspacePopoverId,
   ]);
 
@@ -258,13 +278,14 @@ export function App(): React.ReactElement {
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <ContextToolbar />
+          <OfflineBanner />
 
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <ChatViewport />
 
-            {activeDrawer === 'shelf' && <SharedShelfDrawer />}
-            {isNotifDrawerOpen && <NotificationDrawer />}
-            {activeDrawer === 'snippets' && <SnippetsDrawer />}
+            <Presence show={activeDrawer === 'shelf'}>{() => <SharedShelfDrawer />}</Presence>
+            <Presence show={isNotifDrawerOpen}>{() => <NotificationDrawer />}</Presence>
+            <Presence show={activeDrawer === 'snippets'}>{() => <SnippetsDrawer />}</Presence>
           </div>
 
           <DownloadStatusBar />
@@ -272,25 +293,28 @@ export function App(): React.ReactElement {
       </div>
 
       {/* Transient Toast Banner */}
-      {toastMessage && (
-        <div
-          role="status"
-          data-testid="app-toast"
-          className="animate-toast-in fixed bottom-8 left-1/2 z-40 -translate-x-1/2 rounded-full
-            bg-slate-900/95 px-4 py-1.5 text-xs font-medium text-white shadow-lg dark:bg-slate-100
-            dark:text-slate-900"
-        >
-          {toastMessage}
-        </div>
-      )}
+      <Presence show={Boolean(toastMessage)}>
+        {() => (
+          <div
+            role="status"
+            data-testid="app-toast"
+            className="animate-toast-in fixed bottom-8 left-1/2 z-40 -translate-x-1/2 rounded-full
+              bg-slate-900/95 px-4 py-1.5 text-xs font-medium text-white shadow-lg dark:bg-slate-100
+              dark:text-slate-900"
+          >
+            {toastMessage}
+          </div>
+        )}
+      </Presence>
 
       {/* Modals & Security Overlays */}
-      {activeModal === 'quickSwitcher' && <QuickSwitcher />}
-      {activeModal === 'serviceCatalog' && <ServiceCatalogModal />}
-      {activeModal === 'settings' && <SettingsModal />}
-      {activeModal === 'help' && <HelpModal />}
-      {activeModal === 'phoneLink' && <PhoneLinkModal />}
-      {activeModal === 'broadcastMedia' && <BroadcastMediaModal />}
+      <Presence show={activeModal === 'quickSwitcher'}>{() => <QuickSwitcher />}</Presence>
+      <Presence show={activeModal === 'serviceCatalog'}>{() => <ServiceCatalogModal />}</Presence>
+      <Presence show={activeModal === 'settings'}>{() => <SettingsModal />}</Presence>
+      <Presence show={activeModal === 'help'}>{() => <HelpModal />}</Presence>
+      <Presence show={activeModal === 'phoneLink'}>{() => <PhoneLinkModal />}</Presence>
+      <Presence show={activeModal === 'broadcastMedia'}>{() => <BroadcastMediaModal />}</Presence>
+      <Presence show={activeModal === 'onboarding'}>{() => <OnboardingModal />}</Presence>
       {activeModal === 'displayMediaPicker' && <DisplayMediaPickerModal />}
       {isPrivacyBlurred && !isLocked && <PrivacyBlurCover />}
       {isLocked && <AppLockScreen />}

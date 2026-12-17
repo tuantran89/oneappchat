@@ -17,6 +17,7 @@ import {
   type UpdaterStatus,
 } from '@onechat/shared';
 import { useAppStore, type SettingsTabType } from '../stores/useAppStore';
+import { NotificationSettingsPanel } from './NotificationSettingsPanel';
 import { useTranslation } from '../lib/i18n';
 
 type SettingsTab = SettingsTabType;
@@ -43,14 +44,22 @@ function formatUpdaterStatus(status: UpdaterStatus | null, language: 'en' | 'vi'
   if (language === 'en') {
     if (!status) return 'No update information.';
     switch (status.state) {
-      case 'checking': return 'Checking for updates...';
-      case 'available': return `Version ${status.availableVersion ?? ''} is available.`;
-      case 'not-available': return `You are up to date (v${status.currentVersion}).`;
-      case 'downloading': return `Downloading update (${Math.round(status.progressPercent ?? 0)}%)...`;
-      case 'downloaded': return `Version ${status.availableVersion ?? ''} is ready to install.`;
-      case 'unsupported': return status.message ?? 'Automatic updates are unavailable in this build.';
-      case 'error': return status.message ?? 'Update check failed.';
-      default: return `Current version v${status.currentVersion}`;
+      case 'checking':
+        return 'Checking for updates...';
+      case 'available':
+        return `Version ${status.availableVersion ?? ''} is available.`;
+      case 'not-available':
+        return `You are up to date (v${status.currentVersion}).`;
+      case 'downloading':
+        return `Downloading update (${Math.round(status.progressPercent ?? 0)}%)...`;
+      case 'downloaded':
+        return `Version ${status.availableVersion ?? ''} is ready to install.`;
+      case 'unsupported':
+        return status.message ?? 'Automatic updates are unavailable in this build.';
+      case 'error':
+        return status.message ?? 'Update check failed.';
+      default:
+        return `Current version v${status.currentVersion}`;
     }
   }
   if (!status) {
@@ -89,6 +98,7 @@ export function SettingsModal(): React.ReactElement {
   const tab = useAppStore((s) => s.settingsTab);
   const setTab = useAppStore((s) => s.setSettingsTab);
   const closeModal = useAppStore((s) => s.closeModal);
+  const openModal = useAppStore((s) => s.openModal);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setPin = useAppStore((s) => s.setPin);
   const disablePin = useAppStore((s) => s.disablePin);
@@ -124,20 +134,20 @@ export function SettingsModal(): React.ReactElement {
   const handleEnablePin = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
     if (pinInput.trim().length < 4) {
-      setPinFeedback(t("PIN must be at least 4 characters."));
+      setPinFeedback(t('PIN must be at least 4 characters.'));
       return;
     }
     if (pinInput !== pinConfirm) {
-      setPinFeedback(t("PIN confirmation does not match."));
+      setPinFeedback(t('PIN confirmation does not match.'));
       return;
     }
     const ok = await setPin(pinInput);
     if (ok) {
       setPinInput('');
       setPinConfirm('');
-      setPinFeedback(t("App lock PIN saved."));
+      setPinFeedback(t('App lock PIN saved.'));
     } else {
-      setPinFeedback(t("Could not set the PIN."));
+      setPinFeedback(t('Could not set the PIN.'));
     }
   };
 
@@ -146,9 +156,9 @@ export function SettingsModal(): React.ReactElement {
     const ok = await disablePin(currentPinInput);
     if (ok) {
       setCurrentPinInput('');
-      setPinFeedback(t("App lock PIN disabled."));
+      setPinFeedback(t('App lock PIN disabled.'));
     } else {
-      setPinFeedback(t("Current PIN is incorrect."));
+      setPinFeedback(t('Current PIN is incorrect.'));
     }
   };
 
@@ -156,18 +166,20 @@ export function SettingsModal(): React.ReactElement {
     const result = await exportBackup();
     if (result.ok) {
       const targetPath = result.filePath ? `: ${result.filePath}` : '';
-      setBackupFeedback(`${t('Backup exported')}${targetPath}. ${t('The PIN is not included in the backup.')}`);
+      setBackupFeedback(
+        `${t('Backup exported')}${targetPath}. ${t('The PIN is not included in the backup.')}`,
+      );
     } else if (!result.cancelled) {
-      setBackupFeedback(`${t('Backup export failed')}: ${result.error ?? t("Unknown error")}`);
+      setBackupFeedback(`${t('Backup export failed')}: ${result.error ?? t('Unknown error')}`);
     }
   };
 
   const handleImportBackup = async (): Promise<void> => {
     const result = await importBackup();
     if (result.ok) {
-      setBackupFeedback(t("Backup restored successfully."));
+      setBackupFeedback(t('Backup restored successfully.'));
     } else if (!result.cancelled) {
-      setBackupFeedback(`${t('Backup restore failed')}: ${result.error ?? t("Unknown error")}`);
+      setBackupFeedback(`${t('Backup restore failed')}: ${result.error ?? t('Unknown error')}`);
     }
   };
 
@@ -197,15 +209,16 @@ export function SettingsModal(): React.ReactElement {
   };
 
   const tabs: Array<{ id: SettingsTab; label: string }> = [
-    { id: 'security', label: t("PIN & Security") },
-    { id: 'general', label: t("Updates & System") },
-    { id: 'backup', label: t("Backup") },
+    { id: 'security', label: t('PIN & Security') },
+    { id: 'general', label: t('Updates & System') },
+    { id: 'notifications', label: t('Notifications') },
+    { id: 'backup', label: t('Backup') },
   ];
 
   const themeLabels: Record<'dark' | 'light' | 'system', string> = {
-    dark: t("Dark"),
-    light: t("Light"),
-    system: t("System"),
+    dark: t('Dark'),
+    light: t('Light'),
+    system: t('System'),
   };
 
   return (
@@ -214,12 +227,12 @@ export function SettingsModal(): React.ReactElement {
         bg-slate-950/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={t("Settings")}
+      aria-label={t('Settings')}
       data-testid="modal-settings"
     >
       <button
         type="button"
-        aria-label={t("Close settings backdrop")}
+        aria-label={t('Close settings backdrop')}
         onClick={closeModal}
         className="fixed inset-0 cursor-default bg-transparent"
       />
@@ -232,12 +245,14 @@ export function SettingsModal(): React.ReactElement {
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-blue-500" />
-            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{t("Settings")}</h2>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              {t('Settings')}
+            </h2>
           </div>
           <button
             type="button"
             onClick={closeModal}
-            aria-label={t("Close settings")}
+            aria-label={t('Close settings')}
             data-testid="btn-close-settings"
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -250,7 +265,7 @@ export function SettingsModal(): React.ReactElement {
           <nav
             className="w-44 shrink-0 space-y-1 border-r border-slate-200 bg-slate-50/70 p-2.5
               text-xs dark:border-slate-800 dark:bg-slate-950/60"
-            aria-label={t("Settings sections")}
+            aria-label={t('Settings sections')}
           >
             {tabs.map((item) => (
               <button
@@ -276,7 +291,7 @@ export function SettingsModal(): React.ReactElement {
                 <div className="flex items-center gap-2">
                   <Shield className="h-4 w-4 text-emerald-500" />
                   <p className="font-semibold text-slate-800 dark:text-slate-100">
-                    {t("Lock the app with a PIN")}
+                    {t('Lock the app with a PIN')}
                   </p>
                 </div>
 
@@ -287,7 +302,7 @@ export function SettingsModal(): React.ReactElement {
                       dark:border-slate-800"
                   >
                     <label htmlFor="pin-new" className="block font-medium">
-                      <span className="mb-1 block">{t("New PIN (at least 4 characters)")}</span>
+                      <span className="mb-1 block">{t('New PIN (at least 4 characters)')}</span>
                       <input
                         id="pin-new"
                         type="password"
@@ -299,7 +314,7 @@ export function SettingsModal(): React.ReactElement {
                       />
                     </label>
                     <label htmlFor="pin-confirm" className="block font-medium">
-                      <span className="mb-1 block">{t("Confirm PIN")}</span>
+                      <span className="mb-1 block">{t('Confirm PIN')}</span>
                       <input
                         id="pin-confirm"
                         type="password"
@@ -317,7 +332,7 @@ export function SettingsModal(): React.ReactElement {
                         py-2 font-semibold text-white hover:bg-blue-500"
                     >
                       <Lock className="h-3.5 w-3.5" />
-                      <span>{t("Enable PIN lock")}</span>
+                      <span>{t('Enable PIN lock')}</span>
                     </button>
                   </form>
                 ) : (
@@ -327,10 +342,10 @@ export function SettingsModal(): React.ReactElement {
                       p-3.5"
                   >
                     <p className="font-medium text-emerald-700 dark:text-emerald-300">
-                      {t("PIN lock is enabled.")}
+                      {t('PIN lock is enabled.')}
                     </p>
                     <label htmlFor="pin-current" className="block font-medium">
-                      <span className="mb-1 block">{t("Enter current PIN to disable")}</span>
+                      <span className="mb-1 block">{t('Enter current PIN to disable')}</span>
                       <input
                         id="pin-current"
                         type="password"
@@ -347,7 +362,7 @@ export function SettingsModal(): React.ReactElement {
                       className="rounded-lg bg-rose-600 px-3.5 py-2 font-semibold text-white
                         hover:bg-rose-500"
                     >
-                      {t("Disable PIN lock")}
+                      {t('Disable PIN lock')}
                     </button>
                   </form>
                 )}
@@ -368,7 +383,7 @@ export function SettingsModal(): React.ReactElement {
                 >
                   <div className="flex items-center justify-between">
                     <p className="font-semibold text-slate-800 dark:text-slate-100">
-                      {t("Site permissions (Microphone, Camera & Clipboard)")}
+                      {t('Site permissions (Microphone, Camera & Clipboard)')}
                     </p>
                     <button
                       type="button"
@@ -379,13 +394,13 @@ export function SettingsModal(): React.ReactElement {
                         font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-40
                         dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      {t("Clear all")}
+                      {t('Clear all')}
                     </button>
                   </div>
 
                   {originPermissions.length === 0 ? (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {t("No site permissions saved.")}
+                      {t('No site permissions saved.')}
                     </p>
                   ) : (
                     <div className="space-y-1.5">
@@ -400,7 +415,7 @@ export function SettingsModal(): React.ReactElement {
                               {record.origin}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {`${record.permission} · ${record.decision === 'allow' ? t("Allow") : t("Deny")}`}
+                              {`${record.permission} · ${record.decision === 'allow' ? t('Allow') : t('Deny')}`}
                             </p>
                           </div>
                           <button
@@ -430,16 +445,36 @@ export function SettingsModal(): React.ReactElement {
                     id="setting-language"
                     data-testid="setting-language"
                     value={config.settings.language ?? 'en'}
-                    onChange={(event) => updateSettings({ language: event.target.value as 'en' | 'vi' })}
+                    onChange={(event) =>
+                      updateSettings({ language: event.target.value as 'en' | 'vi' })
+                    }
                     className="rounded-lg border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
                   >
-                    <option value="en" lang="en">English</option>
-                    <option value="vi" lang="vi">Tiếng Việt</option>
+                    <option value="en" lang="en">
+                      English
+                    </option>
+                    <option value="vi" lang="vi">
+                      Tiếng Việt
+                    </option>
                   </select>
                 </label>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {t('New here? Take the quick tour again.')}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="btn-show-onboarding"
+                    onClick={() => openModal('onboarding')}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1 font-medium hover:bg-slate-100
+                      dark:border-slate-700 dark:hover:bg-slate-800"
+                  >
+                    {t('Show welcome guide')}
+                  </button>
+                </div>
                 <div>
                   <p className="mb-2 font-semibold text-slate-800 dark:text-slate-100">
-                    {t("Appearance")}
+                    {t('Appearance')}
                   </p>
                   <div className="grid grid-cols-3 gap-2">
                     {(['dark', 'light', 'system'] as const).map((themeOption) => (
@@ -465,7 +500,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-tray"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Minimize to system tray on close")}</span>
+                    <span>{t('Minimize to system tray on close')}</span>
                     <input
                       id="setting-tray"
                       type="checkbox"
@@ -478,7 +513,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-startup"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Launch OneChatApp on startup")}</span>
+                    <span>{t('Launch OneChatApp on startup')}</span>
                     <input
                       id="setting-startup"
                       type="checkbox"
@@ -493,7 +528,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-spellcheck"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Check spelling in text fields")}</span>
+                    <span>{t('Check spelling in text fields')}</span>
                     <input
                       id="setting-spellcheck"
                       type="checkbox"
@@ -508,7 +543,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-subfolder"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Organize downloads by app")}</span>
+                    <span>{t('Organize downloads by app')}</span>
                     <input
                       id="setting-subfolder"
                       type="checkbox"
@@ -523,7 +558,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-lan-sync"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Enable local HTTPS LAN sync (Android)")}</span>
+                    <span>{t('Enable local HTTPS LAN sync (Android)')}</span>
                     <input
                       id="setting-lan-sync"
                       type="checkbox"
@@ -537,7 +572,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-internal-url-routing"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Open internal links in OneChatApp")}</span>
+                    <span>{t('Open internal links in OneChatApp')}</span>
                     <input
                       id="setting-internal-url-routing"
                       type="checkbox"
@@ -559,7 +594,7 @@ export function SettingsModal(): React.ReactElement {
                   <div className="flex items-center gap-2">
                     <BedDouble className="h-4 w-4 text-blue-500" />
                     <p className="font-semibold text-slate-800 dark:text-slate-100">
-                      {t("Smart hibernation")}
+                      {t('Smart hibernation')}
                     </p>
                   </div>
 
@@ -567,7 +602,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-smart-hibernation"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Automatically hibernate background apps")}</span>
+                    <span>{t('Automatically hibernate background apps')}</span>
                     <input
                       id="setting-smart-hibernation"
                       type="checkbox"
@@ -583,7 +618,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-default-hibernation-mins"
                     className="flex items-center justify-between gap-3"
                   >
-                    <span>{t("Default idle time (minutes)")}</span>
+                    <span>{t('Default idle time (minutes)')}</span>
                     <input
                       id="setting-default-hibernation-mins"
                       type="number"
@@ -608,7 +643,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-protect-unread"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Keep apps with unread messages active")}</span>
+                    <span>{t('Keep apps with unread messages active')}</span>
                     <input
                       id="setting-protect-unread"
                       type="checkbox"
@@ -622,7 +657,7 @@ export function SettingsModal(): React.ReactElement {
 
                   <div className="space-y-1.5">
                     <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                      {t("Exceptions (never automatically hibernate)")}
+                      {t('Exceptions (never automatically hibernate)')}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {SERVICE_CATALOG.map((recipe) => {
@@ -658,7 +693,7 @@ export function SettingsModal(): React.ReactElement {
                   <div className="flex items-center gap-2">
                     <Camera className="h-3.5 w-3.5 text-blue-500" />
                     <p className="font-semibold text-slate-800 dark:text-slate-100">
-                      {t("Global clipboard capture shortcut")}
+                      {t('Global clipboard capture shortcut')}
                     </p>
                   </div>
 
@@ -666,7 +701,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-global-capture"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Enable global capture and send shortcut")}</span>
+                    <span>{t('Enable global capture and send shortcut')}</span>
                     <input
                       id="setting-global-capture"
                       type="checkbox"
@@ -680,7 +715,7 @@ export function SettingsModal(): React.ReactElement {
 
                   <label htmlFor="setting-global-capture-hotkey" className="block space-y-1">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {t("Global shortcut")}
+                      {t('Global shortcut')}
                     </span>
                     <input
                       id="setting-global-capture-hotkey"
@@ -707,7 +742,7 @@ export function SettingsModal(): React.ReactElement {
                     <div className="flex items-center gap-2">
                       <RefreshCw className="h-3.5 w-3.5 text-blue-500" />
                       <p className="font-semibold text-slate-800 dark:text-slate-100">
-                        {t("Application updates")}
+                        {t('Application updates')}
                       </p>
                     </div>
                     <button
@@ -719,7 +754,7 @@ export function SettingsModal(): React.ReactElement {
                         text-slate-700 hover:bg-slate-100 disabled:opacity-50
                         dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
-                      {t("Check for updates")}
+                      {t('Check for updates')}
                     </button>
                   </div>
 
@@ -727,7 +762,7 @@ export function SettingsModal(): React.ReactElement {
                     htmlFor="setting-auto-updates"
                     className="flex cursor-pointer items-center justify-between"
                   >
-                    <span>{t("Automatically check for updates at startup")}</span>
+                    <span>{t('Automatically check for updates at startup')}</span>
                     <input
                       id="setting-auto-updates"
                       type="checkbox"
@@ -760,7 +795,8 @@ export function SettingsModal(): React.ReactElement {
                       {formatUpdaterStatus(updaterStatus, config.settings.language ?? 'en')}
                     </p>
                     {(updaterStatus?.state === 'available' ||
-                      (updaterStatus?.state === 'error' && Boolean(updaterStatus.availableVersion))) && (
+                      (updaterStatus?.state === 'error' &&
+                        Boolean(updaterStatus.availableVersion))) && (
                       <button
                         type="button"
                         onClick={() => downloadUpdate()}
@@ -768,7 +804,7 @@ export function SettingsModal(): React.ReactElement {
                         className="rounded-lg bg-blue-600 px-2.5 py-1 font-semibold text-white
                           hover:bg-blue-500"
                       >
-                        {t("Download update")}
+                        {t('Download update')}
                       </button>
                     )}
                     {updaterStatus?.state === 'downloaded' && !confirmInstall && (
@@ -779,14 +815,26 @@ export function SettingsModal(): React.ReactElement {
                         className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white
                           hover:bg-emerald-500"
                       >
-                        {t("Restart & install")}
+                        {t('Restart & install')}
                       </button>
                     )}
                     {updaterStatus?.state === 'downloaded' && confirmInstall && (
                       <div className="flex flex-wrap items-center gap-2">
                         <span>{t('Install the downloaded update and restart OneChatApp?')}</span>
-                        <button type="button" onClick={() => installUpdate()} className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white">{t('Confirm installation')}</button>
-                        <button type="button" onClick={() => setConfirmInstall(false)} className="rounded-lg border px-2.5 py-1">{t('Cancel')}</button>
+                        <button
+                          type="button"
+                          onClick={() => installUpdate()}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+                        >
+                          {t('Confirm installation')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmInstall(false)}
+                          className="rounded-lg border px-2.5 py-1"
+                        >
+                          {t('Cancel')}
+                        </button>
                       </div>
                     )}
                   </div>
@@ -794,14 +842,19 @@ export function SettingsModal(): React.ReactElement {
               </div>
             )}
 
+            {/* NOTIFICATIONS TAB */}
+            {tab === 'notifications' && <NotificationSettingsPanel />}
+
             {/* BACKUP TAB */}
             {tab === 'backup' && (
               <div className="space-y-3">
                 <p className="font-semibold text-slate-800 dark:text-slate-100">
-                  {t("JSON backup & restore")}
+                  {t('JSON backup & restore')}
                 </p>
                 <p className="text-slate-500 dark:text-slate-400">
-                  {t('Export workspaces, apps, snippets and settings to a JSON file. The app lock PIN is never included in the backup.')}
+                  {t(
+                    'Export workspaces, apps, snippets and settings to a JSON file. The app lock PIN is never included in the backup.',
+                  )}
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -812,7 +865,7 @@ export function SettingsModal(): React.ReactElement {
                       font-semibold text-white hover:bg-blue-500"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>{t("Export JSON backup")}</span>
+                    <span>{t('Export JSON backup')}</span>
                   </button>
                   <button
                     type="button"
@@ -823,7 +876,7 @@ export function SettingsModal(): React.ReactElement {
                       dark:hover:bg-slate-800"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>{t("Import JSON backup")}</span>
+                    <span>{t('Import JSON backup')}</span>
                   </button>
                 </div>
 

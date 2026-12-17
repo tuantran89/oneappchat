@@ -17,15 +17,15 @@ export function PrivacyBlurCover(): React.ReactElement {
         text-center text-white backdrop-blur-xl"
       role="dialog"
       aria-modal="true"
-      aria-label={t("Privacy mode is on")}
+      aria-label={t('Privacy mode is on')}
       data-testid="overlay-privacy-blur"
     >
       <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-violet-600/25 text-violet-300">
         <EyeOff className="h-8 w-8" />
       </div>
-      <h1 className="text-lg font-semibold">{t("Screen blur is on")}</h1>
+      <h1 className="text-lg font-semibold">{t('Screen blur is on')}</h1>
       <p className="mt-1 text-xs text-slate-400">
-        {t("All chat panes are hidden. Press Ctrl+Shift+B or the button below to continue.")}
+        {t('All chat panes are hidden. Press Ctrl+Shift+B or the button below to continue.')}
       </p>
       <button
         type="button"
@@ -35,7 +35,7 @@ export function PrivacyBlurCover(): React.ReactElement {
           text-xs font-semibold text-white shadow-lg transition hover:bg-violet-500"
       >
         <Eye className="h-4 w-4" />
-        <span>{t("Show chats")}</span>
+        <span>{t('Show chats')}</span>
       </button>
     </div>
   );
@@ -59,7 +59,7 @@ export function AppLockScreen(): React.ReactElement {
     event.preventDefault();
     const ok = await unlockApp(pin);
     if (!ok) {
-      setError(t("Incorrect PIN. Please try again."));
+      setError(t('Incorrect PIN. Please try again.'));
       setPin('');
     } else {
       setError(null);
@@ -73,15 +73,15 @@ export function AppLockScreen(): React.ReactElement {
         p-4 text-white backdrop-blur-xl"
       role="dialog"
       aria-modal="true"
-      aria-label={t("OneChatApp is locked")}
+      aria-label={t('OneChatApp is locked')}
       data-testid="overlay-app-lock"
     >
       <div className="w-full max-w-xs rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center shadow-2xl">
         <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600/20 text-blue-400">
           <Lock className="h-6 w-6" />
         </div>
-        <h1 className="text-base font-semibold">{t("OneChatApp is locked")}</h1>
-        <p className="mt-1 text-xs text-slate-400">{t("Enter your PIN to continue.")}</p>
+        <h1 className="text-base font-semibold">{t('OneChatApp is locked')}</h1>
+        <p className="mt-1 text-xs text-slate-400">{t('Enter your PIN to continue.')}</p>
 
         <form onSubmit={(event) => handleUnlock(event)} className="mt-4 space-y-3">
           <input
@@ -92,8 +92,8 @@ export function AppLockScreen(): React.ReactElement {
               setPin(event.target.value);
               setError(null);
             }}
-            placeholder={t("Enter PIN")}
-            aria-label={t("Unlock PIN")}
+            placeholder={t('Enter PIN')}
+            aria-label={t('Unlock PIN')}
             data-testid="input-unlock-pin"
             className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5
               text-center text-sm tracking-widest text-white focus:border-blue-500
@@ -113,7 +113,7 @@ export function AppLockScreen(): React.ReactElement {
               px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-500"
           >
             <Unlock className="h-4 w-4" />
-            <span>{t("Unlock")}</span>
+            <span>{t('Unlock')}</span>
           </button>
         </form>
       </div>

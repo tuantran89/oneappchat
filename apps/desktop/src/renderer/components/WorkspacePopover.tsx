@@ -100,12 +100,12 @@ export function WorkspacePopover({
   }> = [
     {
       id: 'single',
-      label: t("One column"),
+      label: t('One column'),
       renderIcon: () => <div className="h-5 w-7 rounded border border-current bg-current/15" />,
     },
     {
       id: '2-col',
-      label: t("Two columns"),
+      label: t('Two columns'),
       renderIcon: () => (
         <div className="grid h-5 w-7 grid-cols-2 gap-0.5">
           <div className="rounded-sm border border-current bg-current/15" />
@@ -115,7 +115,7 @@ export function WorkspacePopover({
     },
     {
       id: '3-col',
-      label: t("Three columns"),
+      label: t('Three columns'),
       renderIcon: () => (
         <div className="grid h-5 w-7 grid-cols-3 gap-0.5">
           <div className="rounded-sm border border-current bg-current/15" />
@@ -126,7 +126,7 @@ export function WorkspacePopover({
     },
     {
       id: '2-top-1-bottom',
-      label: t("2 above 1 below"),
+      label: t('2 above 1 below'),
       renderIcon: () => (
         <div className="grid h-5 w-7 grid-rows-2 gap-0.5">
           <div className="grid grid-cols-2 gap-0.5">
@@ -143,13 +143,13 @@ export function WorkspacePopover({
     <>
       <button
         type="button"
-        aria-label={t("Close workspace settings")}
+        aria-label={t('Close workspace settings')}
         onClick={onClose}
         className="fixed inset-0 z-40 cursor-default bg-transparent"
       />
       <div
         role="dialog"
-          aria-label={`${t('Customize')} ${workspace.name}`}
+        aria-label={`${t('Customize')} ${workspace.name}`}
         data-testid="workspace-popover"
         style={{ left: `${clampedLeft}px`, top: '42px' }}
         className="animate-popover-in fixed z-50 w-[328px] space-y-3 rounded-2xl border
@@ -158,12 +158,12 @@ export function WorkspacePopover({
       >
         <div className="flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
           <span className="font-semibold text-slate-800 dark:text-slate-100">
-            {t("Customize workspace")}
+            {t('Customize workspace')}
           </span>
           <button
             type="button"
             onClick={onClose}
-            aria-label={t("Close")}
+            aria-label={t('Close')}
             className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-3.5 w-3.5" />
@@ -173,7 +173,7 @@ export function WorkspacePopover({
         {/* Tên & Biểu tượng */}
         <form onSubmit={handleSaveIdentity} className="space-y-1.5">
           <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            {t("Name & icon")}
+            {t('Name & icon')}
           </p>
           <div className="flex items-center gap-1.5">
             <input
@@ -181,7 +181,7 @@ export function WorkspacePopover({
               value={iconInput}
               onChange={(event) => setIconInput(event.target.value)}
               onBlur={() => handleSaveIdentity()}
-              aria-label={t("Workspace icon")}
+              aria-label={t('Workspace icon')}
               data-testid="input-ws-popover-icon"
               className="w-11 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-center
                 dark:border-slate-700 dark:bg-slate-950"
@@ -191,7 +191,7 @@ export function WorkspacePopover({
               value={nameInput}
               onChange={(event) => setNameInput(event.target.value)}
               onBlur={() => handleSaveIdentity()}
-              aria-label={t("Workspace name")}
+              aria-label={t('Workspace name')}
               data-testid="input-ws-popover-name"
               className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5
                 text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700
@@ -203,7 +203,7 @@ export function WorkspacePopover({
               className="rounded-lg bg-blue-600 px-2.5 py-1.5 font-medium text-white
                 hover:bg-blue-500"
             >
-              {t("Save")}
+              {t('Save')}
             </button>
           </div>
         </form>
@@ -226,9 +226,11 @@ export function WorkspacePopover({
             ) : (
               <Volume2 className="h-3.5 w-3.5" />
             )}
-            <span>{t("Mute workspace")}</span>
+            <span>{t('Mute workspace')}</span>
           </span>
-          <span className="text-[11px]">{workspace.isMuted ? t("Currently muted") : t("Currently active")}</span>
+          <span className="text-[11px]">
+            {workspace.isMuted ? t('Currently muted') : t('Currently active')}
+          </span>
         </button>
 
         {/* Giờ yên */}
@@ -239,10 +241,10 @@ export function WorkspacePopover({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-100">
               <Clock className="h-3.5 w-3.5 text-violet-500" />
-            <span>{t("Quiet schedule")}</span>
+              <span>{t('Quiet schedule')}</span>
               {quietNow && (
                 <span className="rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-600 dark:text-indigo-300">
-                  {t("Quiet now")}
+                  {t('Quiet now')}
                 </span>
               )}
             </div>
@@ -250,7 +252,7 @@ export function WorkspacePopover({
               htmlFor={`ws-quiet-toggle-${workspace.id}`}
               className="flex cursor-pointer items-center gap-1.5 text-[11px]"
             >
-              <span>{t("Schedule")}</span>
+              <span>{t('Schedule')}</span>
               <input
                 id={`ws-quiet-toggle-${workspace.id}`}
                 type="checkbox"
@@ -262,7 +264,7 @@ export function WorkspacePopover({
           </div>
 
           <select
-              aria-label={`${t('Focus mode for')} ${workspace.name}`}
+            aria-label={`${t('Focus mode for')} ${workspace.name}`}
             data-testid={`select-focus-override-${workspace.id}`}
             value={focusOverride}
             onChange={(event) =>
@@ -271,13 +273,16 @@ export function WorkspacePopover({
             className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]
               dark:border-slate-700 dark:bg-slate-950"
           >
-            <option value="auto">{t("Automatic by schedule")}</option>
-            <option value="force-active">{t("Always active")}</option>
-            <option value="force-quiet">{t("Always quiet")}</option>
+            <option value="auto">{t('Automatic by schedule')}</option>
+            <option value="force-active">{t('Always active')}</option>
+            <option value="force-quiet">{t('Always quiet')}</option>
           </select>
 
           <div className="flex flex-wrap gap-1">
-            {(config.settings.language === 'vi' ? WEEKDAY_LABELS_VI : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']).map((label, dayIdx) => {
+            {(config.settings.language === 'vi'
+              ? WEEKDAY_LABELS_VI
+              : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+            ).map((label, dayIdx) => {
               const selected = schedule.days.includes(dayIdx);
               return (
                 <button
@@ -300,7 +305,7 @@ export function WorkspacePopover({
 
           <div className="grid grid-cols-2 gap-2 text-[11px]">
             <label htmlFor={`ws-start-${workspace.id}`} className="flex items-center gap-1.5">
-              <span className="text-slate-500">{t("From")}</span>
+              <span className="text-slate-500">{t('From')}</span>
               <input
                 id={`ws-start-${workspace.id}`}
                 type="time"
@@ -312,7 +317,7 @@ export function WorkspacePopover({
               />
             </label>
             <label htmlFor={`ws-end-${workspace.id}`} className="flex items-center gap-1.5">
-              <span className="text-slate-500">{t("To")}</span>
+              <span className="text-slate-500">{t('To')}</span>
               <input
                 id={`ws-end-${workspace.id}`}
                 type="time"
@@ -336,7 +341,7 @@ export function WorkspacePopover({
                 checked={schedule.suppressNotifications}
                 onChange={(event) => patchSchedule({ suppressNotifications: event.target.checked })}
               />
-              <span>{t("Block notifications")}</span>
+              <span>{t('Block notifications')}</span>
             </label>
             <label
               htmlFor={`ws-hide-badges-${workspace.id}`}
@@ -348,14 +353,16 @@ export function WorkspacePopover({
                 checked={schedule.hideBadges}
                 onChange={(event) => patchSchedule({ hideBadges: event.target.checked })}
               />
-              <span>{t("Hide unread counts")}</span>
+              <span>{t('Hide unread counts')}</span>
             </label>
           </div>
         </div>
 
         {/* Bố cục khung */}
         <div className="space-y-1.5">
-          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{t("Pane layout")}</p>
+          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            {t('Pane layout')}
+          </p>
           <div className="grid grid-cols-4 gap-1.5">
             {layoutOptions.map((option) => {
               const active = currentLayout === option.id;
@@ -409,7 +416,7 @@ export function WorkspacePopover({
                   className="rounded-lg border border-slate-300 px-2 py-1 text-slate-600
                     hover:bg-white dark:border-slate-700 dark:text-slate-300"
                 >
-                  {t("Cancel")}
+                  {t('Cancel')}
                 </button>
               </div>
             </div>
@@ -425,7 +432,7 @@ export function WorkspacePopover({
                 dark:text-rose-400"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>{t("Delete workspace")}</span>
+              <span>{t('Delete workspace')}</span>
             </button>
           )}
         </div>

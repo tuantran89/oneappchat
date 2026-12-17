@@ -95,6 +95,8 @@ export interface RegisterIpcDeps {
   getDownloads: () => DownloadRecord[];
   onUnreadCountChanged?: (totalDirectUnread: number) => void;
   onLanguageChanged?: (language: 'en' | 'vi') => void;
+  /** Invoked after every successful config save so main-process indicators can re-read settings. */
+  onSettingsChanged?: () => void;
   lanSyncServer?: Pick<LanSyncServer, 'start' | 'stop' | 'getStatus'>;
   metricsMonitor?: Pick<ProcessMetricsMonitor, 'getSnapshot'>;
   permissionStore?: Pick<PermissionStore, 'list' | 'revoke' | 'clear'>;
@@ -167,6 +169,7 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     getDownloads,
     onUnreadCountChanged,
     onLanguageChanged,
+    onSettingsChanged,
     lanSyncServer,
     metricsMonitor,
     permissionStore,
@@ -203,6 +206,7 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     searchStore?.syncSnippets(saved.snippets);
     globalCaptureManager?.syncWithSettings(saved.settings);
     TrayManager.applyLaunchOnStartup(saved.settings.launchOnStartup);
+    onSettingsChanged?.();
     if (saved.settings.lanSyncEnabled !== true && lanSyncServer?.getStatus().running) {
       await lanSyncServer.stop();
     }
@@ -297,6 +301,24 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): () => void {
     const serviceId = NonEmptyIdSchema.parse(rawServiceId);
     const hard = z.boolean().optional().parse(rawHard) ?? false;
     viewManager.reload(serviceId, hard);
+  });
+
+  handle(IPC_CHANNELS.VIEWS_RELOAD_FAILED, () => viewManager.reloadFailedServices());
+
+  handle(IPC_CHANNELS.VIEWS_OPEN_IN_BROWSER, async (_event, rawServiceId) => {
+    const serviceId = NonEmptyIdSchema.parse(rawServiceId);
+    const service = configStore.get().services.find((svc) => svc.id === serviceId);
+    if (!service) {
+      return false;
+    }
+    const wc = viewManager.getWebContents(serviceId);
+    const currentUrl = wc && !wc.isDestroyed() ? wc.getURL() : '';
+    const target = isSafeHttpUrl(currentUrl) ? currentUrl : service.url;
+    if (!isSafeHttpUrl(target)) {
+      return false;
+    }
+    await shell.openExternal(target);
+    return true;
   });
 
   handle(IPC_CHANNELS.VIEWS_RESET_SESSION, async (_event, rawServiceId) => {

@@ -7,6 +7,9 @@ import {
   type ViewportBounds,
 } from '@onechat/shared';
 import { useTranslation } from '../lib/i18n';
+import { snapSplitRatio, type PaneSlot } from '../lib/panes';
+import { PANE_HEADER_HEIGHT, PaneDropZones, PaneErrorCard, PaneHeader } from './PaneChrome';
+import { ServiceIcon } from './ServiceIcon';
 import {
   getActiveWorkspace,
   getWorkspaceServices,
@@ -69,6 +72,16 @@ interface SplitDividerProps {
   active: boolean;
   onMouseDown: (event: React.MouseEvent) => void;
   onKeyDown: (event: React.KeyboardEvent) => void;
+  /** Double-click resets the split to an even 50/50. */
+  onDoubleClick?: () => void;
+  /** Live "60% · 40%" label shown while dragging. */
+  ratioLabel?: string | null;
+}
+
+/** Formats a split ratio as a "60% · 40%" label. */
+export function formatRatio(ratio: number): string {
+  const first = Math.round(Math.min(0.8, Math.max(0.2, ratio)) * 100);
+  return `${first}% · ${100 - first}%`;
 }
 
 function SplitDivider({
@@ -79,15 +92,18 @@ function SplitDivider({
   active,
   onMouseDown,
   onKeyDown,
+  onDoubleClick,
+  ratioLabel,
 }: SplitDividerProps): React.ReactElement {
   const isHorizontal = axis === 'horizontal';
-  const accentBg = accent === 'emerald'
-    ? 'hover:bg-emerald-500 focus:bg-emerald-500'
-    : 'hover:bg-violet-500 focus:bg-violet-500';
+  const accentBg =
+    accent === 'emerald'
+      ? 'hover:bg-emerald-500 focus:bg-emerald-500'
+      : 'hover:bg-violet-500 focus:bg-violet-500';
   const activeBg = accent === 'emerald' ? 'bg-emerald-500' : 'bg-violet-500';
   const baseTrack = isHorizontal
-    ? 'h-full w-1 cursor-col-resize before:-inset-x-1.5 before:inset-y-0'
-    : 'h-1 w-full cursor-row-resize before:inset-x-0 before:-inset-y-1.5';
+    ? 'h-full w-1 cursor-col-resize before:-inset-x-2.5 before:inset-y-0'
+    : 'h-1 w-full cursor-row-resize before:inset-x-0 before:-inset-y-2.5';
   const grabPill = isHorizontal ? 'h-8 w-0.5' : 'h-0.5 w-8';
 
   return (
@@ -97,6 +113,7 @@ function SplitDivider({
       data-testid={testId}
       onMouseDown={onMouseDown}
       onKeyDown={onKeyDown}
+      onDoubleClick={onDoubleClick}
       className={`group relative z-10 flex shrink-0 items-center justify-center p-0
         transition-colors duration-150 before:absolute before:content-[''] focus:outline-none
         ${baseTrack} ${active ? activeBg : `bg-slate-300 dark:bg-slate-700 ${accentBg}`}`}
@@ -109,6 +126,16 @@ function SplitDivider({
             : 'bg-slate-500/70 opacity-0 group-hover:bg-white/90 group-hover:opacity-100 dark:bg-slate-300/70'
         }`}
       />
+      {ratioLabel && (
+        <span
+          data-testid={`${testId}-ratio`}
+          className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2
+            whitespace-nowrap rounded-md bg-slate-900/90 px-2 py-0.5 text-[11px] font-semibold
+            text-white shadow-lg dark:bg-white/90 dark:text-slate-900"
+        >
+          {ratioLabel}
+        </span>
+      )}
     </button>
   );
 }
@@ -243,7 +270,6 @@ export function ChatViewport(): React.ReactElement {
   const serviceMetrics = useAppStore((s) => s.serviceMetrics);
   const serviceLoadErrors = useAppStore((s) => s.serviceLoadErrors);
   const loadingServiceIds = useAppStore((s) => s.loadingServiceIds);
-  const reloadService = useAppStore((s) => s.reloadService);
   const viewPreviews = useAppStore((s) => s.viewPreviews);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const findBarOpen = useAppStore((s) => s.findBarOpen);
@@ -254,6 +280,8 @@ export function ChatViewport(): React.ReactElement {
   const setSecondarySplitRatio = useAppStore((s) => s.setSecondarySplitRatio);
   const wakeService = useAppStore((s) => s.wakeService);
   const openModal = useAppStore((s) => s.openModal);
+  const resetSplitRatio = useAppStore((s) => s.resetSplitRatio);
+  const focusedServiceId = useAppStore((s) => s.focusedServiceId);
 
   const activeWorkspace = getActiveWorkspace(config);
   const wsServices = activeWorkspace ? getWorkspaceServices(config, activeWorkspace.id) : [];
@@ -270,49 +298,73 @@ export function ChatViewport(): React.ReactElement {
 
   const primaryRatio = activeWorkspace?.splitRatio ?? 0.5;
   const secondaryRatio = activeWorkspace?.secondarySplitRatio ?? 0.5;
+  const isMultiPane = Boolean(primaryService && splitService && effectiveLayout !== 'single');
+  const targetServiceId =
+    focusedServiceId &&
+    [primaryService?.id, splitService?.id, tertiaryService?.id].includes(focusedServiceId)
+      ? focusedServiceId
+      : (primaryService?.id ?? null);
 
-  const publishBounds = useCallback((force = false): void => {
-    const el = containerRef.current;
-    if (!el) {
-      return;
-    }
-    const rect = el.getBoundingClientRect();
-    if (document.hidden && (rect.width <= 0 || rect.height <= 0)) {
-      return;
-    }
-    const bounds = computeTileBounds(
-      {
-        x: Math.round(rect.x),
-        y: Math.round(rect.y),
-        width: Math.max(0, Math.round(rect.width)),
-        height: Math.max(0, Math.round(rect.height)),
-      },
+  const publishBounds = useCallback(
+    (force = false): void => {
+      const el = containerRef.current;
+      if (!el) {
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (document.hidden && (rect.width <= 0 || rect.height <= 0)) {
+        return;
+      }
+      const bounds = computeTileBounds(
+        {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.max(0, Math.round(rect.width)),
+          height: Math.max(0, Math.round(rect.height)),
+        },
+        effectiveLayout,
+        Boolean(primaryService),
+        Boolean(splitService),
+        Boolean(tertiaryService),
+        primaryRatio,
+        secondaryRatio,
+      );
+      if (isMultiPane) {
+        // Native views start below each pane's DOM header so the header stays
+        // visible and clickable.
+        (['primary', 'secondary', 'tertiary'] as const).forEach((key) => {
+          const pane = bounds[key];
+          if (pane) {
+            bounds[key] = {
+              ...pane,
+              y: pane.y + PANE_HEADER_HEIGHT,
+              height: Math.max(0, pane.height - PANE_HEADER_HEIGHT),
+            };
+          }
+        });
+      }
+      const boundsKey = [
+        serializeBounds(bounds.primary),
+        serializeBounds(bounds.secondary),
+        serializeBounds(bounds.tertiary),
+      ].join('|');
+      if (!force && boundsKey === lastBoundsKeyRef.current) {
+        return;
+      }
+      lastBoundsKeyRef.current = boundsKey;
+      syncViewportBounds(bounds.primary, bounds.secondary, bounds.tertiary);
+    },
+    [
+      syncViewportBounds,
       effectiveLayout,
-      Boolean(primaryService),
-      Boolean(splitService),
-      Boolean(tertiaryService),
+      isMultiPane,
+      primaryService,
+      splitService,
+      tertiaryService,
       primaryRatio,
       secondaryRatio,
-    );
-    const boundsKey = [
-      serializeBounds(bounds.primary),
-      serializeBounds(bounds.secondary),
-      serializeBounds(bounds.tertiary),
-    ].join('|');
-    if (!force && boundsKey === lastBoundsKeyRef.current) {
-      return;
-    }
-    lastBoundsKeyRef.current = boundsKey;
-    syncViewportBounds(bounds.primary, bounds.secondary, bounds.tertiary);
-  }, [
-    syncViewportBounds,
-    effectiveLayout,
-    primaryService,
-    splitService,
-    tertiaryService,
-    primaryRatio,
-    secondaryRatio,
-  ]);
+    ],
+  );
 
   const schedulePublishBounds = useCallback((): void => {
     if (typeof window.requestAnimationFrame !== 'function') {
@@ -395,7 +447,7 @@ export function ChatViewport(): React.ReactElement {
       if (axis === 'horizontal') {
         if (rect.width <= 0) return;
         const raw = (moveEvent.clientX - rect.left) / rect.width;
-        const ratio = invert ? 1 - raw : raw;
+        const ratio = snapSplitRatio(invert ? 1 - raw : raw);
         latestRatio = ratio;
         if (target === 'primary') {
           previewSplitRatio(ratio);
@@ -404,7 +456,7 @@ export function ChatViewport(): React.ReactElement {
         }
       } else {
         if (rect.height <= 0) return;
-        const ratio = (moveEvent.clientY - rect.top) / rect.height;
+        const ratio = snapSplitRatio((moveEvent.clientY - rect.top) / rect.height);
         latestRatio = ratio;
         if (target === 'primary') {
           previewSplitRatio(ratio);
@@ -444,24 +496,7 @@ export function ChatViewport(): React.ReactElement {
       );
     }
     if (serviceLoadErrors[service.id]) {
-      return (
-        <div
-          className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
-          role="status"
-          data-testid={`service-load-error-${service.id}`}
-        >
-          <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-            {`${service.name} ${t('could not load.')}`}
-          </p>
-          <button
-            type="button"
-            onClick={() => reloadService(service.id)}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
-          >
-            {t('Reload')}
-          </button>
-        </div>
-      );
+      return <PaneErrorCard service={service} />;
     }
     const previewSrc = viewPreviews[service.id];
     if (previewSrc) {
@@ -476,20 +511,13 @@ export function ChatViewport(): React.ReactElement {
       );
     }
     if (loadingServiceIds[service.id]) {
-      const recipe = getRecipe(service.recipeId);
       return (
         <div
           className="flex h-full w-full flex-col items-center justify-center gap-3 p-6"
           data-testid={`pane-loading-${service.id}`}
           aria-busy="true"
         >
-          <div
-            className="flex h-11 w-11 items-center justify-center rounded-2xl text-xs font-bold
-              text-white shadow-sm"
-            style={{ backgroundColor: recipe.accentColor }}
-          >
-            {recipe.shortCode}
-          </div>
+          <ServiceIcon service={service} className="h-11 w-11 rounded-2xl text-xs shadow-sm" />
           <div className="w-40 space-y-2">
             <div className="animate-shimmer h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800" />
             <div className="animate-shimmer mx-auto h-2 w-2/3 rounded-full bg-slate-200/80 dark:bg-slate-800/80" />
@@ -499,6 +527,19 @@ export function ChatViewport(): React.ReactElement {
     }
     return null;
   };
+
+  /**
+   * Wraps pane content with its header (split layouts only) so users can see and pick
+   * the active pane.
+   */
+  const renderPane = (service: ServiceInstance, slot: PaneSlot): React.ReactElement => (
+    <div className="flex h-full w-full flex-col" data-pane-slot={slot}>
+      {isMultiPane && (
+        <PaneHeader service={service} slot={slot} focused={targetServiceId === service.id} />
+      )}
+      <div className="relative min-h-0 flex-1">{renderPaneContent(service)}</div>
+    </div>
+  );
 
   const renderPanes = (): React.ReactElement => {
     if (!primaryService) {
@@ -542,13 +583,15 @@ export function ChatViewport(): React.ReactElement {
             className="relative w-full shrink-0"
             data-testid="primary-pane"
           >
-            {renderPaneContent(primaryService)}
+            {renderPane(primaryService, 'primary')}
           </div>
           <SplitDivider
             axis="vertical"
             accent="violet"
             ariaLabel={t('Resize split pane')}
             testId="split-view-divider"
+            onDoubleClick={() => resetSplitRatio('primary')}
+            ratioLabel={dragTarget === 'primary' ? formatRatio(primaryRatio) : null}
             active={dragTarget === 'primary'}
             onMouseDown={(event) => startDragResize(event, 'vertical', 'primary')}
             onKeyDown={(event) => {
@@ -560,7 +603,7 @@ export function ChatViewport(): React.ReactElement {
             }}
           />
           <div className="relative w-full flex-1" data-testid="split-pane">
-            {renderPaneContent(splitService)}
+            {renderPane(splitService, 'secondary')}
           </div>
         </div>
       );
@@ -577,13 +620,15 @@ export function ChatViewport(): React.ReactElement {
             className="relative h-full shrink-0"
             data-testid="primary-pane"
           >
-            {renderPaneContent(primaryService)}
+            {renderPane(primaryService, 'primary')}
           </div>
           <SplitDivider
             axis="horizontal"
             accent="violet"
             ariaLabel={t('Resize split pane')}
             testId="split-view-divider"
+            onDoubleClick={() => resetSplitRatio('primary')}
+            ratioLabel={dragTarget === 'primary' ? formatRatio(primaryRatio) : null}
             active={dragTarget === 'primary'}
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
             onKeyDown={(event) => {
@@ -596,13 +641,15 @@ export function ChatViewport(): React.ReactElement {
             className="relative h-full shrink-0"
             data-testid="split-pane"
           >
-            {renderPaneContent(splitService)}
+            {renderPane(splitService, 'secondary')}
           </div>
           <SplitDivider
             axis="horizontal"
             accent="emerald"
             ariaLabel={t('Resize third pane')}
             testId="secondary-split-divider"
+            onDoubleClick={() => resetSplitRatio('secondary')}
+            ratioLabel={dragTarget === 'secondary' ? formatRatio(secondaryRatio) : null}
             active={dragTarget === 'secondary'}
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'secondary')}
             onKeyDown={(event) => {
@@ -611,7 +658,7 @@ export function ChatViewport(): React.ReactElement {
             }}
           />
           <div className="relative h-full flex-1" data-testid="tertiary-pane">
-            {renderPaneContent(tertiaryService)}
+            {renderPane(tertiaryService, 'tertiary')}
           </div>
         </>
       );
@@ -625,13 +672,15 @@ export function ChatViewport(): React.ReactElement {
             className="relative h-full shrink-0"
             data-testid="primary-pane"
           >
-            {renderPaneContent(primaryService)}
+            {renderPane(primaryService, 'primary')}
           </div>
           <SplitDivider
             axis="horizontal"
             accent="violet"
             ariaLabel={t('Resize split pane')}
             testId="split-view-divider"
+            onDoubleClick={() => resetSplitRatio('primary')}
+            ratioLabel={dragTarget === 'primary' ? formatRatio(primaryRatio) : null}
             active={dragTarget === 'primary'}
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
             onKeyDown={(event) => {
@@ -645,13 +694,15 @@ export function ChatViewport(): React.ReactElement {
               className="relative w-full shrink-0"
               data-testid="split-pane"
             >
-              {renderPaneContent(splitService)}
+              {renderPane(splitService, 'secondary')}
             </div>
             <SplitDivider
               axis="vertical"
               accent="emerald"
               ariaLabel={t('Resize stacked pane')}
               testId="secondary-split-divider"
+              onDoubleClick={() => resetSplitRatio('secondary')}
+              ratioLabel={dragTarget === 'secondary' ? formatRatio(secondaryRatio) : null}
               active={dragTarget === 'secondary'}
               onMouseDown={(event) => startDragResize(event, 'vertical', 'secondary')}
               onKeyDown={(event) => {
@@ -660,7 +711,7 @@ export function ChatViewport(): React.ReactElement {
               }}
             />
             <div className="relative w-full flex-1" data-testid="tertiary-pane">
-              {renderPaneContent(tertiaryService)}
+              {renderPane(tertiaryService, 'tertiary')}
             </div>
           </div>
         </>
@@ -679,13 +730,15 @@ export function ChatViewport(): React.ReactElement {
               className="relative w-full shrink-0"
               data-testid="split-pane"
             >
-              {renderPaneContent(splitService)}
+              {renderPane(splitService, 'secondary')}
             </div>
             <SplitDivider
               axis="vertical"
               accent="emerald"
               ariaLabel={t('Resize stacked pane')}
               testId="secondary-split-divider"
+              onDoubleClick={() => resetSplitRatio('secondary')}
+              ratioLabel={dragTarget === 'secondary' ? formatRatio(secondaryRatio) : null}
               active={dragTarget === 'secondary'}
               onMouseDown={(event) => startDragResize(event, 'vertical', 'secondary')}
               onKeyDown={(event) => {
@@ -694,7 +747,7 @@ export function ChatViewport(): React.ReactElement {
               }}
             />
             <div className="relative w-full flex-1" data-testid="tertiary-pane">
-              {renderPaneContent(tertiaryService)}
+              {renderPane(tertiaryService, 'tertiary')}
             </div>
           </div>
           <SplitDivider
@@ -702,6 +755,8 @@ export function ChatViewport(): React.ReactElement {
             accent="violet"
             ariaLabel={t('Resize split pane')}
             testId="split-view-divider"
+            onDoubleClick={() => resetSplitRatio('primary')}
+            ratioLabel={dragTarget === 'primary' ? formatRatio(primaryRatio) : null}
             active={dragTarget === 'primary'}
             onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary', true)}
             onKeyDown={(event) => {
@@ -710,7 +765,7 @@ export function ChatViewport(): React.ReactElement {
             }}
           />
           <div className="relative h-full flex-1" data-testid="primary-pane">
-            {renderPaneContent(primaryService)}
+            {renderPane(primaryService, 'primary')}
           </div>
         </>
       );
@@ -725,13 +780,15 @@ export function ChatViewport(): React.ReactElement {
               className="relative h-full shrink-0"
               data-testid="primary-pane"
             >
-              {renderPaneContent(primaryService)}
+              {renderPane(primaryService, 'primary')}
             </div>
             <SplitDivider
               axis="horizontal"
               accent="emerald"
               ariaLabel={t('Resize upper panes')}
               testId="secondary-split-divider"
+              onDoubleClick={() => resetSplitRatio('secondary')}
+              ratioLabel={dragTarget === 'secondary' ? formatRatio(secondaryRatio) : null}
               active={dragTarget === 'secondary'}
               onMouseDown={(event) => startDragResize(event, 'horizontal', 'secondary')}
               onKeyDown={(event) => {
@@ -740,7 +797,7 @@ export function ChatViewport(): React.ReactElement {
               }}
             />
             <div className="relative h-full flex-1" data-testid="split-pane">
-              {renderPaneContent(splitService)}
+              {renderPane(splitService, 'secondary')}
             </div>
           </div>
           <SplitDivider
@@ -748,6 +805,8 @@ export function ChatViewport(): React.ReactElement {
             accent="violet"
             ariaLabel={t('Resize top and bottom rows')}
             testId="split-view-divider"
+            onDoubleClick={() => resetSplitRatio('primary')}
+            ratioLabel={dragTarget === 'primary' ? formatRatio(primaryRatio) : null}
             active={dragTarget === 'primary'}
             onMouseDown={(event) => startDragResize(event, 'vertical', 'primary')}
             onKeyDown={(event) => {
@@ -759,7 +818,7 @@ export function ChatViewport(): React.ReactElement {
             }}
           />
           <div className="relative w-full flex-1" data-testid="tertiary-pane">
-            {renderPaneContent(tertiaryService)}
+            {renderPane(tertiaryService, 'tertiary')}
           </div>
         </div>
       );
@@ -773,13 +832,15 @@ export function ChatViewport(): React.ReactElement {
           className="relative h-full shrink-0"
           data-testid="primary-pane"
         >
-          {renderPaneContent(primaryService)}
+          {renderPane(primaryService, 'primary')}
         </div>
         <SplitDivider
           axis="horizontal"
           accent="violet"
           ariaLabel={t('Resize split pane')}
           testId="split-view-divider"
+          onDoubleClick={() => resetSplitRatio('primary')}
+          ratioLabel={dragTarget === 'primary' ? formatRatio(primaryRatio) : null}
           active={dragTarget === 'primary'}
           onMouseDown={(event) => startDragResize(event, 'horizontal', 'primary')}
           onKeyDown={(event) => {
@@ -791,7 +852,7 @@ export function ChatViewport(): React.ReactElement {
           }}
         />
         <div className="relative h-full flex-1" data-testid="split-pane">
-          {renderPaneContent(splitService)}
+          {renderPane(splitService, 'secondary')}
         </div>
       </>
     );
@@ -805,6 +866,7 @@ export function ChatViewport(): React.ReactElement {
       className="relative flex flex-1 overflow-hidden bg-slate-50 dark:bg-slate-950"
     >
       {renderPanes()}
+      <PaneDropZones layout={isMultiPane ? 'multi' : 'single'} />
       {dragAxis && (
         <div
           aria-hidden="true"

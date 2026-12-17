@@ -104,6 +104,9 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
       insertText: (serviceId: string, text: string) =>
         ipc.invoke(IPC_CHANNELS.VIEWS_INSERT_TEXT, serviceId, text),
       capturePreviews: () => ipc.invoke(IPC_CHANNELS.VIEWS_CAPTURE_PREVIEW),
+      reloadFailed: () => ipc.invoke(IPC_CHANNELS.VIEWS_RELOAD_FAILED),
+      openInBrowser: (serviceId: string) =>
+        ipc.invoke(IPC_CHANNELS.VIEWS_OPEN_IN_BROWSER, serviceId),
     },
     shelf: {
       list: () => ipc.invoke(IPC_CHANNELS.SHELF_LIST),
@@ -228,6 +231,12 @@ export function createShellApi(ipc: MinimalIpcRenderer = ipcRenderer): OneChatAp
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_SERVICE_LOADING_CHANGED, listener),
       onServiceFocused: (listener) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_SERVICE_FOCUSED, listener),
+      onServiceLoadPhase: (listener) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_SERVICE_LOAD_PHASE, listener),
+      onPaneFocused: (listener) => subscribeChannel(ipc, IPC_CHANNELS.EVENT_PANE_FOCUSED, listener),
+      onPlaySound: (listener) => subscribeChannel(ipc, IPC_CHANNELS.EVENT_PLAY_SOUND, listener),
+      onServiceIconUpdated: (listener) =>
+        subscribeChannel(ipc, IPC_CHANNELS.EVENT_SERVICE_ICON_UPDATED, listener),
       onDisplayMediaPickerRequest: (listener: (payload: DisplayMediaPickerRequest) => void) =>
         subscribeChannel(ipc, IPC_CHANNELS.EVENT_DISPLAY_MEDIA_PICKER, listener),
       onBroadcastMediaPrompt: (listener: (item: SharedShelfItem) => void) =>

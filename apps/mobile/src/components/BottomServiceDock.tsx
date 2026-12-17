@@ -1,6 +1,7 @@
 import React from 'react';
 import { Moon, Pencil, Plus, VolumeX } from 'lucide-react';
 import { resolveEffectiveRecipe } from '@onechat/shared';
+import { useMobileT } from '../lib/i18n';
 import {
   getActiveMobileWorkspace,
   getMobileWorkspaceServices,
@@ -18,13 +19,14 @@ export function BottomServiceDock(): React.ReactElement {
   const hibernatedMap = useMobileStore((s) => s.hibernatedMap);
   const selectService = useMobileStore((s) => s.selectService);
   const openSheet = useMobileStore((s) => s.openSheet);
+  const t = useMobileT();
 
   const activeWorkspace = getActiveMobileWorkspace(config);
   const wsServices = activeWorkspace ? getMobileWorkspaceServices(config, activeWorkspace.id) : [];
 
   return (
     <nav
-      aria-label="Workspace services"
+      aria-label={t('Workspace services')}
       data-testid="bottom-service-dock"
       className="safe-bottom z-20 border-t border-slate-200 bg-white/95 backdrop-blur
         dark:border-slate-800 dark:bg-slate-900/95"
@@ -112,7 +114,7 @@ export function BottomServiceDock(): React.ReactElement {
                 <button
                   type="button"
                   onClick={() => openSheet('catalog', service.id)}
-                  aria-label={`Edit or remove ${service.name}`}
+                  aria-label={t('Edit or remove {name}', { name: service.name })}
                   data-testid={`dock-edit-${service.id}`}
                   className="mr-1.5 rounded-lg p-1 text-slate-500 hover:bg-slate-200/70
                     dark:text-slate-400 dark:hover:bg-slate-700/70"
@@ -127,14 +129,14 @@ export function BottomServiceDock(): React.ReactElement {
         <button
           type="button"
           onClick={() => openSheet('catalog', null)}
-          aria-label="Add service"
+          aria-label={t('Add service')}
           data-testid="btn-dock-add-service"
           className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-dashed
             border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:border-blue-500
             hover:text-blue-600 active:scale-95 dark:border-slate-700 dark:text-slate-300"
         >
           <Plus className="h-3.5 w-3.5" />
-          <span>Add</span>
+          <span>{t('Add')}</span>
         </button>
       </div>
     </nav>

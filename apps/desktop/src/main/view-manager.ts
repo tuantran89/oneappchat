@@ -11,6 +11,8 @@ import {
   InternalUrlRoutedPayload,
   MediaStateMap,
   ServiceInstance,
+  ServiceLoadFailureInfo,
+  ServiceLoadPhaseId,
   ShortcutCommand,
   TileLayoutPreset,
   ViewportBounds,
@@ -74,16 +76,68 @@ export interface ViewManagerOptions {
   onDownloadUpdated?: (record: DownloadRecord) => void;
   onShortcutCommand?: (command: ShortcutCommand) => void;
   onInternalUrlRouted?: (payload: InternalUrlRoutedPayload) => void;
-  onServiceLoadFailureChanged?: (serviceId: string, failed: boolean) => void;
+  onServiceLoadFailureChanged?: (
+    serviceId: string,
+    failed: boolean,
+    reason?: ServiceLoadFailureReason,
+  ) => void;
   onServiceLoadingChanged?: (serviceId: string, loading: boolean) => void;
+  /** Fires as a page load advances so the shell can show a real progress bar. */
+  onServiceLoadPhaseChanged?: (serviceId: string, phase: ServiceLoadPhase) => void;
+  /** Fires when the user clicks or types inside a service pane (its webContents gains focus). */
+  onServiceFocused?: (serviceId: string) => void;
+  /** Fires when a service page announces favicons so the shell can cache a real app icon. */
+  onServiceFaviconUpdated?: (serviceId: string, faviconUrls: string[], partition: string) => void;
   permissionStore?: PermissionStore;
   promptPermission?: PermissionPromptHandler;
   onDisplayMediaRequest?: DisplayMediaRequestHandler;
   proxyManager?: ProxyManager;
 }
 
+/** Coarse page-load stages reported to the shell renderer. */
+export type ServiceLoadPhase = ServiceLoadPhaseId;
+
+/** Classified reason a service page failed to load. */
+export type ServiceLoadFailureReason = ServiceLoadFailureInfo;
+
+/**
+ * Maps a Chromium net error code (negative) or HTTP status (positive) to a user-facing reason kind.
+ *
+ * @param code - `did-fail-load` errorCode or HTTP status code.
+ * @param description - Raw Chromium error description (e.g. `ERR_INTERNET_DISCONNECTED`).
+ * @returns Classified failure reason.
+ */
+export function classifyLoadFailure(code: number, description = ''): ServiceLoadFailureReason {
+  const desc = description || String(code);
+  let kind: ServiceLoadFailureReason['kind'] = 'unknown';
+  if (code > 0) {
+    kind = 'http';
+  } else if (code === -106 || code === -21 || /INTERNET_DISCONNECTED|NETWORK_CHANGED/.test(desc)) {
+    kind = 'offline';
+  } else if (code === -105 || code === -137 || /NAME_NOT_RESOLVED|NAME_RESOLUTION/.test(desc)) {
+    kind = 'dns';
+  } else if (code === -7 || code === -118 || /TIMED_OUT/.test(desc)) {
+    kind = 'timeout';
+  } else if (code === -20 || code === -27 || code === -301 || /BLOCKED/.test(desc)) {
+    kind = 'blocked';
+  } else if (
+    code === -130 ||
+    code === -111 ||
+    code === -115 ||
+    code === -336 ||
+    /PROXY|TUNNEL_CONNECTION/.test(desc)
+  ) {
+    kind = 'proxy';
+  } else if ((code <= -200 && code > -300) || /CERT|SSL/.test(desc)) {
+    kind = 'certificate';
+  }
+  return { kind, code, description: desc };
+}
+
 interface ManagedView {
   serviceId: string;
+  /** True once a main-frame load failed during the current navigation cycle. */
+  failedThisLoad?: boolean;
   partition: string;
   view: WebContentsView;
   notifNonce: string;
@@ -641,9 +695,26 @@ export class ViewManager {
 
   private readonly onInternalUrlRouted?: (payload: InternalUrlRoutedPayload) => void;
 
-  private readonly onServiceLoadFailureChanged?: (serviceId: string, failed: boolean) => void;
+  private readonly onServiceLoadFailureChanged?: (
+    serviceId: string,
+    failed: boolean,
+    reason?: ServiceLoadFailureReason,
+  ) => void;
 
   private readonly onServiceLoadingChanged?: (serviceId: string, loading: boolean) => void;
+
+  private readonly onServiceLoadPhaseChanged?: (serviceId: string, phase: ServiceLoadPhase) => void;
+
+  private readonly onServiceFocused?: (serviceId: string) => void;
+
+  private readonly onServiceFaviconUpdated?: (
+    serviceId: string,
+    faviconUrls: string[],
+    partition: string,
+  ) => void;
+
+  /** Service ids visible in any pane after the previous `activate()` call. */
+  private previouslyVisibleIds = new Set<string>();
 
   private readonly permissionStore?: PermissionStore;
 
@@ -714,6 +785,9 @@ export class ViewManager {
     this.onInternalUrlRouted = options.onInternalUrlRouted;
     this.onServiceLoadFailureChanged = options.onServiceLoadFailureChanged;
     this.onServiceLoadingChanged = options.onServiceLoadingChanged;
+    this.onServiceLoadPhaseChanged = options.onServiceLoadPhaseChanged;
+    this.onServiceFocused = options.onServiceFocused;
+    this.onServiceFaviconUpdated = options.onServiceFaviconUpdated;
     this.permissionStore = options.permissionStore;
     this.promptPermission = options.promptPermission;
     this.onDisplayMediaRequest = options.onDisplayMediaRequest;
@@ -747,10 +821,7 @@ export class ViewManager {
       return;
     }
 
-    if (
-      (primary.width <= 0 || primary.height <= 0) &&
-      this.isWindowHiddenOrMinimized()
-    ) {
+    if ((primary.width <= 0 || primary.height <= 0) && this.isWindowHiddenOrMinimized()) {
       // Preserve last valid bounds while minimized/hidden on Windows so restoring
       // from taskbar does not clobber pane rects or detach native child views.
       return;
@@ -895,6 +966,20 @@ export class ViewManager {
     const visibleIds = [this.activePrimaryId, this.activeSecondaryId, this.activeTertiaryId].filter(
       (id): id is string => Boolean(id),
     );
+
+    // A sleeping app that is newly placed into a visible pane wakes automatically, so users never
+    // stare at a "sleeping" card in a pane they just chose. A pane the user explicitly put to sleep
+    // while it was already visible stays asleep until it is shown again or woken manually.
+    let wokeAny = false;
+    visibleIds.forEach((serviceId) => {
+      if (!this.previouslyVisibleIds.has(serviceId) && this.sleepingIds.delete(serviceId)) {
+        wokeAny = true;
+      }
+    });
+    this.previouslyVisibleIds = new Set(visibleIds);
+    if (wokeAny) {
+      this.emitHibernationState();
+    }
 
     visibleIds.forEach((serviceId) => {
       if (this.sleepingIds.has(serviceId)) {
@@ -1772,8 +1857,7 @@ export class ViewManager {
     }
     const minimized =
       typeof this.mainWindow.isMinimized === 'function' && this.mainWindow.isMinimized();
-    const hidden =
-      typeof this.mainWindow.isVisible === 'function' && !this.mainWindow.isVisible();
+    const hidden = typeof this.mainWindow.isVisible === 'function' && !this.mainWindow.isVisible();
     return minimized || hidden;
   }
 
@@ -1782,10 +1866,7 @@ export class ViewManager {
     if (!wc) {
       return true;
     }
-    return Boolean(
-      managed.crashed ||
-        (typeof wc.isCrashed === 'function' && wc.isCrashed()),
-    );
+    return Boolean(managed.crashed || (typeof wc.isCrashed === 'function' && wc.isCrashed()));
   }
 
   private getVisibleNonSleepingIds(): string[] {
@@ -1806,7 +1887,11 @@ export class ViewManager {
     if (recent.length >= 2) {
       const managed = this.views.get(serviceId);
       if (managed) {
-        this.setLoadFailure(managed, true);
+        this.setLoadFailure(managed, true, {
+          kind: 'crash',
+          code: 0,
+          description: 'RENDERER_CRASHED',
+        });
       }
       return false;
     }
@@ -2028,16 +2113,51 @@ export class ViewManager {
     });
 
     webContents.on('did-start-loading', () => {
+      managed.failedThisLoad = false;
       this.setLoadingState(managed, true);
+      this.onServiceLoadPhaseChanged?.(service.id, 'start');
     });
 
     webContents.on('did-stop-loading', () => {
       this.setLoadingState(managed, false);
+      this.onServiceLoadPhaseChanged?.(service.id, 'done');
+      if (!managed.failedThisLoad && recipe.id !== 'messenger') {
+        this.setLoadFailure(managed, false);
+      }
     });
 
-    webContents.on('did-fail-load', (_event, _errorCode, _description, _url, isMainFrame) => {
-      if (isMainFrame) {
-        this.setLoadingState(managed, false);
+    webContents.on('did-navigate', () => {
+      this.onServiceLoadPhaseChanged?.(service.id, 'navigated');
+    });
+
+    webContents.on('dom-ready', () => {
+      this.onServiceLoadPhaseChanged?.(service.id, 'dom-ready');
+    });
+
+    webContents.on('did-fail-load', (_event, errorCode, errorDescription, _url, isMainFrame) => {
+      if (!isMainFrame) {
+        return;
+      }
+      this.setLoadingState(managed, false);
+      // -3 (ERR_ABORTED) fires for user-cancelled / superseded navigations and is not an error.
+      if (errorCode !== -3 && recipe.id !== 'messenger') {
+        managed.failedThisLoad = true;
+        this.setLoadFailure(managed, true, classifyLoadFailure(errorCode, errorDescription));
+      }
+    });
+
+    webContents.on('focus', () => {
+      if (this.views.get(service.id) === managed) {
+        this.onServiceFocused?.(service.id);
+      }
+    });
+
+    webContents.on('page-favicon-updated', (_event, favicons) => {
+      const urls = Array.isArray(favicons)
+        ? favicons.filter((url): url is string => typeof url === 'string')
+        : [];
+      if (urls.length > 0) {
+        this.onServiceFaviconUpdated?.(service.id, urls, managed.partition);
       }
     });
 
@@ -2056,14 +2176,18 @@ export class ViewManager {
     });
 
     if (recipe.id === 'messenger') {
-      webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+      webContents.on('did-fail-load', (_event, errorCode, errorDescription, _url, isMainFrame) => {
         if (isMainFrame && errorCode !== -3) {
-          this.setLoadFailure(managed, true);
+          this.setLoadFailure(managed, true, classifyLoadFailure(errorCode, errorDescription));
         }
       });
       webContents.on('did-navigate', (_event, _url, statusCode) => {
         if (statusCode >= 0) {
-          this.setLoadFailure(managed, statusCode >= 400);
+          this.setLoadFailure(
+            managed,
+            statusCode >= 400,
+            statusCode >= 400 ? classifyLoadFailure(statusCode, `HTTP ${statusCode}`) : undefined,
+          );
         }
       });
     }
@@ -2289,14 +2413,37 @@ export class ViewManager {
     });
   }
 
-  private setLoadFailure(managed: ManagedView, failed: boolean): void {
+  private setLoadFailure(
+    managed: ManagedView,
+    failed: boolean,
+    reason?: ServiceLoadFailureReason,
+  ): void {
     const current = this.views.get(managed.serviceId);
     if (current !== managed || Boolean(current.loadFailed) === failed) {
       return;
     }
     current.loadFailed = failed;
     this.layoutViews();
-    this.onServiceLoadFailureChanged?.(current.serviceId, failed);
+    if (failed) {
+      this.onServiceLoadFailureChanged?.(current.serviceId, true, reason);
+    } else {
+      this.onServiceLoadFailureChanged?.(current.serviceId, false);
+    }
+  }
+
+  /**
+   * Reloads every service whose last main-frame load failed (used when the network comes back).
+   *
+   * @returns Ids of the services that were asked to reload.
+   */
+  public reloadFailedServices(): string[] {
+    const reloaded: string[] = [];
+    this.views.forEach((managed, serviceId) => {
+      if (managed.loadFailed && this.reload(serviceId)) {
+        reloaded.push(serviceId);
+      }
+    });
+    return reloaded;
   }
 
   private setLoadingState(managed: ManagedView, loading: boolean): void {
@@ -2363,8 +2510,9 @@ export class ViewManager {
       return;
     }
     managed.appliedCompact = compactState;
-    wc.executeJavaScript(buildCompactPaneAdaptationScript(recipe.id, shouldCompact, language))
-      .catch(() => {});
+    wc.executeJavaScript(
+      buildCompactPaneAdaptationScript(recipe.id, shouldCompact, language),
+    ).catch(() => {});
   }
 
   /** Looks up a ServiceInstance by ID from the live AppConfig. */

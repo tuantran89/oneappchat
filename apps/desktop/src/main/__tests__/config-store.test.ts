@@ -25,6 +25,18 @@ describe('ConfigStore & App Lock PIN security', () => {
     expect(fs.existsSync(`${store.getFilePath()}.tmp`)).toBe(false);
   });
 
+  it('seeds a first-run Vietnamese config from the detected OS language', () => {
+    const store = new ConfigStore(tmpDir, { defaultLanguage: 'vi' });
+    const config = store.get();
+    expect(config.settings.language).toBe('vi');
+    expect(config.settings.onboardingCompleted).toBe(false);
+    expect(config.workspaces[0].name).toBe('Công việc');
+
+    // Existing installs never re-enter onboarding, whatever the OS language is.
+    const reopened = new ConfigStore(tmpDir, { defaultLanguage: 'en' });
+    expect(reopened.get().settings.language).toBe('vi');
+  });
+
   it('accepts existing configs without a language and persists a selected language', () => {
     const legacy = createDefaultConfig();
     delete legacy.settings.language;
@@ -51,8 +63,9 @@ describe('ConfigStore & App Lock PIN security', () => {
       ...messenger,
       url: 'https://www.facebook.com/messages/',
     });
-    expect(store.get().services.find(({ id }) => id === 'svc-messenger-custom-url')?.url)
-      .toBe(customUrl);
+    expect(store.get().services.find(({ id }) => id === 'svc-messenger-custom-url')?.url).toBe(
+      customUrl,
+    );
     expect(new ConfigStore(tmpDir).get()).toEqual(store.get());
   });
 

@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { resolveEffectiveRecipe, type RecipeId } from '@onechat/shared';
+import { renderRichText, translateMessage, useMobileT } from '../lib/i18n';
 import {
   getActiveMobileWorkspace,
   getMobileWorkspaceServices,
@@ -49,6 +50,8 @@ export function PhoneLinkSheet(): React.ReactElement {
   const linkActiveServiceWithPhoneApp = useMobileStore((s) => s.linkActiveServiceWithPhoneApp);
   const switchActiveServiceLoginMethod = useMobileStore((s) => s.switchActiveServiceLoginMethod);
   const openNativePhoneApp = useMobileStore((s) => s.openNativePhoneApp);
+  const language = useMobileStore((s) => s.language);
+  const t = useMobileT();
 
   const [whatsappPhone, setWhatsappPhone] = useState('');
 
@@ -62,7 +65,7 @@ export function PhoneLinkSheet(): React.ReactElement {
     ? (installedApps.find((app) => app.recipeId === effectiveRecipe.id) ?? null)
     : null;
   const isInstalled = Boolean(detectedApp?.installed);
-  const displayAppName = detectedApp?.appName ?? effectiveRecipe?.name ?? 'Native App';
+  const displayAppName = detectedApp?.appName ?? effectiveRecipe?.name ?? t('Native App');
 
   const activePreview =
     activeService && phoneLinkPreview?.serviceId === activeService.id ? phoneLinkPreview : null;
@@ -95,21 +98,23 @@ export function PhoneLinkSheet(): React.ReactElement {
   const isDirectLoginRecipe = !isInstantQrRecipe && !isZalo && !isWhatsApp;
 
   const instantPrimaryIdleLabel = isTelegram
-    ? '⚡ 1-Tap Confirm in Telegram App (QR Deep-Link)'
-    : '⚡ 1-Tap Link Account into OneChatApp';
-  const instantPrimaryLabel = phoneLinkBusy ? 'Verifying QR & Linking...' : instantPrimaryIdleLabel;
+    ? t('⚡ 1-Tap Confirm in Telegram App (QR Deep-Link)')
+    : t('⚡ 1-Tap Link Account into OneChatApp');
+  const instantPrimaryLabel = phoneLinkBusy
+    ? t('Verifying QR & Linking...')
+    : instantPrimaryIdleLabel;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Link Phone Account"
+      aria-label={t('Link Phone Account')}
       data-testid="sheet-phone-link"
       className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs"
     >
       <button
         type="button"
-        aria-label="Close phone link sheet"
+        aria-label={t('Close phone link sheet')}
         onClick={() => closeSheet()}
         className="flex-1 cursor-default bg-transparent"
       />
@@ -127,17 +132,17 @@ export function PhoneLinkSheet(): React.ReactElement {
             <Link2 className="h-4 w-4 text-emerald-500" />
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Link Account into OneChatApp
+                {t('Link Account into OneChatApp')}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Sign into OneChatApp using the messenger already logged in on this phone.
+                {t('Sign into OneChatApp using the messenger already logged in on this phone.')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => closeSheet()}
-            aria-label="Close phone link sheet"
+            aria-label={t('Close phone link sheet')}
             data-testid="btn-close-phone-link"
             className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
@@ -152,7 +157,7 @@ export function PhoneLinkSheet(): React.ReactElement {
               className="rounded-2xl border border-dashed border-slate-300 p-5 text-center
                 text-slate-500 dark:border-slate-700 dark:text-slate-400"
             >
-              Add or select a messaging service first to link it with an installed phone app.
+              {t('Add or select a messaging service first to link it with an installed phone app.')}
             </div>
           ) : (
             <>
@@ -186,7 +191,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                       px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>{`Installed on this phone ✓ (${displayAppName})`}</span>
+                    <span>{t('Installed on this phone ✓ ({app})', { app: displayAppName })}</span>
                   </span>
                 ) : (
                   <span
@@ -195,7 +200,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                       px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
                   >
                     <ShieldAlert className="h-3.5 w-3.5" />
-                    <span>App not detected on phone</span>
+                    <span>{t('App not detected on phone')}</span>
                   </span>
                 )}
               </div>
@@ -212,10 +217,13 @@ export function PhoneLinkSheet(): React.ReactElement {
                       text-emerald-700 dark:text-emerald-300"
                   >
                     <ShieldCheck className="h-5 w-5" />
-                    <span>✓ Account Linked &amp; Signed In Inside OneChatApp</span>
+                    <span>{t('✓ Account Linked & Signed In Inside OneChatApp')}</span>
                   </div>
                   <p className="text-[11px] text-emerald-800/90 dark:text-emerald-200/90">
-                    {`${activeService.name} is already active inside OneChatApp. You can return to your chats right away.`}
+                    {t(
+                      '{name} is already active inside OneChatApp. You can return to your chats right away.',
+                      { name: activeService.name },
+                    )}
                   </p>
                   <button
                     type="button"
@@ -224,7 +232,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                     className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 font-semibold text-white
                       shadow active:scale-95"
                   >
-                    Return to Chat
+                    {t('Return to Chat')}
                   </button>
                 </div>
               ) : (
@@ -238,12 +246,12 @@ export function PhoneLinkSheet(): React.ReactElement {
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <p className="font-semibold text-slate-900 dark:text-slate-100">
-                            {`${displayAppName} Live Login QR`}
+                            {t('{app} Live Login QR', { app: displayAppName })}
                           </p>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">
                             {activePreview?.decodedValidDeepLink
-                              ? 'Ready for 1-Tap Link ✓'
-                              : 'Waiting for login QR code inside WebView'}
+                              ? t('Ready for 1-Tap Link ✓')
+                              : t('Waiting for login QR code inside WebView')}
                           </p>
                         </div>
                         <button
@@ -259,7 +267,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                           <RefreshCw
                             className={`h-3 w-3 ${activePreview?.loading ? 'animate-spin' : ''}`}
                           />
-                          <span>Refresh QR</span>
+                          <span>{t('Refresh QR')}</span>
                         </button>
                       </div>
 
@@ -267,7 +275,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                         {activePreview?.qrImageDataUrl ? (
                           <img
                             src={activePreview.qrImageDataUrl}
-                            alt={`Live ${displayAppName} login QR`}
+                            alt={t('Live {app} login QR', { app: displayAppName })}
                             data-testid="phone-link-live-qr-preview"
                             className="h-32 w-32 rounded-xl border border-slate-200 bg-white p-1.5
                               object-contain shadow-sm dark:border-slate-700"
@@ -280,7 +288,9 @@ export function PhoneLinkSheet(): React.ReactElement {
                           >
                             <QrCode className="h-6 w-6 opacity-60" />
                             <span>
-                              {activePreview?.loading ? 'Capturing QR...' : 'QR not ready yet'}
+                              {activePreview?.loading
+                                ? t('Capturing QR...')
+                                : t('QR not ready yet')}
                             </span>
                           </div>
                         )}
@@ -293,8 +303,8 @@ export function PhoneLinkSheet(): React.ReactElement {
                           }`}
                         >
                           {activePreview?.decodedValidDeepLink
-                            ? 'Ready for 1-Tap Link ✓'
-                            : 'Tap Refresh QR once QR appears in chat'}
+                            ? t('Ready for 1-Tap Link ✓')
+                            : t('Tap Refresh QR once QR appears in chat')}
                         </span>
                       </div>
 
@@ -323,7 +333,9 @@ export function PhoneLinkSheet(): React.ReactElement {
                         >
                           <Phone className="h-3.5 w-3.5 shrink-0" />
                           <span>
-                            📲 Sign In by Phone Number (Get 5-Digit Code in Telegram Notification)
+                            {t(
+                              '📲 Sign In by Phone Number (Get 5-Digit Code in Telegram Notification)',
+                            )}
                           </span>
                         </button>
                       )}
@@ -339,12 +351,12 @@ export function PhoneLinkSheet(): React.ReactElement {
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <p className="font-semibold text-slate-900 dark:text-slate-100">
-                            Zalo Web Live Login QR
+                            {t('Zalo Web Live Login QR')}
                           </p>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">
                             {activePreview?.decodedValidDeepLink
-                              ? 'Ready for 1-Tap Link ✓ (Gallery backup included)'
-                              : 'Opens Zalo directly & saves QR to Gallery as backup (2m).'}
+                              ? t('Ready for 1-Tap Link ✓ (Gallery backup included)')
+                              : t('Opens Zalo directly & saves QR to Gallery as backup (2m).')}
                           </p>
                         </div>
                         <button
@@ -360,7 +372,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                           <RefreshCw
                             className={`h-3 w-3 ${activePreview?.loading ? 'animate-spin' : ''}`}
                           />
-                          <span>Refresh QR</span>
+                          <span>{t('Refresh QR')}</span>
                         </button>
                       </div>
 
@@ -368,7 +380,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                         {activePreview?.qrImageDataUrl ? (
                           <img
                             src={activePreview.qrImageDataUrl}
-                            alt="Live Zalo Web login QR"
+                            alt={t('Live Zalo Web login QR')}
                             data-testid="phone-link-live-qr-preview"
                             className="h-36 w-36 rounded-xl border border-slate-200 bg-white p-1.5
                               object-contain shadow-sm dark:border-slate-700"
@@ -381,7 +393,9 @@ export function PhoneLinkSheet(): React.ReactElement {
                           >
                             <QrCode className="h-6 w-6 opacity-60" />
                             <span>
-                              {activePreview?.loading ? 'Capturing Zalo QR...' : 'Waiting for QR'}
+                              {activePreview?.loading
+                                ? t('Capturing Zalo QR...')
+                                : t('Waiting for QR')}
                             </span>
                           </div>
                         )}
@@ -394,8 +408,8 @@ export function PhoneLinkSheet(): React.ReactElement {
                           }`}
                         >
                           {activePreview?.decodedValidDeepLink
-                            ? 'Ready for 1-Tap Link ✓'
-                            : 'QR ready — Gallery scan backup enabled'}
+                            ? t('Ready for 1-Tap Link ✓')
+                            : t('QR ready — Gallery scan backup enabled')}
                         </span>
                       </div>
 
@@ -411,8 +425,8 @@ export function PhoneLinkSheet(): React.ReactElement {
                         <Sparkles className="h-4 w-4 shrink-0" />
                         <span>
                           {phoneLinkBusy
-                            ? 'Linking via Zalo...'
-                            : '📲 Open Zalo Confirm / Save QR #1 to Gallery'}
+                            ? t('Linking via Zalo...')
+                            : t('📲 Open Zalo Confirm / Save QR #1 to Gallery')}
                         </span>
                       </button>
 
@@ -422,14 +436,16 @@ export function PhoneLinkSheet(): React.ReactElement {
                           px-3 py-2.5 text-[11px] leading-relaxed text-blue-900 dark:text-blue-200"
                       >
                         <p>
-                          OneChatApp sends the login QR directly to Zalo AND saves it as the #1
-                          newest photo in Gallery (with a top notification reminder).
+                          {t(
+                            'OneChatApp sends the login QR directly to Zalo AND saves it as the #1 newest photo in Gallery (with a top notification reminder).',
+                          )}
                         </p>
                         <p>
-                          If Zalo opens its main screen instead of the confirm dialog: tap [QR icon]
-                          (top-right in Zalo) → <strong>Chọn ảnh có sẵn</strong> (pick 1st QR photo)
-                          → <strong>Đăng nhập</strong>, then tap the OneChatApp notification to
-                          return!
+                          {renderRichText(
+                            t(
+                              'If Zalo opens its main screen instead of the confirm dialog: tap [QR icon] (top-right in Zalo) → **Chọn ảnh có sẵn** (pick 1st QR photo) → **Đăng nhập**, then tap the OneChatApp notification to return!',
+                            ),
+                          )}
                         </p>
                       </div>
 
@@ -443,7 +459,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                           dark:text-slate-200"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                        <span>Continue with Phone &amp; Password Inside OneChatApp</span>
+                        <span>{t('Continue with Phone & Password Inside OneChatApp')}</span>
                       </button>
 
                       <button
@@ -456,7 +472,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                           text-indigo-700 active:scale-95 disabled:opacity-50 dark:text-indigo-300"
                       >
                         <Columns2 className="h-3.5 w-3.5" />
-                        <span>Save QR &amp; Open Zalo in Split-Screen</span>
+                        <span>{t('Save QR & Open Zalo in Split-Screen')}</span>
                       </button>
                     </div>
                   )}
@@ -471,12 +487,12 @@ export function PhoneLinkSheet(): React.ReactElement {
                         <div className="flex items-center justify-between gap-2">
                           <div>
                             <p className="font-semibold text-slate-900 dark:text-slate-100">
-                              WhatsApp Live Login QR
+                              {t('WhatsApp Live Login QR')}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
                               {activePreview?.decodedValidDeepLink
-                                ? 'Ready for 1-Tap Link ✓'
-                                : 'Captures wa.me linked-devices deep link from WhatsApp Web.'}
+                                ? t('Ready for 1-Tap Link ✓')
+                                : t('Captures wa.me linked-devices deep link from WhatsApp Web.')}
                             </p>
                           </div>
                           <button
@@ -492,7 +508,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                             <RefreshCw
                               className={`h-3 w-3 ${activePreview?.loading ? 'animate-spin' : ''}`}
                             />
-                            <span>Refresh QR</span>
+                            <span>{t('Refresh QR')}</span>
                           </button>
                         </div>
 
@@ -500,7 +516,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                           {activePreview?.qrImageDataUrl ? (
                             <img
                               src={activePreview.qrImageDataUrl}
-                              alt="Live WhatsApp Web login QR"
+                              alt={t('Live WhatsApp Web login QR')}
                               data-testid="phone-link-live-qr-preview"
                               className="h-32 w-32 rounded-xl border border-slate-200 bg-white p-1.5
                                 object-contain shadow-sm dark:border-slate-700"
@@ -514,7 +530,9 @@ export function PhoneLinkSheet(): React.ReactElement {
                             >
                               <QrCode className="h-6 w-6 opacity-60" />
                               <span>
-                                {activePreview?.loading ? 'Capturing QR...' : 'Waiting for QR'}
+                                {activePreview?.loading
+                                  ? t('Capturing QR...')
+                                  : t('Waiting for QR')}
                               </span>
                             </div>
                           )}
@@ -527,8 +545,8 @@ export function PhoneLinkSheet(): React.ReactElement {
                             }`}
                           >
                             {activePreview?.decodedValidDeepLink
-                              ? 'Ready for 1-Tap Link ✓'
-                              : 'Tap Refresh QR or use 8-Char Phone Code below'}
+                              ? t('Ready for 1-Tap Link ✓')
+                              : t('Tap Refresh QR or use 8-Char Phone Code below')}
                           </span>
                         </div>
 
@@ -544,8 +562,8 @@ export function PhoneLinkSheet(): React.ReactElement {
                           <Sparkles className="h-4 w-4 shrink-0" />
                           <span>
                             {phoneLinkBusy
-                              ? 'Verifying QR & Linking...'
-                              : '⚡ 1-Tap Link via WhatsApp App'}
+                              ? t('Verifying QR & Linking...')
+                              : t('⚡ 1-Tap Link via WhatsApp App')}
                           </span>
                         </button>
                       </div>
@@ -556,11 +574,12 @@ export function PhoneLinkSheet(): React.ReactElement {
                       >
                         <div>
                           <p className="font-semibold text-slate-900 dark:text-slate-100">
-                            Or Link with Phone Number (8-Char Code)
+                            {t('Or Link with Phone Number (8-Char Code)')}
                           </p>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Enter your WhatsApp number below to generate an 8-character code
-                            directly inside OneChatApp without needing a second camera.
+                            {t(
+                              'Enter your WhatsApp number below to generate an 8-character code directly inside OneChatApp without needing a second camera.',
+                            )}
                           </p>
                         </div>
 
@@ -569,7 +588,9 @@ export function PhoneLinkSheet(): React.ReactElement {
                           className="space-y-2"
                         >
                           <label htmlFor="whatsapp-phone-input" className="block">
-                            <span className="sr-only">WhatsApp phone number with country code</span>
+                            <span className="sr-only">
+                              {t('WhatsApp phone number with country code')}
+                            </span>
                             <div className="relative">
                               <Phone
                                 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5
@@ -600,7 +621,9 @@ export function PhoneLinkSheet(): React.ReactElement {
                           >
                             <KeyRound className="h-4 w-4 shrink-0" />
                             <span>
-                              {phoneLinkBusy ? 'Generating Code...' : 'Generate 8-Char Link Code'}
+                              {phoneLinkBusy
+                                ? t('Generating Code...')
+                                : t('Generate 8-Char Link Code')}
                             </span>
                           </button>
                         </form>
@@ -611,7 +634,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                               bg-emerald-500/10 p-3 text-center"
                           >
                             <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-200">
-                              Enter this code in WhatsApp → Linked Devices:
+                              {t('Enter this code in WhatsApp → Linked Devices:')}
                             </p>
                             <div
                               data-testid="whatsapp-pairing-code"
@@ -633,7 +656,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                                 active:scale-95 disabled:opacity-50"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
-                              <span>Open WhatsApp to Confirm Code</span>
+                              <span>{t('Open WhatsApp to Confirm Code')}</span>
                             </button>
                           </div>
                         )}
@@ -649,7 +672,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                             dark:text-emerald-300"
                         >
                           <QrCode className="h-3.5 w-3.5" />
-                          <span>Capture QR &amp; Split-Screen</span>
+                          <span>{t('Capture QR & Split-Screen')}</span>
                         </button>
                       </div>
                     </div>
@@ -664,13 +687,18 @@ export function PhoneLinkSheet(): React.ReactElement {
                     >
                       <div className="space-y-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
                         <p>
-                          <strong>Step 1:</strong> Close this sheet and enter your email/phone on
-                          the sign-in screen inside OneChatApp.
+                          {renderRichText(
+                            t(
+                              '**Step 1:** Close this sheet and enter your email/phone on the sign-in screen inside OneChatApp.',
+                            ),
+                          )}
                         </p>
                         <p>
-                          <strong>Step 2:</strong> When prompted for 2FA / Authenticator approval,
-                          tap below (or tap your push notification) to approve, then return to
-                          OneChatApp.
+                          {renderRichText(
+                            t(
+                              '**Step 2:** When prompted for 2FA / Authenticator approval, tap below (or tap your push notification) to approve, then return to OneChatApp.',
+                            ),
+                          )}
                         </p>
                       </div>
 
@@ -683,7 +711,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                           active:scale-95"
                       >
                         <CheckCircle2 className="h-4 w-4 shrink-0" />
-                        <span>Continue Sign-In Inside OneChatApp</span>
+                        <span>{t('Continue Sign-In Inside OneChatApp')}</span>
                       </button>
 
                       <button
@@ -698,8 +726,8 @@ export function PhoneLinkSheet(): React.ReactElement {
                         <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         <span>
                           {isTeams
-                            ? 'Open Microsoft Authenticator'
-                            : 'Open Authenticator / Native App to Approve 2FA'}
+                            ? t('Open Microsoft Authenticator')
+                            : t('Open Authenticator / Native App to Approve 2FA')}
                         </span>
                       </button>
 
@@ -715,7 +743,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                             dark:text-amber-200"
                         >
                           <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-                          <span>🔄 Webpage Not Loading? Switch to teams.microsoft.com</span>
+                          <span>{t('🔄 Webpage Not Loading? Switch to teams.microsoft.com')}</span>
                         </button>
                       )}
                     </div>
@@ -741,14 +769,14 @@ export function PhoneLinkSheet(): React.ReactElement {
                         : 'text-rose-700 dark:text-rose-300'
                     }`}
                   >
-                    {lastPhoneLinkOutcome.message}
+                    {translateMessage(language, lastPhoneLinkOutcome.message)}
                   </p>
 
                   {lastPhoneLinkOutcome.qrImageDataUrl && (
                     <div className="flex justify-center pt-1">
                       <img
                         src={lastPhoneLinkOutcome.qrImageDataUrl}
-                        alt="Captured login QR preview"
+                        alt={t('Captured login QR preview')}
                         data-testid="phone-link-qr-preview"
                         className="h-32 w-32 rounded-2xl border border-slate-200 bg-white p-2
                           object-contain shadow-sm dark:border-slate-700"
@@ -761,7 +789,7 @@ export function PhoneLinkSheet(): React.ReactElement {
               {/* Other Actions (Clearly separated from Account Linking) */}
               <div className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Other Actions
+                  {t('Other Actions')}
                 </p>
                 <div className={isZalo ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
                   {!isZalo && (
@@ -776,7 +804,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                         dark:text-slate-200"
                     >
                       <Columns2 className="h-3.5 w-3.5 text-indigo-500" />
-                      <span>Open in Split-Screen</span>
+                      <span>{t('Open in Split-Screen')}</span>
                     </button>
                   )}
 
@@ -791,7 +819,7 @@ export function PhoneLinkSheet(): React.ReactElement {
                       dark:text-slate-200"
                   >
                     <ExternalLink className="h-3.5 w-3.5 text-blue-500" />
-                    <span>Open Installed Native App</span>
+                    <span>{t('Open Installed Native App')}</span>
                   </button>
                 </div>
               </div>

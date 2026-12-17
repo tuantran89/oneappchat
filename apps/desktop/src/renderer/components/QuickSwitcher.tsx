@@ -18,7 +18,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { resolveEffectiveRecipe } from '@onechat/shared';
+import { resolveEffectiveRecipe, type ServiceInstance } from '@onechat/shared';
+import { ServiceIcon } from './ServiceIcon';
 import { useTranslation } from '../lib/i18n';
 import { getActiveWorkspace, useAppStore } from '../stores/useAppStore';
 import { formatBytes, fuzzyMatch } from '../lib/utils';
@@ -33,6 +34,10 @@ interface SwitcherItem {
   subtitle: string;
   searchExtra?: string;
   accentColor?: string;
+  /** Service instance for app rows (renders its real icon). */
+  service?: ServiceInstance;
+  /** Direct unread count shown on app rows. */
+  unread?: number;
   run: () => void;
   runAlt?: () => void;
 }
@@ -44,13 +49,13 @@ interface SwitcherItem {
 export function QuickSwitcher(): React.ReactElement {
   const t = useTranslation();
   const FILTER_CATEGORIES: ReadonlyArray<{ id: FilterCategory; label: string }> = [
-    { id: 'All', label: t("All") },
-    { id: 'Search', label: t("Search") },
-    { id: 'Service', label: t("Apps") },
-    { id: 'Workspace', label: t("Workspace") },
-    { id: 'Snippet', label: t("Snippets") },
-    { id: 'File', label: t("Shared shelf") },
-    { id: 'Command', label: t("Quick commands") },
+    { id: 'All', label: t('All') },
+    { id: 'Search', label: t('Search') },
+    { id: 'Service', label: t('Apps') },
+    { id: 'Workspace', label: t('Workspace') },
+    { id: 'Snippet', label: t('Snippets') },
+    { id: 'File', label: t('Shared shelf') },
+    { id: 'Command', label: t('Quick commands') },
   ];
 
   const categoryLabels = useMemo<Record<CommandCategory, string>>(
@@ -67,6 +72,7 @@ export function QuickSwitcher(): React.ReactElement {
   const config = useAppStore((s) => s.config);
   const shelfItems = useAppStore((s) => s.shelfItems);
   const sleepingIds = useAppStore((s) => s.sleepingIds);
+  const badges = useAppStore((s) => s.badges);
   const ftsHits = useAppStore((s) => s.ftsHits);
   const nativeThreads = useAppStore((s) => s.nativeThreads);
   const activeDrawer = useAppStore((s) => s.activeDrawer);
@@ -127,10 +133,10 @@ export function QuickSwitcher(): React.ReactElement {
         id: `svc:${svc.id}`,
         category: 'Service',
         label: svc.name,
-        subtitle: ws
-          ? `${ws.icon} ${ws.name} · ${recipe.name} · Shift+Enter: ${t('Split view')}`
-          : `${recipe.name} · Shift+Enter: ${t('Split view')}`,
+        subtitle: ws ? `${ws.icon} ${ws.name} · ${recipe.name}` : recipe.name,
         accentColor: recipe.accentColor,
+        service: svc,
+        unread: badges[svc.id]?.direct ?? 0,
         run: () => {
           selectService(svc.id, false);
           closeModal();
@@ -146,7 +152,7 @@ export function QuickSwitcher(): React.ReactElement {
       id: `ws:${ws.id}`,
       category: 'Workspace',
       label: `${ws.icon} ${ws.name}`,
-      subtitle: t("Switch workspace"),
+      subtitle: t('Switch workspace'),
       run: () => {
         switchWorkspace(ws.id);
         closeModal();
@@ -187,8 +193,8 @@ export function QuickSwitcher(): React.ReactElement {
           id: 'cmd:mute-active',
           category: 'Command',
           label: isActiveMuted
-              ? `${t('Unmute')} (${activeService.name})`
-              : `${t('Mute')} (${activeService.name})`,
+            ? `${t('Unmute')} (${activeService.name})`
+            : `${t('Mute')} (${activeService.name})`,
           subtitle: t('Toggle sound & notifications for the active app'),
           run: () => {
             closeModal();
@@ -199,11 +205,9 @@ export function QuickSwitcher(): React.ReactElement {
           id: 'cmd:sleep-active',
           category: 'Command',
           label: isActiveSleeping
-              ? `${t('Wake')} (${activeService.name})`
-              : `${t('Put to sleep')} (${activeService.name})`,
-          subtitle: isActiveSleeping
-            ? t('Restore sleeping chat')
-            : t('Sleep to save memory'),
+            ? `${t('Wake')} (${activeService.name})`
+            : `${t('Put to sleep')} (${activeService.name})`,
+          subtitle: isActiveSleeping ? t('Restore sleeping chat') : t('Sleep to save memory'),
           run: () => {
             closeModal();
             if (isActiveSleeping) {
@@ -220,7 +224,7 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:split',
         category: 'Command',
-        label: t("Toggle split view"),
+        label: t('Toggle split view'),
         subtitle: t('Ctrl+\\ · View two apps side by side'),
         run: () => {
           closeModal();
@@ -230,8 +234,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:tile-2-col',
         category: 'Command',
-        label: t("Layout: Two columns"),
-        subtitle: t("Arrange two apps side by side"),
+        label: t('Layout: Two columns'),
+        subtitle: t('Arrange two apps side by side'),
         run: () => {
           closeModal();
           setTileLayout('2-col');
@@ -240,8 +244,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:tile-2-top-1-bottom',
         category: 'Command',
-        label: t("Layout: Two above one below"),
-        subtitle: t("Two apps above and one full-width app below"),
+        label: t('Layout: Two above one below'),
+        subtitle: t('Two apps above and one full-width app below'),
         run: () => {
           closeModal();
           setTileLayout('2-top-1-bottom');
@@ -250,8 +254,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:tile-3-pane',
         category: 'Command',
-        label: t("Layout: Three columns"),
-        subtitle: t("Open three apps in columns"),
+        label: t('Layout: Three columns'),
+        subtitle: t('Open three apps in columns'),
         run: () => {
           closeModal();
           setTileLayout('3-col');
@@ -260,8 +264,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:shelf',
         category: 'Command',
-        label: t("Open Shared Shelf & Android sync"),
-        subtitle: t("Share photos & files between chats"),
+        label: t('Open Shared Shelf & Android sync'),
+        subtitle: t('Share photos & files between chats'),
         run: () => {
           closeModal();
           toggleDrawer('shelf');
@@ -270,15 +274,15 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:add',
         category: 'Command',
-        label: t("Add new app"),
+        label: t('Add new app'),
         subtitle: 'Zalo, Telegram, Messenger, WhatsApp, Gmail, Teams, Slack, Discord...',
         run: () => openModal('serviceCatalog', null),
       },
       {
         id: 'cmd:dnd',
         category: 'Command',
-        label: t("Toggle Do Not Disturb"),
-        subtitle: t("Ctrl+Shift+M · Pause all notifications"),
+        label: t('Toggle Do Not Disturb'),
+        subtitle: t('Ctrl+Shift+M · Pause all notifications'),
         run: () => {
           closeModal();
           toggleGlobalDnd();
@@ -287,8 +291,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:blur',
         category: 'Command',
-        label: t("Blur screen for privacy"),
-        subtitle: t("Ctrl+Shift+B · Hide current content"),
+        label: t('Blur screen for privacy'),
+        subtitle: t('Ctrl+Shift+B · Hide current content'),
         run: () => {
           closeModal();
           togglePrivacyBlur();
@@ -297,8 +301,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:lock',
         category: 'Command',
-        label: t("Lock app"),
-        subtitle: t("Ctrl+Shift+L · Require PIN to reopen"),
+        label: t('Lock app'),
+        subtitle: t('Ctrl+Shift+L · Require PIN to reopen'),
         run: () => {
           closeModal();
           lockApp();
@@ -307,8 +311,8 @@ export function QuickSwitcher(): React.ReactElement {
       {
         id: 'cmd:settings',
         category: 'Command',
-        label: t("Open Settings"),
-        subtitle: t("PIN lock, updates, system & backup"),
+        label: t('Open Settings'),
+        subtitle: t('PIN lock, updates, system & backup'),
         searchExtra: 'Settings',
         run: () => openModal('settings', null),
       },
@@ -408,6 +412,7 @@ export function QuickSwitcher(): React.ReactElement {
     t,
     categoryLabels,
     config,
+    badges,
     shelfItems,
     ftsHits,
     nativeThreads,
@@ -467,6 +472,9 @@ export function QuickSwitcher(): React.ReactElement {
   };
 
   const renderItemIcon = (item: SwitcherItem): React.ReactElement => {
+    if (item.service) {
+      return <ServiceIcon service={item.service} className="h-6 w-6 rounded-md text-[9px]" />;
+    }
     if (item.accentColor) {
       return (
         <span
@@ -511,12 +519,12 @@ export function QuickSwitcher(): React.ReactElement {
         bg-slate-950/60 pt-16 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={t("Quick search and command palette")}
+      aria-label={t('Quick search and command palette')}
       data-testid="modal-quick-switcher"
     >
       <button
         type="button"
-        aria-label={t("Close quick search")}
+        aria-label={t('Close quick search')}
         onClick={closeModal}
         className="fixed inset-0 cursor-default bg-transparent"
       />
@@ -535,7 +543,7 @@ export function QuickSwitcher(): React.ReactElement {
               setSelectedIndex(0);
             }}
             onKeyDown={handleInputKeyDown}
-            placeholder={t("Search apps, workspaces, snippets, files or commands...")}
+            placeholder={t('Search apps, workspaces, snippets, files or commands...')}
             aria-label={t('Quick search')}
             data-testid="input-quick-switcher"
             className="flex-1 bg-transparent text-sm text-slate-800 focus:outline-none
@@ -544,7 +552,7 @@ export function QuickSwitcher(): React.ReactElement {
           <button
             type="button"
             onClick={closeModal}
-            aria-label={t("Close Quick Search")}
+            aria-label={t('Close Quick Search')}
             className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -582,7 +590,7 @@ export function QuickSwitcher(): React.ReactElement {
         <div className="max-h-80 overflow-y-auto p-1.5">
           {items.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">
-              {t("No matching results or commands.")}
+              {t('No matching results or commands.')}
             </div>
           ) : (
             items.map((item, idx) => {
@@ -616,13 +624,45 @@ export function QuickSwitcher(): React.ReactElement {
                       </p>
                     </div>
                   </div>
-                  <span className="ml-2 shrink-0 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    {categoryLabels[item.category]}
+                  <span className="ml-2 flex shrink-0 items-center gap-1.5">
+                    {item.unread ? (
+                      <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-bold leading-4 text-white">
+                        {item.unread > 99 ? '99+' : item.unread}
+                      </span>
+                    ) : null}
+                    {isSelected && item.runAlt ? (
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                        {t('Shift+Enter: side by side')}
+                      </span>
+                    ) : null}
+                    {activeFilter === 'All' && (
+                      <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {categoryLabels[item.category]}
+                      </span>
+                    )}
                   </span>
                 </button>
               );
             })
           )}
+        </div>
+        <div
+          className="flex items-center gap-3 border-t border-slate-200/80 px-3.5 py-1.5 text-[10px] text-slate-400
+            dark:border-slate-800 dark:text-slate-500"
+          data-testid="quick-switcher-hints"
+        >
+          <span>
+            <kbd className="font-sans font-semibold">↑↓</kbd> {t('Navigate')}
+          </span>
+          <span>
+            <kbd className="font-sans font-semibold">Enter</kbd> {t('Open')}
+          </span>
+          <span>
+            <kbd className="font-sans font-semibold">Shift+Enter</kbd> {t('Side by side')}
+          </span>
+          <span className="ml-auto">
+            <kbd className="font-sans font-semibold">Esc</kbd> {t('Close')}
+          </span>
         </div>
       </div>
     </div>
