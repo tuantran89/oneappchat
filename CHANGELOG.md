@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.5.1] - 2026-12-24
+
+### Highlights
+
+Chọn ứng dụng bật sẵn khi mở OneChatApp (Cài đặt → Cập nhật & Hệ thống): tất cả khung đang chia, chỉ ứng dụng chính, hoặc cho tất cả ngủ để khởi động nhẹ hơn. Bấm vào ứng dụng đang ngủ trong khung sẽ đánh thức nó. Choose which apps load at startup (Settings > Updates & System): all split panes, main app only, or none; clicking an app asleep in its pane now wakes it.
+
+### What's Changed
+
+#### Features
+
+- **desktop**: choose which apps load at startup (`c9f06c3`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.5.0...v1.5.1
+
 ## [v1.5.0] - 2026-12-17
 
 ### Highlights
@@ -327,6 +341,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
