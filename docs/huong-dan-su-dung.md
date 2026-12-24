@@ -51,6 +51,14 @@ Mở **Cài đặt → Thông báo**:
 
 Ứng dụng đang ngủ không dùng RAM và hiện mờ ở cột trái. Bấm vào để đánh thức. Nếu bạn đặt một ứng dụng đang ngủ vào một khung đang hiển thị, ứng dụng sẽ tự thức dậy.
 
+**Khởi động nhẹ hơn:** vào **Cài đặt → Cập nhật & Hệ thống → Ứng dụng bật sẵn khi mở OneChatApp** và chọn:
+
+- **Tất cả khung đang chia** (mặc định).
+- **Chỉ ứng dụng chính**: các ứng dụng còn lại ngủ cho tới khi bạn bấm vào.
+- **Không mở gì (tất cả ngủ)**: khởi động nhẹ nhất.
+
+Lưu ý: ứng dụng đang ngủ không báo tin nhắn mới cho tới khi được đánh thức.
+
 ## 7. Khi mất mạng hoặc trang bị lỗi
 
 - Khi mất internet, một **dải màu vàng** hiện dưới thanh công cụ. Khi có mạng lại, các ứng dụng bị lỗi **tự tải lại** (có thể tắt trong Cài đặt → Thông báo).

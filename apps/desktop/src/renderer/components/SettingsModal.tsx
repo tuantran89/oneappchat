@@ -14,6 +14,7 @@ import {
   SERVICE_CATALOG,
   type RecipeId,
   type SmartHibernationSettings,
+  type StartupLoadMode,
   type UpdaterStatus,
 } from '@onechat/shared';
 import { useAppStore, type SettingsTabType } from '../stores/useAppStore';
@@ -522,6 +523,34 @@ export function SettingsModal(): React.ReactElement {
                         updateSettings({ launchOnStartup: event.target.checked })
                       }
                     />
+                  </label>
+
+                  <label
+                    htmlFor="setting-startup-load"
+                    className="flex items-center justify-between gap-3"
+                  >
+                    <span>
+                      <span className="block">{t('Apps to load when OneChatApp opens')}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {t(
+                          'Other apps stay asleep and get no notifications until you open them. Applies from the next start.',
+                        )}
+                      </span>
+                    </span>
+                    <select
+                      id="setting-startup-load"
+                      data-testid="setting-startup-load"
+                      value={config.settings.startupLoadMode ?? 'visible'}
+                      onChange={(event) =>
+                        updateSettings({ startupLoadMode: event.target.value as StartupLoadMode })
+                      }
+                      className="shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-1
+                        dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      <option value="visible">{t('All split panes')}</option>
+                      <option value="main">{t('Main app only')}</option>
+                      <option value="none">{t('Nothing (all asleep)')}</option>
+                    </select>
                   </label>
 
                   <label

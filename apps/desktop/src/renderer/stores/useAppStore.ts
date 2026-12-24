@@ -43,7 +43,12 @@ import {
   type ServiceLoadPhaseId,
 } from '@onechat/shared';
 import { getBridge } from '../lib/bridge';
-import { assignServiceToPane, resolveTargetServiceId, type PaneSlot } from '../lib/panes';
+import {
+  assignServiceToPane,
+  getVisiblePaneIds,
+  resolveTargetServiceId,
+  type PaneSlot,
+} from '../lib/panes';
 import { playNotificationSound } from '../lib/sounds';
 import { translate, type TranslationKey } from '../lib/translations';
 import { clampZoomFactor, computeDndUntil, createId, stepZoomFactor } from '../lib/utils';
@@ -1164,6 +1169,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             : config.settings,
       };
       await persistConfig(nextConfig, true);
+      // Main only auto-wakes apps that are new to a pane; picking one asleep in its pane wakes it.
+      if (
+        get().sleepingIds.includes(serviceId) &&
+        getVisiblePaneIds(getActiveWorkspace(nextConfig)).includes(serviceId)
+      ) {
+        await get().wakeService(serviceId);
+      }
     },
 
     async reorderWorkspaceServices(workspaceId, orderedIds) {

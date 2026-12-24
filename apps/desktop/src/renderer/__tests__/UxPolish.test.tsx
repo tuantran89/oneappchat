@@ -247,6 +247,31 @@ describe('UX polish flows', () => {
     );
   });
 
+  test('startup load mode is saved and clicking an app asleep in its pane wakes it', async () => {
+    const user = userEvent.setup();
+    const bridge = setup();
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+    await act(async () => {
+      useAppStore.getState().openSettingsTab('general');
+    });
+    expect(screen.getByTestId('setting-startup-load')).toHaveValue('visible');
+    await user.selectOptions(screen.getByTestId('setting-startup-load'), 'none');
+    await waitFor(async () =>
+      expect((await bridge.config.get()).settings.startupLoadMode).toBe('none'),
+    );
+    await act(async () => {
+      useAppStore.getState().closeModal();
+    });
+
+    const activeId = getActiveWorkspace(useAppStore.getState().config)!.activeServiceId!;
+    const wakeSpy = jest.spyOn(bridge.views, 'wake');
+    act(() => useAppStore.setState({ sleepingIds: [activeId] }));
+    await user.click(screen.getByTestId(`service-icon-${activeId}`));
+    await waitFor(() => expect(wakeSpy).toHaveBeenCalledWith(activeId));
+    expect(useAppStore.getState().sleepingIds).not.toContain(activeId);
+  });
+
   test('workspaces reorder by dragging tabs and via the store', async () => {
     setup();
     render(<App />);

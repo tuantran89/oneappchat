@@ -432,6 +432,8 @@ function createMainWindow(): void {
     },
   });
 
+  viewManager.applyStartupLoadMode();
+
   if (isLocked) {
     viewManager.setForceHidden(true);
   }
