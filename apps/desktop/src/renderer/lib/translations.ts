@@ -551,6 +551,12 @@ export const vi = {
   'Searching...': 'Đang tìm...',
   'No messages found.': 'Không tìm thấy tin nhắn nào.',
   'Open app': 'Mở ứng dụng',
+  'Apps to load when OneChatApp opens': 'Ứng dụng bật sẵn khi mở OneChatApp',
+  'Other apps stay asleep and get no notifications until you open them. Applies from the next start.':
+    'Các ứng dụng khác sẽ ngủ và không báo tin mới cho tới khi bạn mở. Áp dụng từ lần khởi động sau.',
+  'All split panes': 'Tất cả khung đang chia',
+  'Main app only': 'Chỉ ứng dụng chính',
+  'Nothing (all asleep)': 'Không mở gì (tất cả ngủ)',
 } as const;
 
 export type TranslationKey = keyof typeof vi;

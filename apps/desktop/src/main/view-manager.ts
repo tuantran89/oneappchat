@@ -732,6 +732,9 @@ export class ViewManager {
 
   private readonly sleepingIds = new Set<string>();
 
+  /** True until the renderer has been told which apps were put to sleep at startup. */
+  private startupSleepPending = false;
+
   private readonly activeAudioIds = new Set<string>();
 
   private readonly healedBrowserGateIds = new Set<string>();
@@ -916,6 +919,32 @@ export class ViewManager {
   }
 
   /**
+   * Applies the persisted `startupLoadMode` before the renderer activates its first workspace:
+   * marks every app that should not load at startup as sleeping. Call once, right after creation.
+   */
+  public applyStartupLoadMode(): void {
+    const config = this.getConfig();
+    const mode = config.settings.startupLoadMode ?? 'visible';
+    if (mode === 'visible') {
+      return;
+    }
+    const activeWs = config.workspaces.find((w) => w.id === config.activeWorkspaceId);
+    const awakeId = mode === 'main' ? activeWs?.activeServiceId : null;
+    config.services.forEach((service) => {
+      if (service.id !== awakeId) {
+        this.sleepingIds.add(service.id);
+      }
+    });
+    // Treat the restored panes as already shown, so the first activate() does not auto-wake them.
+    this.previouslyVisibleIds = new Set(
+      [activeWs?.activeServiceId, activeWs?.splitServiceId, activeWs?.tertiaryServiceId].filter(
+        (id): id is string => Boolean(id),
+      ),
+    );
+    this.startupSleepPending = this.sleepingIds.size > 0;
+  }
+
+  /**
    * Activates primary and optional secondary/tertiary tiled services and updates layout.
    * Services currently in `sleepingIds` remain hibernated so the renderer can display
    * its "Service is Hibernating — Wake Now" card until `wake()` is invoked.
@@ -977,7 +1006,8 @@ export class ViewManager {
       }
     });
     this.previouslyVisibleIds = new Set(visibleIds);
-    if (wokeAny) {
+    if (wokeAny || this.startupSleepPending) {
+      this.startupSleepPending = false;
       this.emitHibernationState();
     }
 

@@ -350,6 +350,12 @@ export interface SmartHibernationSettings {
 }
 
 /**
+ * Which apps load when OneChatApp starts; every other app starts asleep until it is opened.
+ * `visible` loads all panes of the active workspace, `main` only its main pane, `none` nothing.
+ */
+export type StartupLoadMode = 'visible' | 'main' | 'none';
+
+/**
  * Global application settings persisted inside AppConfig.
  */
 export interface AppSettings {
@@ -381,6 +387,8 @@ export interface AppSettings {
   flashOnNewMessage?: boolean;
   /** Automatically reload failed services when the network comes back (default true). */
   autoReloadOnReconnect?: boolean;
+  /** Which apps load at startup (default `visible`). */
+  startupLoadMode?: StartupLoadMode;
 }
 
 /**
@@ -2173,6 +2181,7 @@ export const AppSettingsSchema = z.object({
   taskbarBadgeEnabled: z.boolean().optional(),
   flashOnNewMessage: z.boolean().optional(),
   autoReloadOnReconnect: z.boolean().optional(),
+  startupLoadMode: z.enum(['visible', 'main', 'none']).optional(),
 });
 
 /**

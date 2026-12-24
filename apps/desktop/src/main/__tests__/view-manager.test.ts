@@ -1512,5 +1512,61 @@ describe('view-manager module', () => {
       expect(manager.getSleepingIds()).toContain('svc-zalo-work');
       manager.destroyAll();
     });
+
+    it('loads only the apps chosen by startupLoadMode and wakes the rest on demand', () => {
+      const startWith = (mode?: 'visible' | 'main' | 'none') => {
+        const config = createDefaultConfig();
+        config.settings.startupLoadMode = mode;
+        const ws = config.workspaces.find((item) => item.id === 'ws-work')!;
+        ws.activeServiceId = 'svc-zalo-work';
+        ws.splitServiceId = 'svc-telegram-work';
+        ws.tileLayout = '2-col';
+        const onHibernationChanged = jest.fn();
+        const manager = new ViewManager({
+          mainWindow: {
+            isDestroyed: () => false,
+            contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+          } as unknown as BrowserWindow,
+          servicePreloadPath: '/preload/service.js',
+          getConfig: () => config,
+          clipboardBridge: new ClipboardBridge(tmpDir),
+          onHibernationChanged,
+        });
+        manager.applyStartupLoadMode();
+        manager.setBounds({ x: 0, y: 0, width: 1200, height: 700 });
+        manager.activate('svc-zalo-work', 'svc-telegram-work');
+        return { config, manager, onHibernationChanged };
+      };
+
+      const visible = startWith();
+      expect(visible.manager.isLoaded('svc-zalo-work')).toBe(true);
+      expect(visible.manager.isLoaded('svc-telegram-work')).toBe(true);
+      expect(visible.manager.getSleepingIds()).toEqual([]);
+      visible.manager.destroyAll();
+
+      const main = startWith('main');
+      expect(main.manager.isLoaded('svc-zalo-work')).toBe(true);
+      expect(main.manager.isLoaded('svc-telegram-work')).toBe(false);
+      expect(main.manager.getSleepingIds()).toHaveLength(main.config.services.length - 1);
+      main.manager.destroyAll();
+
+      const none = startWith('none');
+      expect(none.manager.isLoaded('svc-zalo-work')).toBe(false);
+      expect(none.manager.isLoaded('svc-telegram-work')).toBe(false);
+      // The renderer learns about the sleeping apps on the first activation.
+      expect(none.onHibernationChanged).toHaveBeenCalledTimes(1);
+      expect(Object.keys(none.onHibernationChanged.mock.calls[0][0])).toHaveLength(
+        none.config.services.length,
+      );
+      // Re-activating the same panes keeps them asleep; opening another app wakes only that one.
+      none.manager.activate('svc-zalo-work', 'svc-telegram-work');
+      expect(none.manager.isLoaded('svc-zalo-work')).toBe(false);
+      none.manager.activate('svc-messenger-personal', 'svc-telegram-work');
+      expect(none.manager.isLoaded('svc-messenger-personal')).toBe(true);
+      expect(none.manager.isLoaded('svc-telegram-work')).toBe(false);
+      expect(none.manager.wake('svc-telegram-work')).toBe(true);
+      expect(none.manager.isLoaded('svc-telegram-work')).toBe(true);
+      none.manager.destroyAll();
+    });
   });
 });
