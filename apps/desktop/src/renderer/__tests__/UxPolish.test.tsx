@@ -272,6 +272,34 @@ describe('UX polish flows', () => {
     expect(useAppStore.getState().sleepingIds).not.toContain(activeId);
   });
 
+  test('RAM settings are saved and the idle time applies to all but never-sleep apps', async () => {
+    const user = userEvent.setup();
+    const bridge = setup();
+    render(<App />);
+    await waitFor(() => expect(useAppStore.getState().initialized).toBe(true));
+    const [keptId, otherId] = useAppStore.getState().config.services.map((svc) => svc.id);
+    await act(async () => {
+      await useAppStore.getState().updateService(keptId, { hibernationMinutes: 0 });
+      await useAppStore.getState().updateService(otherId, { hibernationMinutes: 45 });
+      useAppStore.getState().openSettingsTab('general');
+    });
+
+    await user.selectOptions(screen.getByTestId('setting-memory-limit'), '800');
+    await user.selectOptions(screen.getByTestId('setting-tray-sleep'), '15');
+    await user.click(screen.getByTestId('btn-apply-hibernation-all'));
+    await waitFor(async () => {
+      const saved = await bridge.config.get();
+      expect(saved.settings.smartHibernation).toMatchObject({
+        memoryLimitMb: 800,
+        sleepInTrayMinutes: 15,
+      });
+      const minutesOf = (id: string) =>
+        saved.services.find((svc) => svc.id === id)?.hibernationMinutes;
+      expect(minutesOf(keptId)).toBe(0);
+      expect(minutesOf(otherId)).toBe(30);
+    });
+  });
+
   test('workspaces reorder by dragging tabs and via the store', async () => {
     setup();
     render(<App />);

@@ -347,6 +347,10 @@ export interface SmartHibernationSettings {
   exemptRecipeIds: RecipeId[];
   exemptServiceIds: string[];
   protectUnreadDirect: boolean;
+  /** RAM budget (MB) for all chat apps; above it the least recently used sleep. 0 = off. */
+  memoryLimitMb?: number;
+  /** Minutes hidden in the tray before apps shown in panes sleep too. 0 = off. */
+  sleepInTrayMinutes?: number;
 }
 
 /**
@@ -2151,6 +2155,8 @@ export const SmartHibernationSettingsSchema = z.object({
   exemptRecipeIds: z.array(RecipeIdSchema),
   exemptServiceIds: z.array(z.string().min(1).max(128)),
   protectUnreadDirect: z.boolean(),
+  memoryLimitMb: z.number().int().min(0).max(65536).optional(),
+  sleepInTrayMinutes: z.number().int().min(0).max(1440).optional(),
 });
 
 /**

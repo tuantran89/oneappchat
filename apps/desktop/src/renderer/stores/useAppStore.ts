@@ -182,6 +182,8 @@ export interface AppStoreState {
   reorderWorkspaceServices: (workspaceId: string, orderedIds: string[]) => Promise<void>;
   addService: (input: AddServiceInput) => Promise<void>;
   updateService: (serviceId: string, patch: Partial<ServiceInstance>) => Promise<void>;
+  /** Sets the idle time of every app, except the ones set to never sleep (0 minutes). */
+  applyHibernationMinutesToAll: (minutes: number) => Promise<void>;
   deleteService: (serviceId: string) => Promise<void>;
   toggleSplitView: () => Promise<void>;
   setSplitService: (serviceId: string | null) => Promise<void>;
@@ -1259,6 +1261,26 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       if (typeof patch.customCss === 'string') {
         await getBridge().views.setCustomCss(serviceId, patch.customCss);
       }
+    },
+
+    async applyHibernationMinutesToAll(minutes) {
+      const { config } = get();
+      const targets = config.services.filter((svc) => svc.hibernationMinutes > 0);
+      const keptCount = config.services.length - targets.length;
+      await persistConfig({
+        ...config,
+        services: config.services.map((svc) =>
+          svc.hibernationMinutes > 0 ? { ...svc, hibernationMinutes: minutes } : svc,
+        ),
+      });
+      set({
+        toastMessage: localize(
+          'Set {count} apps to sleep after {minutes} minutes. Kept awake: {kept}.',
+        )
+          .replace('{count}', String(targets.length))
+          .replace('{minutes}', String(minutes))
+          .replace('{kept}', String(keptCount)),
+      });
     },
 
     async deleteService(serviceId) {

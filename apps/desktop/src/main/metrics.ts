@@ -15,6 +15,20 @@ export interface ProcessMetricsMonitorOptions {
 }
 
 /**
+ * RAM a process really costs. The working set also counts pages shared with the other app
+ * processes, so prefer the private size (Windows only) when it is smaller.
+ *
+ * @param metric - Electron process metric (sizes in KB).
+ * @returns Memory in MB, or 0 when unavailable.
+ */
+export function resolveProcessMemoryMb(metric: ProcessMetric): number {
+  const sizes = [metric.memory?.workingSetSize, metric.memory?.privateBytes].filter(
+    (kb): kb is number => typeof kb === 'number' && Number.isFinite(kb) && kb > 0,
+  );
+  return sizes.length > 0 ? Math.round(Math.min(...sizes) / 1024) : 0;
+}
+
+/**
  * Periodically samples Electron `app.getAppMetrics()` to compute per-service RAM (MB)
  * and CPU (%) utilization, caching `lastKnownMemoryMb` across hibernation so sleeping
  * services retain how much memory was reclaimed.
@@ -130,9 +144,7 @@ export class ProcessMetricsMonitor {
       const metric = pid !== null ? metricsByPid.get(pid) : undefined;
 
       if (pid !== null && metric) {
-        const workingSetKb = metric.memory?.workingSetSize ?? 0;
-        const memoryMb =
-          Number.isFinite(workingSetKb) && workingSetKb > 0 ? Math.round(workingSetKb / 1024) : 0;
+        const memoryMb = resolveProcessMemoryMb(metric);
         const rawCpu = metric.cpu?.percentCPUUsage ?? 0;
         const cpuPercent = Number.isFinite(rawCpu) && rawCpu > 0 ? Math.round(rawCpu * 10) / 10 : 0;
 

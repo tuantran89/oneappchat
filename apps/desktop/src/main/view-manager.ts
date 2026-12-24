@@ -1005,6 +1005,13 @@ export class ViewManager {
         wokeAny = true;
       }
     });
+    // Idle time counts from when an app leaves the screen, not from when it was opened.
+    this.previouslyVisibleIds.forEach((serviceId) => {
+      const managed = this.views.get(serviceId);
+      if (managed) {
+        managed.lastActiveAt = now;
+      }
+    });
     this.previouslyVisibleIds = new Set(visibleIds);
     if (wokeAny || this.startupSleepPending) {
       this.startupSleepPending = false;

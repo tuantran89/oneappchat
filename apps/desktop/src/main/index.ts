@@ -452,11 +452,16 @@ function createMainWindow(): void {
 
   const detachMainShortcuts = attachShortcutListener(mainWindow.webContents, emitShortcutCommand);
 
+  let windowHiddenSince: number | null = null;
   const hibernationManager = new HibernationManager(
     () => configStore.get(),
     viewManager,
     undefined,
     (serviceId) => notificationManager.getDirectUnreadCount(serviceId),
+    {
+      getMetrics: () => activeMetricsMonitor?.sampleNow() ?? {},
+      getHiddenSince: () => windowHiddenSince,
+    },
   );
   hibernationManager.start();
 
@@ -592,6 +597,13 @@ function createMainWindow(): void {
   };
   mainWindow.on('restore', handleWindowRestored);
   mainWindow.on('show', handleWindowRestored);
+  mainWindow.on('hide', () => {
+    windowHiddenSince = Date.now();
+  });
+  mainWindow.on('show', () => {
+    windowHiddenSince = null;
+    hibernationManager.handleWindowShown();
+  });
   powerMonitor.on('resume', handleWindowRestored);
   powerMonitor.on('unlock-screen', handleWindowRestored);
   app.on('child-process-gone', handleChildProcessGone);
