@@ -138,4 +138,108 @@ describe('HibernationManager', () => {
     unreadCounts['svc-messenger-personal'] = 0;
     expect(manager.checkNow(now)).toEqual(['svc-messenger-personal']);
   });
+
+  describe('RAM budget and tray sleep', () => {
+    const NOW = 50_000_000;
+
+    const setup = (smart: { memoryLimitMb?: number; sleepInTrayMinutes?: number }) => {
+      const config = createDefaultConfig();
+      config.services.forEach((service) => {
+        Object.assign(service, { hibernationMinutes: 600 });
+      });
+      config.settings.smartHibernation = {
+        enabled: true,
+        defaultIdleMinutes: 30,
+        exemptRecipeIds: [],
+        exemptServiceIds: [],
+        protectUnreadDirect: false,
+        ...smart,
+      };
+      const [visible, oldest, older, recent] = config.services.map((service) => service.id);
+      const loaded = new Set([visible, oldest, older, recent]);
+      const sleeping = new Set<string>();
+      const minutesAgo: Record<string, number> = {
+        [visible]: 90,
+        [oldest]: 60,
+        [older]: 30,
+        [recent]: 1,
+      };
+      const pids: Record<string, number> = { [visible]: 1, [oldest]: 2, [older]: 3, [recent]: 4 };
+      const state = { hiddenSince: null as number | null };
+      const wake = jest.fn((id: string) => sleeping.delete(id) && !!loaded.add(id));
+      const manager = new HibernationManager(
+        () => config,
+        {
+          isLoaded: (id) => loaded.has(id),
+          getLastActiveAt: (id) => (loaded.has(id) ? NOW - minutesAgo[id] * 60_000 : null),
+          getActiveServiceIds: () => [visible],
+          getSleepingIds: () => Array.from(sleeping),
+          getActiveAudioIds: () => [],
+          hibernate: (id) => {
+            sleeping.add(id);
+            return loaded.delete(id);
+          },
+          wake,
+        },
+        1000,
+        undefined,
+        {
+          getMetrics: () =>
+            Object.fromEntries(
+              Array.from(loaded).map((serviceId) => [
+                serviceId,
+                {
+                  serviceId,
+                  pid: pids[serviceId],
+                  memoryMb: 300,
+                  lastKnownMemoryMb: 300,
+                  cpuPercent: 0,
+                  sharedProcessCount: 1,
+                },
+              ]),
+            ),
+          getHiddenSince: () => state.hiddenSince,
+        },
+      );
+      return { config, manager, state, wake, pids, visible, oldest, older, recent };
+    };
+
+    it('sleeps the least recently used apps until the budget fits', () => {
+      const one = setup({ memoryLimitMb: 900 });
+      expect(one.manager.checkNow(NOW)).toEqual([one.oldest]);
+      expect(one.manager.checkNow(NOW)).toEqual([]);
+
+      // Visible and just-used apps stay awake even when the budget cannot be met.
+      const strict = setup({ memoryLimitMb: 100 });
+      expect(strict.manager.checkNow(NOW)).toEqual([strict.oldest, strict.older]);
+
+      const off = setup({ memoryLimitMb: 0 });
+      expect(off.manager.checkNow(NOW)).toEqual([]);
+    });
+
+    it('respects never-sleep apps and counts a shared process once', () => {
+      const keep = setup({ memoryLimitMb: 900 });
+      keep.config.services.find((service) => service.id === keep.oldest)!.hibernationMinutes = 0;
+      expect(keep.manager.checkNow(NOW)).toEqual([keep.older]);
+
+      // Three processes (900 MB): sleeping one of two sharing apps frees nothing, so both go.
+      const shared = setup({ memoryLimitMb: 700 });
+      shared.pids[shared.older] = shared.pids[shared.oldest];
+      expect(shared.manager.checkNow(NOW)).toEqual([shared.oldest, shared.older]);
+    });
+
+    it('sleeps every app after the tray delay and wakes only the panes on show', () => {
+      const tray = setup({ sleepInTrayMinutes: 5 });
+      tray.config.services.find((service) => service.id === tray.recent)!.hibernationMinutes = 0;
+      expect(tray.manager.checkNow(NOW)).toEqual([]);
+      tray.state.hiddenSince = NOW - 4 * 60_000;
+      expect(tray.manager.checkNow(NOW)).toEqual([]);
+      tray.state.hiddenSince = NOW - 5 * 60_000;
+      expect(tray.manager.checkNow(NOW)).toEqual([tray.visible, tray.oldest, tray.older]);
+
+      tray.manager.handleWindowShown();
+      tray.manager.handleWindowShown();
+      expect(tray.wake.mock.calls).toEqual([[tray.visible]]);
+    });
+  });
 });

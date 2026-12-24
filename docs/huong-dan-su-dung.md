@@ -57,7 +57,13 @@ Mở **Cài đặt → Thông báo**:
 - **Chỉ ứng dụng chính**: các ứng dụng còn lại ngủ cho tới khi bạn bấm vào.
 - **Không mở gì (tất cả ngủ)**: khởi động nhẹ nhất.
 
-Lưu ý: ứng dụng đang ngủ không báo tin nhắn mới cho tới khi được đánh thức.
+**Tự động giảm RAM:** vào **Cài đặt → Cập nhật & Hệ thống → Ngủ thông minh tiết kiệm RAM**:
+
+- **Áp dụng cho tất cả**: đặt thời gian chờ ngủ cho mọi ứng dụng cùng lúc, trừ ứng dụng đặt 0 phút (không bao giờ ngủ).
+- **Giới hạn RAM cho các ứng dụng chat**: khi vượt mức đã chọn, ứng dụng lâu không dùng nhất sẽ ngủ trước. Ứng dụng đang mở trong khung hoặc vừa dùng trong 2 phút không bị ảnh hưởng.
+- **Ngủ khi thu xuống khay**: sau số phút đã chọn, cả ứng dụng trong khung cũng ngủ và tự thức dậy khi bạn mở lại cửa sổ.
+
+Lưu ý: ứng dụng đang ngủ không báo tin nhắn mới cho tới khi được đánh thức. Muốn một ứng dụng luôn nhận tin, hãy đặt thời gian ngủ của nó là 0 phút.
 
 ## 7. Khi mất mạng hoặc trang bị lỗi
 

@@ -23,6 +23,12 @@ import { useTranslation } from '../lib/i18n';
 
 type SettingsTab = SettingsTabType;
 
+/** RAM budgets offered for all chat apps together. */
+const MEMORY_LIMIT_OPTIONS_MB = [500, 800, 1000, 1500, 2000, 3000];
+
+/** Tray sleep delays offered in minutes. */
+const TRAY_SLEEP_OPTIONS_MINUTES = [5, 15, 30, 60];
+
 const UPDATE_ERRORS_VI: Record<string, string> = {
   'The update release source is unavailable or inaccessible.':
     'Không truy cập được nguồn phát hành bản cập nhật.',
@@ -101,6 +107,7 @@ export function SettingsModal(): React.ReactElement {
   const closeModal = useAppStore((s) => s.closeModal);
   const openModal = useAppStore((s) => s.openModal);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const applyHibernationMinutesToAll = useAppStore((s) => s.applyHibernationMinutesToAll);
   const setPin = useAppStore((s) => s.setPin);
   const disablePin = useAppStore((s) => s.disablePin);
   const revokeOriginPermission = useAppStore((s) => s.revokeOriginPermission);
@@ -190,6 +197,8 @@ export function SettingsModal(): React.ReactElement {
     exemptRecipeIds: config.settings.smartHibernation?.exemptRecipeIds ?? [],
     exemptServiceIds: config.settings.smartHibernation?.exemptServiceIds ?? [],
     protectUnreadDirect: config.settings.smartHibernation?.protectUnreadDirect ?? false,
+    memoryLimitMb: config.settings.smartHibernation?.memoryLimitMb ?? 0,
+    sleepInTrayMinutes: config.settings.smartHibernation?.sleepInTrayMinutes ?? 0,
   };
 
   const updateSmartHibernation = (patch: Partial<SmartHibernationSettings>): void => {
@@ -667,6 +676,87 @@ export function SettingsModal(): React.ReactElement {
                         text-right dark:border-slate-700 dark:bg-slate-950"
                     />
                   </label>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t('New apps use this time. Apps set to 0 minutes never sleep and are kept.')}
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="btn-apply-hibernation-all"
+                      onClick={() =>
+                        applyHibernationMinutesToAll(smartHibernation.defaultIdleMinutes)
+                      }
+                      className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-1 font-medium
+                        hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      {t('Apply to all apps')}
+                    </button>
+                  </div>
+
+                  <label
+                    htmlFor="setting-memory-limit"
+                    className="flex items-center justify-between gap-3"
+                  >
+                    <span>
+                      <span className="block">{t('RAM limit for chat apps')}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('Above it, the apps you have not used for longest go to sleep.')}
+                      </span>
+                    </span>
+                    <select
+                      id="setting-memory-limit"
+                      data-testid="setting-memory-limit"
+                      disabled={!smartHibernation.enabled}
+                      value={smartHibernation.memoryLimitMb}
+                      onChange={(event) =>
+                        updateSmartHibernation({ memoryLimitMb: Number(event.target.value) })
+                      }
+                      className="shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-1
+                        disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      <option value={0}>{t('No limit')}</option>
+                      {MEMORY_LIMIT_OPTIONS_MB.map((mb) => (
+                        <option key={mb} value={mb}>
+                          {mb} MB
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label
+                    htmlFor="setting-tray-sleep"
+                    className="flex items-center justify-between gap-3"
+                  >
+                    <span>
+                      <span className="block">{t('Sleep while in the tray')}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {t('Also covers apps in open panes; they wake when you open the window.')}
+                      </span>
+                    </span>
+                    <select
+                      id="setting-tray-sleep"
+                      data-testid="setting-tray-sleep"
+                      disabled={!smartHibernation.enabled}
+                      value={smartHibernation.sleepInTrayMinutes}
+                      onChange={(event) =>
+                        updateSmartHibernation({ sleepInTrayMinutes: Number(event.target.value) })
+                      }
+                      className="shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-1
+                        disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      <option value={0}>{t('Never')}</option>
+                      {TRAY_SLEEP_OPTIONS_MINUTES.map((minutes) => (
+                        <option key={minutes} value={minutes}>
+                          {t('After {minutes} minutes').replace('{minutes}', String(minutes))}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t('Sleeping apps do not report new messages until you open them.')}
+                  </p>
 
                   <label
                     htmlFor="setting-protect-unread"

@@ -1,6 +1,10 @@
 import type { ProcessMetric } from 'electron';
 import { createDefaultConfig } from '@onechat/shared';
-import { DEFAULT_METRICS_INTERVAL_MS, ProcessMetricsMonitor } from '../metrics';
+import {
+  DEFAULT_METRICS_INTERVAL_MS,
+  ProcessMetricsMonitor,
+  resolveProcessMemoryMb,
+} from '../metrics';
 
 const mockGetAppMetrics = jest.fn<ProcessMetric[], []>(() => []);
 
@@ -138,5 +142,14 @@ describe('ProcessMetricsMonitor', () => {
     monitor.stop();
     jest.advanceTimersByTime(DEFAULT_METRICS_INTERVAL_MS * 2);
     expect(onMetricsUpdated).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the private size when it is smaller than the working set', () => {
+    const metric = makeMetric(1, 344_064, 0); // 336 MB working set
+    metric.memory.privateBytes = 273_408; // 267 MB
+    expect(resolveProcessMemoryMb(metric)).toBe(267);
+    metric.memory.privateBytes = 409_600;
+    expect(resolveProcessMemoryMb(metric)).toBe(336);
+    expect(resolveProcessMemoryMb(makeMetric(1, 0, 0))).toBe(0);
   });
 });

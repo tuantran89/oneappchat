@@ -557,6 +557,22 @@ export const vi = {
   'All split panes': 'Tất cả khung đang chia',
   'Main app only': 'Chỉ ứng dụng chính',
   'Nothing (all asleep)': 'Không mở gì (tất cả ngủ)',
+  'New apps use this time. Apps set to 0 minutes never sleep and are kept.':
+    'Ứng dụng thêm mới dùng thời gian này. Ứng dụng đặt 0 phút không bao giờ ngủ và được giữ nguyên.',
+  'Apply to all apps': 'Áp dụng cho tất cả',
+  'Set {count} apps to sleep after {minutes} minutes. Kept awake: {kept}.':
+    'Đã đặt {count} ứng dụng ngủ sau {minutes} phút. Giữ luôn chạy: {kept}.',
+  'RAM limit for chat apps': 'Giới hạn RAM cho các ứng dụng chat',
+  'Above it, the apps you have not used for longest go to sleep.':
+    'Khi vượt mức này, ứng dụng lâu không dùng nhất sẽ ngủ trước.',
+  'No limit': 'Không giới hạn',
+  'Sleep while in the tray': 'Ngủ khi thu xuống khay',
+  'Also covers apps in open panes; they wake when you open the window.':
+    'Áp dụng cả ứng dụng đang mở trong khung; chúng thức dậy khi bạn mở lại cửa sổ.',
+  Never: 'Không bao giờ',
+  'After {minutes} minutes': 'Sau {minutes} phút',
+  'Sleeping apps do not report new messages until you open them.':
+    'Ứng dụng đang ngủ không báo tin nhắn mới cho tới khi bạn mở.',
 } as const;
 
 export type TranslationKey = keyof typeof vi;
