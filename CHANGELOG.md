@@ -2,6 +2,20 @@
 
 All notable changes to OneChatApp are documented in this file.
 
+## [v1.6.0] - 2026-12-24
+
+### Highlights
+
+Giảm RAM (Cài đặt → Cập nhật & Hệ thống → Ngủ thông minh tiết kiệm RAM): đặt giới hạn RAM cho các ứng dụng chat, cho ứng dụng ngủ khi thu xuống khay, và áp dụng thời gian chờ ngủ cho tất cả ứng dụng bằng một nút. Số RAM hiển thị chính xác hơn; thời gian không dùng tính từ lúc ứng dụng rời màn hình. Lower RAM use (Settings > Updates & System > Smart hibernation): RAM limit for chat apps, sleep while in the tray, and one button to apply the idle time to all apps. More accurate RAM figures; idle time now counts from when an app leaves the screen.
+
+### What's Changed
+
+#### Features
+
+- **desktop**: RAM limit, tray sleep and apply-to-all idle time (`64cd366`)
+
+**Full Changelog**: https://github.com/tuantran89/oneappchat/compare/v1.5.1...v1.6.0
+
 ## [v1.5.1] - 2026-12-24
 
 ### Highlights
@@ -341,6 +355,7 @@ Android 1.1.2 (versionCode 7) fixes Microsoft Teams sign-in, Zalo QR login, and 
 #### Maintenance & Other Changes
 
 - Initial commit (`f65247c`)
+
 
 
 
